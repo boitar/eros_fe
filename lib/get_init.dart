@@ -21,13 +21,16 @@ import 'common/controller/user_controller.dart';
 import 'common/controller/webdav_controller.dart';
 import 'common/service/auth_session_service.dart';
 import 'common/service/controller_tag_service.dart';
+import 'common/service/dawn_reward_service.dart';
 import 'common/service/dns_service.dart';
 import 'common/service/ehsetting_service.dart';
 import 'common/service/fav_rule_service.dart';
+import 'common/service/image_limit_service.dart';
 import 'common/service/layout_service.dart';
 import 'common/service/locale_service.dart';
 import 'common/service/sni_bypass_service.dart';
 import 'common/service/theme_service.dart';
+import 'widget/top_banner_queue.dart';
 import 'pages/controller/fav_controller.dart';
 import 'pages/controller/favorite_sel_controller.dart';
 import 'pages/setting/controller/eh_mysettings_controller.dart';
@@ -64,6 +67,9 @@ void getinit() {
   Get.lazyPut(() => HistoryController(), fenix: true);
   Get.lazyPut(() => UserController(), fenix: true);
   Get.lazyPut(() => AuthSessionService(), fenix: true);
+  Get.put(TopBannerQueue(), permanent: true);
+  Get.lazyPut(() => ImageLimitService(), fenix: true);
+  Get.lazyPut(() => DawnRewardService(), fenix: true);
   Get.lazyPut(() => AvatarController(), fenix: true);
   Get.lazyPut(() => CacheController(), fenix: true);
   Get.lazyPut(() => ImageBlockController(), fenix: true);
@@ -104,4 +110,6 @@ void getinit() {
   // Native glass headers can render gallery cards before any user widget.
   // Establish the account and clear its favorite caches before widgets listen.
   Get.find<UserController>();
+  Get.find<ImageLimitService>();
+  Get.find<DawnRewardService>();
 }

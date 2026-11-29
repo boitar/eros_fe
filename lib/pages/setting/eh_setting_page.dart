@@ -10,6 +10,8 @@ import 'package:eros_fe/index.dart';
 import 'package:eros_fe/network/api.dart';
 import 'package:eros_fe/network/request.dart';
 import 'package:eros_fe/pages/setting/avatar_manage.dart';
+import 'package:eros_fe/widget/daily_reward_tile.dart';
+import 'package:eros_fe/widget/image_limit_tile.dart';
 import 'package:eros_fe/widget/user_avatar_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:get/get.dart';
@@ -58,7 +60,6 @@ class ListViewEhSetting extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isLogin = userController.isLogin;
-    Future<EhHome?> futureImageLimits = getEhHome(refresh: true);
 
     return MultiSliver(children: [
       SliverCupertinoListSection.listInsetGrouped(
@@ -155,66 +156,8 @@ class ListViewEhSetting extends StatelessWidget {
               );
             },
           ),
-        if (isLogin)
-          StatefulBuilder(builder: (context, setState) {
-            return FutureBuilder<EhHome?>(
-                future: futureImageLimits,
-                initialData: hiveHelper.getEhHome(),
-                builder: (context, snapshot) {
-                  EhHome? ehHome = snapshot.data;
-                  if (snapshot.connectionState == ConnectionState.done) {
-                    if (ehHome != null) {
-                      hiveHelper.setEhHome(ehHome);
-                    }
-                  }
-                  final currentLimit = ehHome?.currentLimit ?? 0;
-                  final totLimit = ehHome?.totLimit ?? 0;
-                  String additionalInfoText = '';
-                  if (totLimit > 0) {
-                    additionalInfoText =
-                        '$currentLimit / $totLimit'.numberFormat;
-                  }
-                  String subtitleText = '';
-                  // if (ehHome?.highResolutionLimited ?? false) {
-                  //   subtitleText =
-                  //       L10n.of(context).high_resolution_images_limited;
-                  // }
-                  if (ehHome?.resetCost != null) {
-                    if (subtitleText.isNotEmpty) {
-                      subtitleText += '\n';
-                    }
-                    subtitleText +=
-                        '${L10n.of(context).reset_cost}: ${ehHome?.resetCost ?? 0} GP'
-                            .numberFormat;
-                  }
-
-                  return EhCupertinoListTile(
-                    title: Text(L10n.of(context).image_limits),
-                    additionalInfo: Text(additionalInfoText),
-                    subtitle: subtitleText.isNotEmpty
-                        ? Text(
-                            subtitleText,
-                            maxLines: 5,
-                          )
-                        : null,
-                    trailing: snapshot.connectionState != ConnectionState.done
-                        ? CupertinoActivityIndicator(
-                            radius: (CupertinoTheme.of(context)
-                                        .textTheme
-                                        .textStyle
-                                        .fontSize ??
-                                    14) /
-                                2,
-                          )
-                        : const CupertinoListTileChevron(),
-                    onTap: () {
-                      setState(() {
-                        futureImageLimits = getEhHome(refresh: true);
-                      });
-                    },
-                  );
-                });
-          }),
+        if (isLogin) const ImageLimitTile(),
+        if (isLogin) const DailyRewardTile(),
         if (isLogin)
           EhCupertinoListTile(
             title: Text(L10n.of(context).upload_avatar),

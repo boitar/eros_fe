@@ -11,6 +11,7 @@ import 'package:eros_fe/widget/eh_svg_icon.dart';
 import 'package:eros_fe/widget/flutter_glass.dart';
 import 'package:eros_fe/widget/liquid_glass_popup.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
@@ -23,7 +24,9 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 abstract final class EhSheetTokens {
   static const double radius = 34;
   static const double inset = 8;
+  static const double duoInnerInset = 12;
   static const double maxWidth = 440;
+  static const double duoInnerMaxWidth = 367;
 
   /// Width from which a sheet floats in the middle instead of the bottom.
   static const double centeredFrom = 600;
@@ -69,6 +72,8 @@ Future<T?> showEhSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool barrierDismissible = true,
+  bool Function()? canDismiss,
+  ValueListenable<bool>? dismissibleListenable,
 }) {
   final dark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
   final barrierColor = Color.fromRGBO(
@@ -93,8 +98,10 @@ Future<T?> showEhSheet<T>({
     final navigator = rootNavigator;
     final themes = InheritedTheme.capture(from: context, to: navigator.context);
     return navigator.push<T>(
-      RawDialogRoute<T>(
+      _EhSheetDialogRoute<T>(
         barrierDismissible: barrierDismissible,
+        canDismiss: canDismiss,
+        dismissibleListenable: dismissibleListenable,
         barrierLabel: CupertinoLocalizations.of(context)
             .modalBarrierDismissLabel,
         barrierColor: barrierColor,
@@ -115,9 +122,19 @@ Future<T?> showEhSheet<T>({
         ),
         transitionBuilder: (context, animation, _, child) {
           final fade = animation.drive(CurveTween(curve: Curves.easeOut));
-          final centered =
-              PlatformCapabilities.isDesktop ||
-              MediaQuery.sizeOf(context).width >= EhSheetTokens.centeredFrom;
+          final env =
+              AdaptiveEnvironmentScope.maybeOf(context) ?? inheritedEnv;
+          final placement = EhSheetFrame.resolvePlacement(
+            viewportSize: MediaQuery.sizeOf(context),
+            safeArea: MediaQuery.paddingOf(context),
+            isDesktop: PlatformCapabilities.isDesktop,
+            environment: env,
+            triggerGlobalX: triggerGlobalX,
+            triggerGlobalY: triggerGlobalY,
+            triggerViewportWidth: triggerViewportWidth,
+            triggerViewportHeight: triggerViewportHeight,
+          );
+          final centered = placement.alignment == Alignment.center;
           return FadeTransition(
             opacity: fade,
             child: centered
@@ -134,17 +151,21 @@ Future<T?> showEhSheet<T>({
       ),
     );
   }
-  return showCupertinoModalPopup<T>(
-    context: context,
-    barrierDismissible: barrierDismissible,
-    barrierColor: barrierColor,
-    builder: (sheetContext) => EhSheetFrame(
-      triggerGlobalX: triggerGlobalX,
-      triggerGlobalY: triggerGlobalY,
-      triggerViewportWidth: triggerViewportWidth,
-      triggerViewportHeight: triggerViewportHeight,
-      environmentOverride: inheritedEnv,
-      child: builder(sheetContext),
+  return rootNavigator.push<T>(
+    _EhCupertinoModalSheetRoute<T>(
+      barrierDismissible: barrierDismissible,
+      canDismiss: canDismiss,
+      dismissibleListenable: dismissibleListenable,
+      barrierColor: barrierColor,
+      barrierLabel: CupertinoLocalizations.of(context).modalBarrierDismissLabel,
+      builder: (sheetContext) => EhSheetFrame(
+        triggerGlobalX: triggerGlobalX,
+        triggerGlobalY: triggerGlobalY,
+        triggerViewportWidth: triggerViewportWidth,
+        triggerViewportHeight: triggerViewportHeight,
+        environmentOverride: inheritedEnv,
+        child: builder(sheetContext),
+      ),
     ),
   );
 }
@@ -157,6 +178,82 @@ Offset? _triggerGlobalOffsetOf(BuildContext context) {
     return renderObject.localToGlobal(renderObject.size.center(Offset.zero));
   }
   return null;
+}
+
+class _EhSheetDialogRoute<T> extends RawDialogRoute<T> {
+  _EhSheetDialogRoute({
+    required super.pageBuilder,
+    super.barrierDismissible = true,
+    super.barrierColor,
+    super.barrierLabel,
+    super.transitionDuration,
+    super.transitionBuilder,
+    super.requestFocus,
+    super.traversalEdgeBehavior,
+    bool Function()? canDismiss,
+    this.dismissibleListenable,
+  }) : canDismissCallback = canDismiss;
+
+  final bool Function()? canDismissCallback;
+  final ValueListenable<bool>? dismissibleListenable;
+
+  void _handleDismissibleChanged() {
+    changedExternalState();
+  }
+
+  @override
+  void install() {
+    super.install();
+    dismissibleListenable?.addListener(_handleDismissibleChanged);
+  }
+
+  @override
+  void dispose() {
+    dismissibleListenable?.removeListener(_handleDismissibleChanged);
+    super.dispose();
+  }
+
+  @override
+  bool get barrierDismissible =>
+      super.barrierDismissible &&
+      (dismissibleListenable?.value ?? true) &&
+      (canDismissCallback?.call() ?? true);
+}
+
+class _EhCupertinoModalSheetRoute<T> extends CupertinoModalPopupRoute<T> {
+  _EhCupertinoModalSheetRoute({
+    required super.builder,
+    super.barrierColor,
+    super.barrierLabel,
+    super.barrierDismissible = true,
+    bool Function()? canDismiss,
+    this.dismissibleListenable,
+  }) : canDismissCallback = canDismiss;
+
+  final bool Function()? canDismissCallback;
+  final ValueListenable<bool>? dismissibleListenable;
+
+  void _handleDismissibleChanged() {
+    changedExternalState();
+  }
+
+  @override
+  void install() {
+    super.install();
+    dismissibleListenable?.addListener(_handleDismissibleChanged);
+  }
+
+  @override
+  void dispose() {
+    dismissibleListenable?.removeListener(_handleDismissibleChanged);
+    super.dispose();
+  }
+
+  @override
+  bool get barrierDismissible =>
+      super.barrierDismissible &&
+      (dismissibleListenable?.value ?? true) &&
+      (canDismissCallback?.call() ?? true);
 }
 
 /// Resolved positioning metrics for [EhSheetFrame], keeping sheets off foldable
@@ -300,8 +397,16 @@ class EhSheetFrame extends StatelessWidget {
     double? triggerViewportHeight,
   }) {
     const inset = EhSheetTokens.inset;
-    final topPad = math.max(safeArea.top, inset);
-    final bottomPad = math.max(safeArea.bottom, inset);
+    final effectiveSafeArea = environment == null
+        ? safeArea
+        : EdgeInsets.fromLTRB(
+            math.max(safeArea.left, environment.safeArea.left),
+            math.max(safeArea.top, environment.safeArea.top),
+            math.max(safeArea.right, environment.safeArea.right),
+            math.max(safeArea.bottom, environment.safeArea.bottom),
+          );
+    final topPad = math.max(effectiveSafeArea.top, inset);
+    final bottomPad = math.max(effectiveSafeArea.bottom, inset);
     // Ignore stale trigger coordinates if posture changed substantially.
     final effectiveTriggerX =
         (triggerViewportWidth != null &&
@@ -325,7 +430,7 @@ class EhSheetFrame extends StatelessWidget {
           final halfAvoid = math.max(fold.width, _duoMinAvoidWidth) / 2;
           final splitPlacement = _placeAroundFold(
             viewportSize: viewportSize,
-            safeArea: safeArea,
+            safeArea: effectiveSafeArea,
             avoidLeft: foldCenter - halfAvoid,
             avoidRight: foldCenter + halfAvoid,
             effectiveTriggerX: effectiveTriggerX,
@@ -338,7 +443,7 @@ class EhSheetFrame extends StatelessWidget {
           final halfAvoid = math.max(fold.height, _duoMinAvoidWidth) / 2;
           final tabletopPlacement = _placeAroundHorizontalFold(
             viewportSize: viewportSize,
-            safeArea: safeArea,
+            safeArea: effectiveSafeArea,
             avoidTop: foldCenter - halfAvoid,
             avoidBottom: foldCenter + halfAvoid,
             effectiveTriggerY: effectiveTriggerY,
@@ -351,7 +456,7 @@ class EhSheetFrame extends StatelessWidget {
 
       // When laid flat (180°), UIKit does not report an active division region
       // on iPhone Duo, so split strictly around the physical midline (±13.5pt)
-      // only when confirmed to be an unfolded Duo inner display.
+      // when confirmed to be an unfolded Duo inner display.
       if (environment.nativeSupported &&
           environment.duoVerticalBar &&
           viewportSize.width >= duoInnerMinWidth) {
@@ -359,7 +464,7 @@ class EhSheetFrame extends StatelessWidget {
         const halfAvoid = _duoMinAvoidWidth / 2;
         final splitPlacement = _placeAroundFold(
           viewportSize: viewportSize,
-          safeArea: safeArea,
+          safeArea: effectiveSafeArea,
           avoidLeft: midline - halfAvoid,
           avoidRight: midline + halfAvoid,
           effectiveTriggerX: effectiveTriggerX,
@@ -370,9 +475,50 @@ class EhSheetFrame extends StatelessWidget {
       }
     }
 
+    // Fallback when native Duo metadata is absent (non-native host/tests),
+    // matching unfolded iPhone Duo inner viewport (900..1023 x 600..767)
+    // without affecting iPads (>= 1024pt) or landscape phones (< 600pt).
+    final bool hasNativeMetadata = environment?.nativeSupported ?? false;
+    if (!hasNativeMetadata &&
+        !isDesktop &&
+        PlatformCapabilities.hostPlatform == TargetPlatform.iOS &&
+        viewportSize.width >= duoInnerMinWidth &&
+        viewportSize.width < 1024 &&
+        viewportSize.height >= 600 &&
+        viewportSize.height < 768) {
+      final midline = viewportSize.width / 2;
+      const halfAvoid = _duoMinAvoidWidth / 2;
+      final splitPlacement = _placeAroundFold(
+        viewportSize: viewportSize,
+        safeArea: effectiveSafeArea,
+        avoidLeft: midline - halfAvoid,
+        avoidRight: midline + halfAvoid,
+        effectiveTriggerX: effectiveTriggerX,
+      );
+      if (splitPlacement != null) {
+        return EhSheetPlacement(
+          padding: splitPlacement.padding,
+          alignment: splitPlacement.alignment,
+          maxWidth: math.min(
+            EhSheetTokens.duoInnerMaxWidth,
+            splitPlacement.maxWidth,
+          ),
+          maxHeight: splitPlacement.maxHeight,
+          avoidsFold: true,
+        );
+      }
+    }
+
     final centered = isDesktop || viewportSize.width >= EhSheetTokens.centeredFrom;
-    final leftPad = math.max(safeArea.left, inset);
-    final rightPad = math.max(safeArea.right, inset);
+    final bool hasDuoBar = environment?.hasDuoVerticalBar ?? false;
+    final leftPad =
+        hasDuoBar && environment?.systemBarEdge == 'left'
+        ? effectiveSafeArea.left + inset
+        : math.max(effectiveSafeArea.left, inset);
+    final rightPad =
+        hasDuoBar && environment?.systemBarEdge == 'right'
+        ? effectiveSafeArea.right + inset
+        : math.max(effectiveSafeArea.right, inset);
     final usableWidth = math.max(0.0, viewportSize.width - leftPad - rightPad);
     return EhSheetPlacement(
       padding: EdgeInsets.fromLTRB(leftPad, topPad, rightPad, bottomPad),
@@ -542,6 +688,7 @@ class EhSheetHeader extends StatelessWidget {
     this.onClose,
     this.trailing,
     this.closeLabel,
+    this.canClose = true,
   });
 
   final String title;
@@ -549,6 +696,7 @@ class EhSheetHeader extends StatelessWidget {
   final VoidCallback? onClose;
   final Widget? trailing;
   final String? closeLabel;
+  final bool canClose;
 
   @override
   Widget build(BuildContext context) {
@@ -558,43 +706,56 @@ class EhSheetHeader extends StatelessWidget {
         PlatformCapabilities.hostPlatform == TargetPlatform.android
         ? 48.0
         : 44.0;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!PlatformCapabilities.isDesktop) ...[
-            Container(
-              width: 36,
-              height: 5,
-              decoration: BoxDecoration(
-                color: palette.text3
-                    .resolveFrom(context)
-                    .withValues(alpha: .45),
-                borderRadius: BorderRadius.circular(3),
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      excludeFromSemantics: true,
+      onVerticalDragEnd: canClose && !PlatformCapabilities.isDesktop
+          ? (details) {
+              if ((details.primaryVelocity ?? 0) > 250) {
+                (onClose ?? () => Navigator.of(context).maybePop())();
+              }
+            }
+          : null,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!PlatformCapabilities.isDesktop) ...[
+              Container(
+                width: 36,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: palette.text3
+                      .resolveFrom(context)
+                      .withValues(alpha: .45),
+                  borderRadius: BorderRadius.circular(3),
+                ),
               ),
-            ),
-            const SizedBox(height: 6),
-          ],
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: actionWidth,
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: EhButton(
-                      icon: CupertinoIcons.xmark,
-                      style: EhButtonStyle.glass,
-                      semanticLabel:
-                          closeLabel ??
-                          CupertinoLocalizations.of(context)
-                              .modalBarrierDismissLabel,
-                      onPressed: onClose ?? () => Navigator.of(context).pop(),
+              const SizedBox(height: 6),
+            ],
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: actionWidth,
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: EhButton(
+                        icon: CupertinoIcons.xmark,
+                        size: actionWidth,
+                        style: EhButtonStyle.glass,
+                        semanticLabel:
+                            closeLabel ??
+                            CupertinoLocalizations.of(context)
+                                .modalBarrierDismissLabel,
+                        onPressed: canClose
+                            ? (onClose ?? () => Navigator.of(context).pop())
+                            : null,
+                      ),
                     ),
                   ),
-                ),
                 Expanded(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -635,10 +796,11 @@ class EhSheetHeader extends StatelessWidget {
                     child: trailing ?? const SizedBox.shrink(),
                   ),
                 ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -652,11 +814,16 @@ class EhSheetGroup extends StatelessWidget {
     required this.children,
     this.margin = const EdgeInsets.symmetric(horizontal: 16),
     this.dividerIndent = 14,
+    this.tray = true,
   });
 
   final List<Widget> children;
   final EdgeInsetsGeometry margin;
   final double dividerIndent;
+
+  /// When `false`, rows sit directly on [EhSheetSurface] separated only by
+  /// hairlines without an inner rounded tray container.
+  final bool tray;
 
   static Color trayColor(BuildContext context) {
     final dark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
@@ -668,6 +835,22 @@ class EhSheetGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final separator = EhPalette.separator.resolveFrom(context);
+    final list = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < children.length; i++) ...[
+          if (i > 0)
+            Padding(
+              padding: EdgeInsetsDirectional.only(start: dividerIndent),
+              child: Container(height: .5, color: separator),
+            ),
+          children[i],
+        ],
+      ],
+    );
+    if (!tray) {
+      return Padding(padding: margin, child: list);
+    }
     return Container(
       margin: margin,
       decoration: BoxDecoration(
@@ -675,19 +858,7 @@ class EhSheetGroup extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var i = 0; i < children.length; i++) ...[
-            if (i > 0)
-              Padding(
-                padding: EdgeInsetsDirectional.only(start: dividerIndent),
-                child: Container(height: .5, color: separator),
-              ),
-            children[i],
-          ],
-        ],
-      ),
+      child: list,
     );
   }
 }

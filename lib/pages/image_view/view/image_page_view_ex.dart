@@ -104,7 +104,10 @@ class ImagePhotoView extends GetView<ViewExtController> {
             showImageSheet(
               context,
               () async {
-                await controller.reloadImage(imageSer, changeSource: true);
+                await controller.reloadImage(
+                  imageSer,
+                  changeSource: !controller.isImage509(imageSer),
+                );
                 // controller.photoViewController.reset();
               },
               imageUrl: _currentImage?.imageUrl ?? '',

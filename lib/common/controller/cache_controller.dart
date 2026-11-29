@@ -43,12 +43,14 @@ class CacheController extends GetxController with StateMixin<String> {
   }
 
   Future<void> clearDioCache({required String path}) async {
-    // DioCacheManager(CacheConfig(databasePath: Global.appSupportPath))
-    //     .deleteByPrimaryKey(path, requestMethod: 'GET');
-    // DioCacheManager(CacheConfig(databasePath: Global.appSupportPath))
-    //     .deleteByPrimaryKey(path, requestMethod: 'POST');
+    final normalized = path.trim();
+    if (normalized.isEmpty) {
+      return;
+    }
 
-    await Api.cacheOption.store?.deleteFromPath(RegExp(RegExp.escape(path)));
+    await Api.cacheOption.store?.deleteFromPath(
+      RegExp('^${RegExp.escape(normalized)}(?:\\?|\$)'),
+    );
   }
 
   Future<String> getTotCacheSize() async {

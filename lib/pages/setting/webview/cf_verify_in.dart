@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
 import 'package:eros_fe/common/controller/user_controller.dart';
 import 'package:eros_fe/common/service/auth_session_service.dart';
+import 'package:eros_fe/common/service/dawn_reward_service.dart';
 import 'package:eros_fe/common/service/theme_service.dart';
 import 'package:eros_fe/const/eh_palette.dart';
 import 'package:eros_fe/index.dart';
@@ -144,6 +145,9 @@ Future<void> applyCfVerification(
       (rawIgneous != null && rawIgneous.isNotEmpty && rawIgneous != 'mystery')
           ? rawIgneous
           : null;
+  final DawnRewardService? dawnService =
+      Get.isRegistered<DawnRewardService>() ? Get.find<DawnRewardService>() : null;
+  final int? dawnEpochBefore = dawnService?.sessionEpoch;
 
   controller.user(cur.copyWith(
     memberId: (verification.value('ipb_member_id') ?? cur.memberId)?.oN,
@@ -155,6 +159,18 @@ Future<void> applyCfVerification(
     cfDuid: (verification.value('cf_duid') ?? cur.cfDuid)?.oN,
     userAgent: (verification.userAgent ?? cur.userAgent)?.oN,
   ));
+
+  // If CF verification refreshed jar-only cookies without mutating tracked User
+  // fields, still advance DawnRewardService's epoch so pre-reauth checks are
+  // never coalesced onto stale credentials.
+  if (dawnService != null &&
+      dawnEpochBefore != null &&
+      dawnService.sessionEpoch == dawnEpochBefore &&
+      verification.cookies.isNotEmpty) {
+    final resolvedMember =
+        verification.value('ipb_member_id') ?? controller.user.value.memberId;
+    unawaited(dawnService.handleReauthenticated(memberId: resolvedMember));
+  }
 }
 
 /// 询问用户是否去验证；验证完成并已保存时返回 true

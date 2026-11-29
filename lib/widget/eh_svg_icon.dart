@@ -2059,6 +2059,13 @@ abstract final class EhSvgRegistry {
       EhSvgCircle(14.5, 12, 0.85, filled: true),
       EhSvgPath('M11 15l1 1 1-1'),
     ]);
+    const sunrise = EhSvgSpec([
+      EhSvgPath('M3 18.5h18'),
+      EhSvgPath('M6.4 18.5a5.6 5.6 0 0 1 11.2 0'),
+      EhSvgPath('M12 4.5v3'),
+      EhSvgPath('M5.1 8.7l2 2'),
+      EhSvgPath('M18.9 8.7l-2 2'),
+    ]);
 
     // ---- Register CupertinoIcons ----
     reg(CupertinoIcons.square_grid_2x2, grid2x2);
@@ -2180,6 +2187,8 @@ abstract final class EhSvgRegistry {
     reg(CupertinoIcons.textformat, textFormat);
     reg(CupertinoIcons.circle, circleOutline);
     reg(CupertinoIcons.ant, ant);
+    reg(CupertinoIcons.sunrise, sunrise);
+    reg(CupertinoIcons.sunrise_fill, sunrise);
 
     // ---- Register Material Icons ----
     reg(Icons.arrow_back, arrowLeft);

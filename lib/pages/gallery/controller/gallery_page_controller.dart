@@ -340,17 +340,75 @@ class GalleryPageController extends GetxController
     gState.itemController?.update();
   }
 
+  Map<int, int> snapshotImageInfoFetchGenerations() =>
+      Map<int, int>.from(_imageInfoFetchGen);
+
+  /// Applies a background precache result for [precached.ser] only when no
+  /// newer direct fetch / reload / changeSource has started since the precache
+  /// began, and never overwrites a different already-resolved image URL,
+  /// `sourceId`, or `showKey`.
+  GalleryImage? applyPrecachedImage(
+    GalleryImage precached, {
+    required int expectedGeneration,
+  }) {
+    final int ser = precached.ser;
+    if ((_imageInfoFetchGen[ser] ?? 0) != expectedGeneration) {
+      return gState.imageMap[ser];
+    }
+    final GalleryImage? existing = gState.imageMap[ser];
+    if (existing == null) {
+      return null;
+    }
+    final String existingUrl = existing.imageUrl?.trim() ?? '';
+    final String incomingUrl = precached.imageUrl?.trim() ?? '';
+    if (existingUrl.isNotEmpty) {
+      if (incomingUrl != existingUrl) {
+        return existing;
+      }
+      // Same resolved URL: only mark disk/memory precache completion without
+      // clobbering sourceId, changeSource, or gallery showKey (another page
+      // may have updated galleryProvider.showKey more recently).
+      return _uptImageBySer(
+        ser: ser,
+        updateShowKey: false,
+        imageCallback: (val) => val.copyWith(completeCache: true.oN),
+      );
+    }
+    final bool allowShowKey = gState.galleryProvider?.showKey?.isEmpty ?? true;
+    final GalleryImage toStore = allowShowKey
+        ? precached
+        : precached.copyWith(showKey: gState.galleryProvider?.showKey.oN);
+    return _uptImageBySer(
+      ser: ser,
+      updateShowKey: allowShowKey,
+      imageCallback: (_) => toStore,
+    );
+  }
+
   GalleryImage? uptImageBySer({
     required int ser,
     required ImageCallback imageCallback,
+  }) => _uptImageBySer(
+    ser: ser,
+    imageCallback: imageCallback,
+    updateShowKey: true,
+  );
+
+  GalleryImage? _uptImageBySer({
+    required int ser,
+    required ImageCallback imageCallback,
+    required bool updateShowKey,
   }) {
     final int? _index =
         gState.images.indexWhere((GalleryImage element) => element.ser == ser);
     if (_index != null && _index >= 0) {
-      final image = imageCallback(gState.images[_index]);
+      final prevImage = gState.images[_index];
+      final image = imageCallback(prevImage);
 
-      // update showKey
-      if (image.showKey != null &&
+      // update showKey only when this update actually introduces a new showKey
+      if (updateShowKey &&
+          image.showKey != null &&
+          image.showKey != prevImage.showKey &&
           image.showKey != gState.galleryProvider?.showKey) {
         logger.d('update showKey ${image.showKey}');
         gState.galleryProvider = gState.galleryProvider?.copyWith(
@@ -577,12 +635,24 @@ class GalleryPageController extends GetxController
     return true;
   }
 
+  /// 每页单调递增的元数据拉取代次，防止并发重载时旧请求覆盖新请求结果。
+  final Map<int, int> _imageInfoFetchGen = <int, int>{};
+
   /// 获取当前页的图片信息
   Future<GalleryImage?> fetchAndParserImageInfo(
     int itemSer, {
     CancelToken? cancelToken,
     bool changeSource = false,
     bool refresh = false,
+    @visibleForTesting
+    Future<GalleryImage?> Function(
+      String href, {
+      String? showKey,
+      bool refresh,
+      String? sourceId,
+      CancelToken? cancelToken,
+    })?
+    imageInfoFetcher,
   }) async {
     logger.t('fetchAndParserImageInfo $itemSer');
     try {
@@ -595,36 +665,54 @@ class GalleryPageController extends GetxController
 
       final String? _largeImageUrl = _curImages.imageUrl;
 
-      // 大图url为空或者宽高信息为空的时候 都会解析获取
-      if (_largeImageUrl != null &&
+      // 仅在非强刷、非换源时复用已有完整元数据；强刷/换源必须走网络重新解析。
+      if (!refresh &&
+          !changeSource &&
+          _largeImageUrl != null &&
           _largeImageUrl.isNotEmpty &&
           _curImages.imageHeight != null &&
           _curImages.imageWidth != null) {
         return gState.imageMap[itemSer];
       } else {
+        final int fetchGen = (_imageInfoFetchGen[itemSer] ?? 0) + 1;
+        _imageInfoFetchGen[itemSer] = fetchGen;
+
         final String? _sourceId =
-            changeSource ? gState.imageMap[itemSer]?.sourceId : '';
+            changeSource ? gState.imageMap[itemSer]?.sourceId : null;
 
         final _showKey = gState.galleryProvider?.showKey;
+        final String href = (gState.imageMap[itemSer]?.href ?? '').trim();
 
         logger.t(
-            'ser:$itemSer ,href: ${gState.imageMap[itemSer]?.href} , _sourceId: $_sourceId');
+            'ser:$itemSer ,href: $href , _sourceId: $_sourceId');
 
         try {
-          if (changeSource) {
-            logger.d('itemSer$itemSer 换源加载 start');
-            // 删除旧缓存
-            await _cacheController.clearDioCache(
-                path: gState.imageMap[itemSer]?.href ?? '');
+          if ((changeSource || refresh) && href.isNotEmpty) {
+            if (changeSource) {
+              logger.d('itemSer$itemSer 换源加载 start');
+            }
+            // 删除旧缓存（包括 509 缓存页，但不改变 sourceId）
+            await _cacheController.clearDioCache(path: href);
+          }
+
+          if (_imageInfoFetchGen[itemSer] != fetchGen) {
+            return gState.imageMap[itemSer];
           }
 
           // 请求当前页信息
-          final GalleryImage? _image = await fetchImageInfoByApi(
-            gState.imageMap[itemSer]?.href ?? '',
+          final fetcher = imageInfoFetcher ?? fetchImageInfoByApi;
+          final GalleryImage? _image = await fetcher(
+            href,
             sourceId: _sourceId,
             refresh: changeSource || refresh,
             showKey: _showKey,
+            cancelToken: cancelToken,
           );
+
+          // 较早发出的请求若晚于新请求返回，直接丢弃，不覆盖 imageMap 或 showKey。
+          if (_imageInfoFetchGen[itemSer] != fetchGen) {
+            return gState.imageMap[itemSer];
+          }
 
           logger.t('fetch _image ${_image?.toJson()}');
 
@@ -641,10 +729,11 @@ class GalleryPageController extends GetxController
           }
 
           if (_image == null) {
-            return _curImages;
+            return gState.imageMap[itemSer] ?? _curImages;
           }
 
-          final __image = _curImages.copyWith(
+          final GalleryImage latestCur = gState.imageMap[itemSer] ?? _curImages;
+          final __image = latestCur.copyWith(
             sourceId: _image.sourceId.oN,
             imageUrl: _image.imageUrl.oN,
             imageWidth: _image.imageWidth.oN,

@@ -15,7 +15,9 @@ import 'package:eros_fe/pages/image_view/view/reader_image_gesture.dart';
 import 'package:eros_fe/utils/gallery_image_export.dart';
 import 'package:eros_fe/utils/share_service.dart';
 import 'package:eros_fe/widget/app_modal.dart';
+import 'package:eros_fe/widget/eh_buttons.dart';
 import 'package:eros_fe/widget/image/extended_saf_image_privider.dart';
+import 'package:eros_fe/widget/image_limit_sheet.dart';
 import 'package:eros_fe/widget/liquid_glass_popup.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/cupertino.dart';
@@ -33,49 +35,90 @@ import '../controller/view_controller.dart';
 const double kPageViewPadding = 4.0;
 
 class ViewErr509 extends StatelessWidget {
-  const ViewErr509({super.key, required this.ser});
+  const ViewErr509({
+    super.key,
+    required this.ser,
+    required this.onReload,
+    this.onOpenQuotaSheet,
+  });
+
   final int ser;
+  final VoidCallback onReload;
+  final VoidCallback? onOpenQuotaSheet;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      alignment: Alignment.center,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            height: 100,
-            width: 100,
-            constraints: const BoxConstraints(
-              maxHeight: 100,
-              maxWidth: 100,
-            ),
-            alignment: Alignment.center,
+    final l10n = L10n.of(context);
+    final darkTheme = CupertinoTheme.of(context).copyWith(
+      brightness: Brightness.dark,
+    );
+    final base = darkTheme.textTheme.textStyle;
+
+    return CupertinoTheme(
+      data: darkTheme,
+      child: Center(
+        key: ValueKey<String>('view-err-509-$ser'),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 280),
             child: Column(
-              children: [
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const EhSvgIcon(
+                  CupertinoIcons.photo,
+                  size: 40,
+                  color: Color(0x8AFFFFFF),
+                ),
+                const SizedBox(height: 14),
                 Text(
-                  '509',
-                  style: TextStyle(
-                    fontSize: 20,
-                    color: CupertinoColors.systemPink.darkColor,
+                  l10n.image_limit_hit_title,
+                  textAlign: TextAlign.center,
+                  style: base.copyWith(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                    color: CupertinoColors.white,
                   ),
                 ),
-                Expanded(
-                  child: EhSvgFaIcon(
-                    FontAwesomeIcons.fill,
-                    size: 77,
-                    color: CupertinoColors.systemPink.darkColor,
+                const SizedBox(height: 6),
+                Text(
+                  l10n.image_limit_hit_body,
+                  textAlign: TextAlign.center,
+                  style: base.copyWith(
+                    fontSize: 13,
+                    height: 1.45,
+                    color: const Color(0xA6FFFFFF),
+                  ),
+                ),
+                const SizedBox(height: 22),
+                SizedBox(
+                  width: 220,
+                  child: EhButton(
+                    key: const ValueKey<String>('view-err-509-reload'),
+                    label: l10n.reload,
+                    style: EhButtonStyle.prominent,
+                    size: 44,
+                    expand: true,
+                    onPressed: onReload,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: 220,
+                  child: EhButton(
+                    key: const ValueKey<String>('view-err-509-reset'),
+                    label: l10n.reset_image_limits_ellipsis,
+                    style: EhButtonStyle.glass,
+                    size: 44,
+                    expand: true,
+                    onPressed: onOpenQuotaSheet ??
+                        () => showImageLimitSheet(context, reloadSer: ser),
                   ),
                 ),
               ],
             ),
           ),
-          Text(
-            '$ser',
-            style: const TextStyle(
-                color: CupertinoColors.secondarySystemBackground),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -354,15 +397,11 @@ class ImageExt extends GetView<ViewExtController> {
             logger.d('Failed url: $url');
             fadeAnimationController.reset();
 
-            final reload =
-                (controller.vState.errCountMap[ser] ?? 0) < retryCount;
-            if (reload) {
-              Future.delayed(const Duration(milliseconds: 100))
-                  .then((_) => reloadImage());
-              controller.vState.errCountMap
-                  .update(ser, (int value) => value + 1, ifAbsent: () => 1);
-              logger.d('$ser 重试 第 ${controller.vState.errCountMap[ser]} 次');
-            }
+            final reload = controller.scheduleAutoRetry(
+              ser,
+              maxRetries: retryCount,
+              changeSource: true,
+            );
 
             if (reload) {
               // return const SizedBox.shrink();
@@ -501,15 +540,11 @@ class ImageExtProvider extends GetView<ViewExtController> {
 
             // logger.d('Failed e: ${state.lastException}\n${state.lastStack}');
 
-            bool reload = false;
-            reload = (controller.vState.errCountMap[ser] ?? 0) < retryCount;
-            if (reload) {
-              Future.delayed(const Duration(milliseconds: 100))
-                  .then((_) => reloadImage());
-              controller.vState.errCountMap
-                  .update(ser, (int value) => value + 1, ifAbsent: () => 1);
-              logger.d('$ser 重试 第 ${controller.vState.errCountMap[ser]} 次');
-            }
+            final bool reload = controller.scheduleAutoRetry(
+              ser,
+              maxRetries: retryCount,
+              changeSource: true,
+            );
 
             if (reload) {
               // return const SizedBox.shrink();

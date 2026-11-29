@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
 import 'package:eros_fe/common/controller/user_controller.dart';
 import 'package:eros_fe/common/service/auth_session_service.dart';
+import 'package:eros_fe/common/service/dawn_reward_service.dart';
 import 'package:eros_fe/common/service/theme_service.dart';
 import 'package:eros_fe/component/exception/error.dart';
 import 'package:eros_fe/component/setting/android_setting_group.dart';
@@ -17,10 +20,44 @@ import 'package:eros_fe/pages/setting/webview/cf_verify_in.dart';
 import 'package:eros_fe/pages/tab/controller/setting_controller.dart';
 import 'package:eros_fe/widget/eh_buttons.dart';
 import 'package:eros_fe/widget/eh_sheet.dart';
+import 'package:eros_fe/widget/image_limit_tile.dart';
 import 'package:eros_fe/widget/user_avatar_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+
+/// Runs password re-authentication while snapshotting [DawnRewardService]'s
+/// `sessionEpoch` BEFORE `loginAction` so cookie-interceptor updates during
+/// login advance the epoch once without being invalidated by a second bump.
+@visibleForTesting
+Future<User?> performPasswordReauthWithDawnSync({
+  required UserController userCtrl,
+  required Future<User?> Function() loginAction,
+  DawnRewardService? dawnService,
+}) async {
+  final DawnRewardService? dawn = dawnService ??
+      (Get.isRegistered<DawnRewardService>()
+          ? Get.find<DawnRewardService>()
+          : null);
+  final int? dawnEpochBefore = dawn?.sessionEpoch;
+  final result = await loginAction();
+  if (result != null && (result.memberId?.isNotEmpty ?? false)) {
+    userCtrl.user(
+      userCtrl.user.value.copyWith(
+        memberId: result.memberId?.oN,
+        passHash: result.passHash?.oN,
+        igneous: (result.igneous ?? userCtrl.user.value.igneous)?.oN,
+        sk: (result.sk ?? userCtrl.user.value.sk)?.oN,
+      ),
+    );
+    if (dawn != null &&
+        dawnEpochBefore != null &&
+        dawn.sessionEpoch == dawnEpochBefore) {
+      unawaited(dawn.handleReauthenticated(memberId: result.memberId));
+    }
+  }
+  return result;
+}
 
 /// 从任意上下文（账号页或启动顶部通知胶囊）唤起三态材质「重新认证」面板
 Future<void> showReauthenticateSheet(BuildContext context) async {
@@ -544,6 +581,28 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
           strings: strings,
           onReauthenticate: () => showReauthenticateSheet(context),
         ),
+        const SizedBox(height: 12),
+        if (_isAndroid)
+          const AndroidSettingGroup(
+            children: <Widget>[
+              ImageLimitTile(),
+            ],
+          )
+        else
+          ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: palette.surface.resolveFrom(context),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: palette.hairline.resolveFrom(context),
+                  width: 0.5,
+                ),
+              ),
+              child: const ImageLimitTile(),
+            ),
+          ),
 
         _SectionHeader(title: strings.sectionSiteStatus),
         if (_isAndroid)
@@ -970,6 +1029,22 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
                 ),
               ),
 
+              const SizedBox(height: 14),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: palette.surface.resolveFrom(context),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: palette.hairline.resolveFrom(context),
+                      width: 0.5,
+                    ),
+                  ),
+                  child: const ImageLimitTile(),
+                ),
+              ),
+
               const SizedBox(height: 18),
               // 下方双列：左凭据，右到期提醒与退出
               LayoutBuilder(
@@ -1194,16 +1269,11 @@ class _ReauthenticateSheetBodyState extends State<ReauthenticateSheetBody> {
     });
 
     try {
-      final result = await userLogin(username, pwd);
+      final result = await performPasswordReauthWithDawnSync(
+        userCtrl: userCtrl,
+        loginAction: () => userLogin(username, pwd),
+      );
       if (result != null && (result.memberId?.isNotEmpty ?? false)) {
-        userCtrl.user(
-          userCtrl.user.value.copyWith(
-            memberId: result.memberId?.oN,
-            passHash: result.passHash?.oN,
-            igneous: (result.igneous ?? userCtrl.user.value.igneous)?.oN,
-            sk: (result.sk ?? userCtrl.user.value.sk)?.oN,
-          ),
-        );
         bool hasEx = _hasValidIgneous(userCtrl);
         if (!hasEx) {
           try {
@@ -1267,10 +1337,21 @@ class _ReauthenticateSheetBodyState extends State<ReauthenticateSheetBody> {
       return;
     }
 
+    final DawnRewardService? dawnService =
+        Get.isRegistered<DawnRewardService>()
+            ? Get.find<DawnRewardService>()
+            : null;
+    final int? dawnEpochBefore = dawnService?.sessionEpoch;
+
     await applyCfVerification(verification);
     final memberId =
         verification.value('ipb_member_id') ?? userCtrl.user.value.memberId;
     if (memberId != null && memberId.isNotEmpty) {
+      if (dawnService != null &&
+          dawnEpochBefore != null &&
+          dawnService.sessionEpoch == dawnEpochBefore) {
+        unawaited(dawnService.handleReauthenticated(memberId: memberId));
+      }
       AuthSessionService.ensure().recordAuthSuccess(
         memberId: memberId,
         method: withPassword ? AuthMethodKind.password : AuthMethodKind.cfVerify,
