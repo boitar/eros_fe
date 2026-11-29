@@ -143,74 +143,80 @@ class MessageLookup extends MessageLookupByLibrary {
 
   static String m60(cost) => "GP が不足しています（${cost} GP 必要）";
 
-  static String m61(remaining) => "残り ${remaining}";
+  static String m61(cost) =>
+      "現在の IP では標準画質（1280x）のみ閲覧でき、時間経過で回復します。${cost} GP で 24 時間のアカウント枠を解除することもできます。";
 
-  static String m62(hours) => "${hours} 時間前に更新";
+  static String m62(cost) =>
+      "任意で ${cost} GP を使って 24 時間のアカウント制限枠を解除できます（Cookie 削除で元に戻ります）。";
 
-  static String m63(minutes) => "${minutes} 分前に更新";
+  static String m63(remaining) => "残り ${remaining}";
 
-  static String m64(cost) => "高画質制限中 · 解除に ${cost} GP";
+  static String m64(hours) => "${hours} 時間前に更新";
 
-  static String m65(used, total) => "使用済み ${used} / ${total}";
+  static String m65(minutes) => "${minutes} 分前に更新";
 
-  static String m66(count) => "追加 ${count}";
+  static String m66(cost) => "高画質制限中 · 解除に ${cost} GP";
 
-  static String m67(gid, reused) => "#${gid} へローカル更新完了（${reused} ページ再利用）";
+  static String m67(used, total) => "使用済み ${used} / ${total}";
 
-  static String m68(count) => "${count} ページ取得";
+  static String m68(count) => "追加 ${count}";
 
-  static String m69(count) => "改訂約 ${count}";
+  static String m69(gid, reused) => "#${gid} へローカル更新完了（${reused} ページ再利用）";
 
-  static String m70(count) => "再利用 ${count} ページ";
+  static String m70(count) => "${count} ページ取得";
 
-  static String m71(reused, fetch) => "差分更新を開始しました（再利用 ${reused}、取得 ${fetch}）";
+  static String m71(count) => "改訂約 ${count}";
 
-  static String m72(count) => "新版 全 ${count} ページ";
+  static String m72(count) => "再利用 ${count} ページ";
 
-  static String m73(count) => "${count} 件のギャラリーのダウンロードが完了しました";
+  static String m73(reused, fetch) => "差分更新を開始しました（再利用 ${reused}、取得 ${fetch}）";
 
-  static String m74(title) => "「${title}」のダウンロードが完了しました";
+  static String m74(count) => "新版 全 ${count} ページ";
 
-  static String m75(count) => "${count} 件のギャラリーをダウンロード中";
+  static String m75(count) => "${count} 件のギャラリーのダウンロードが完了しました";
 
-  static String m76(completed, total) => "${completed}/${total} ページ完了";
+  static String m76(title) => "「${title}」のダウンロードが完了しました";
 
-  static String m77(modelName) => "モデル${modelName}";
+  static String m77(count) => "${count} 件のギャラリーをダウンロード中";
 
-  static String m78(count) => "${count} ページ";
+  static String m78(completed, total) => "${completed}/${total} ページ完了";
 
-  static String m79(seconds) => "${seconds} 秒";
+  static String m79(modelName) => "モデル${modelName}";
 
-  static String m80(page, total) => "${page} / ${total} ページ";
+  static String m80(count) => "${count} ページ";
 
-  static String m81(cost) => "${cost} GP でリセット";
+  static String m81(seconds) => "${seconds} 秒";
 
-  static String m82(rating) => "${rating} ⭐";
+  static String m82(page, total) => "${page} / ${total} ページ";
 
-  static String m83(ok, total) => "${ok}/${total} 接続可能";
+  static String m83(cost) => "${cost} GP でリセット";
 
-  static String m84(name) => "現在：${name}";
+  static String m84(rating) => "${rating} ⭐";
 
-  static String m85(time) => "· ${time} 同期";
+  static String m85(ok, total) => "${ok}/${total} 接続可能";
 
-  static String m86(tag) => "${tag} を追加";
+  static String m86(name) => "現在：${name}";
 
-  static String m87(count) => "全 ${count} ページ";
+  static String m87(time) => "· ${time} 同期";
 
-  static String m88(avg, count) => "平均 ${avg} · ${count} 件";
+  static String m88(tag) => "${tag} を追加";
 
-  static String m89(text) => "「${text}」を検索";
+  static String m89(count) => "全 ${count} ページ";
 
-  static String m90(count) => "${count} 件追加 · カンマ区切り";
+  static String m90(avg, count) => "平均 ${avg} · ${count} 件";
 
-  static String m91(count, per) => "全 ${count} ページ · 1ページ ${per} 枚";
+  static String m91(text) => "「${text}」を検索";
 
-  static String m92(count) => "トレント · ${count} 件";
+  static String m92(count) => "${count} 件追加 · カンマ区切り";
 
-  static String m93(tagNamespace) =>
+  static String m93(count, per) => "全 ${count} ページ · 1ページ ${per} 枚";
+
+  static String m94(count) => "トレント · ${count} 件";
+
+  static String m95(tagNamespace) =>
       "${Intl.select(tagNamespace, {'reclass': 'reclass', 'language': 'language', 'parody': 'parody', 'character': 'character', 'group': 'group', 'artist': 'artist', 'male': 'male', 'female': 'female', 'mixed': 'mixed', 'cosplayer': 'cosplayer', 'other': 'other', 'temp': 'temp'})}";
 
-  static String m94(version) => "アップデート利用可能！【${version}】";
+  static String m96(version) => "アップデート利用可能！【${version}】";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -880,6 +886,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "image_limits_browser_hint": MessageLookupByLibrary.simpleMessage(
       "外部ブラウザで E-Hentai ホームを開きます。リセット後に戻ると更新できます。",
     ),
+    "image_limits_browser_view_hint": MessageLookupByLibrary.simpleMessage(
+      "外部ブラウザで E-Hentai ホームを開き、戻ると自動で更新します。",
+    ),
     "image_limits_exhausted": MessageLookupByLibrary.simpleMessage("上限到達"),
     "image_limits_exhausted_desc": MessageLookupByLibrary.simpleMessage(
       "しばらく標準画質のみ表示されます",
@@ -887,11 +896,26 @@ class MessageLookup extends MessageLookupByLibrary {
     "image_limits_hd_locked_caption": MessageLookupByLibrary.simpleMessage(
       "高画質画像が制限されています。解除すると元画質で閲覧できます。",
     ),
+    "image_limits_hd_restricted_desc": m61,
+    "image_limits_hd_restricted_desc_no_cost":
+        MessageLookupByLibrary.simpleMessage(
+          "現在の IP では標準画質（1280x）のみ閲覧でき、時間経過で回復します。",
+        ),
+    "image_limits_hd_restricted_title": MessageLookupByLibrary.simpleMessage(
+      "高画質画像が制限中",
+    ),
+    "image_limits_ip_unlock_optional": m62,
+    "image_limits_ip_unrestricted": MessageLookupByLibrary.simpleMessage(
+      "IP ベース · 制限なし",
+    ),
+    "image_limits_ip_unrestricted_desc": MessageLookupByLibrary.simpleMessage(
+      "制限は IP アドレス単位で管理され、同じ IP の他ユーザーと共有されます。現在制限はありません。",
+    ),
     "image_limits_near": MessageLookupByLibrary.simpleMessage("上限間近"),
     "image_limits_nothing_to_reset": MessageLookupByLibrary.simpleMessage(
       "残量が十分なためリセット不要です",
     ),
-    "image_limits_remaining": m61,
+    "image_limits_remaining": m63,
     "image_limits_reset_done": MessageLookupByLibrary.simpleMessage(
       "画像制限をリセットしました",
     ),
@@ -911,18 +935,18 @@ class MessageLookup extends MessageLookupByLibrary {
     "image_limits_sync_failed": MessageLookupByLibrary.simpleMessage(
       "同期失敗 · タップして再試行",
     ),
-    "image_limits_synced_hours_ago": m62,
+    "image_limits_synced_hours_ago": m64,
     "image_limits_synced_just_now": MessageLookupByLibrary.simpleMessage(
       "たった今更新",
     ),
-    "image_limits_synced_minutes_ago": m63,
+    "image_limits_synced_minutes_ago": m65,
     "image_limits_syncing": MessageLookupByLibrary.simpleMessage("同期中…"),
     "image_limits_this_cost": MessageLookupByLibrary.simpleMessage("今回の消費"),
-    "image_limits_unlock_cost": m64,
+    "image_limits_unlock_cost": m66,
     "image_limits_unlock_cost_label": MessageLookupByLibrary.simpleMessage(
       "解除コスト",
     ),
-    "image_limits_used": m65,
+    "image_limits_used": m67,
     "image_limits_verifying": MessageLookupByLibrary.simpleMessage("結果を確認中…"),
     "image_save_busy": MessageLookupByLibrary.simpleMessage("画像を保存中です。"),
     "image_save_download": MessageLookupByLibrary.simpleMessage(
@@ -946,7 +970,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "import_export": MessageLookupByLibrary.simpleMessage("インポートとエクスポート"),
     "incremental_update_added": MessageLookupByLibrary.simpleMessage("追加ページ"),
-    "incremental_update_added_pages": m66,
+    "incremental_update_added_pages": m68,
     "incremental_update_all_reused": MessageLookupByLibrary.simpleMessage(
       "全ページをローカル再利用可能",
     ),
@@ -962,7 +986,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_comparing": MessageLookupByLibrary.simpleMessage(
       "新版ページを比較中…",
     ),
-    "incremental_update_completed_locally": m67,
+    "incremental_update_completed_locally": m69,
     "incremental_update_entry": MessageLookupByLibrary.simpleMessage(
       "ダウンロード済みギャラリーを差分更新",
     ),
@@ -979,13 +1003,13 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "incremental_update_mode_new_saf_desc":
         MessageLookupByLibrary.simpleMessage("新規タスクとして全ページを取得し、旧版をそのまま残します。"),
-    "incremental_update_need_download": m68,
+    "incremental_update_need_download": m70,
     "incremental_update_old_version": MessageLookupByLibrary.simpleMessage(
       "旧バージョン",
     ),
-    "incremental_update_replaced_approx": m69,
+    "incremental_update_replaced_approx": m71,
     "incremental_update_reused": MessageLookupByLibrary.simpleMessage("再利用"),
-    "incremental_update_reused_pages": m70,
+    "incremental_update_reused_pages": m72,
     "incremental_update_saf_inplace_unsupported":
         MessageLookupByLibrary.simpleMessage(
           "SAF ストレージはローカル再利用・上書き更新に未対応のため、新規タスクとして全ページ取得します。",
@@ -1000,7 +1024,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_start_saf_full": MessageLookupByLibrary.simpleMessage(
       "新版をすべて取得",
     ),
-    "incremental_update_started": m71,
+    "incremental_update_started": m73,
     "incremental_update_subtitle": MessageLookupByLibrary.simpleMessage(
       "未変更のローカルページを再利用",
     ),
@@ -1013,7 +1037,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_to_latest": MessageLookupByLibrary.simpleMessage(
       "最新版へ差分更新",
     ),
-    "incremental_update_total_pages": m72,
+    "incremental_update_total_pages": m74,
     "incremental_update_view_newer": MessageLookupByLibrary.simpleMessage(
       "新バージョンの詳細を見る",
     ),
@@ -1022,19 +1046,19 @@ class MessageLookup extends MessageLookupByLibrary {
     "input_error": MessageLookupByLibrary.simpleMessage("入力エラー"),
     "instantly": MessageLookupByLibrary.simpleMessage("即刻"),
     "ios_bg_download": MessageLookupByLibrary.simpleMessage("バックグラウンドダウンロード"),
-    "ios_bg_download_complete_multi": m73,
-    "ios_bg_download_complete_single": m74,
+    "ios_bg_download_complete_multi": m75,
+    "ios_bg_download_complete_single": m76,
     "ios_bg_download_complete_title": MessageLookupByLibrary.simpleMessage(
       "ダウンロード完了",
     ),
-    "ios_bg_download_multi_title": m75,
+    "ios_bg_download_multi_title": m77,
     "ios_bg_download_notify": MessageLookupByLibrary.simpleMessage(
       "ダウンロード完了通知",
     ),
     "ios_bg_download_notify_subtitle": MessageLookupByLibrary.simpleMessage(
       "バックグラウンドダウンロード完了時にローカル通知でお知らせします",
     ),
-    "ios_bg_download_progress_pages": m76,
+    "ios_bg_download_progress_pages": m78,
     "ios_bg_download_subtitle": MessageLookupByLibrary.simpleMessage(
       "音楽再生を中断せずにバックグラウンドでギャラリーのダウンロードを継続します",
     ),
@@ -1091,7 +1115,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "login_web": MessageLookupByLibrary.simpleMessage("Webでログイン"),
     "max_history": MessageLookupByLibrary.simpleMessage("最大履歴"),
     "min": MessageLookupByLibrary.simpleMessage("分"),
-    "model": m77,
+    "model": m79,
     "more_actions": MessageLookupByLibrary.simpleMessage("その他"),
     "more_thumbnails": MessageLookupByLibrary.simpleMessage("他のサムネイル"),
     "multi_download": MessageLookupByLibrary.simpleMessage("マルチダウンロード"),
@@ -1140,7 +1164,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "p_Rate": MessageLookupByLibrary.simpleMessage("評価"),
     "p_Similar": MessageLookupByLibrary.simpleMessage("類似のギャラリー"),
     "p_Torrent": MessageLookupByLibrary.simpleMessage("トレント"),
-    "page_count": m78,
+    "page_count": m80,
     "page_range": MessageLookupByLibrary.simpleMessage("ページ範囲"),
     "page_range_error": MessageLookupByLibrary.simpleMessage("入力範囲エラー"),
     "page_view_type": MessageLookupByLibrary.simpleMessage("Page View Type"),
@@ -1182,10 +1206,10 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "reader_fill_landscape": MessageLookupByLibrary.simpleMessage("横向きで全画面表示"),
     "reader_fill_portrait": MessageLookupByLibrary.simpleMessage("縦向きで全画面表示"),
-    "reader_interval_seconds": m79,
+    "reader_interval_seconds": m81,
     "reader_next_page": MessageLookupByLibrary.simpleMessage("次のページ"),
     "reader_page_layout": MessageLookupByLibrary.simpleMessage("ページレイアウト"),
-    "reader_page_of": m80,
+    "reader_page_of": m82,
     "reader_previous_page": MessageLookupByLibrary.simpleMessage("前のページ"),
     "reader_single_page": MessageLookupByLibrary.simpleMessage("単ページ"),
     "reader_surface_standard": MessageLookupByLibrary.simpleMessage("標準"),
@@ -1218,7 +1242,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "reset_image_limits_ellipsis": MessageLookupByLibrary.simpleMessage(
       "制限をリセット…",
     ),
-    "reset_image_limits_for": m81,
+    "reset_image_limits_for": m83,
     "reset_in_browser": MessageLookupByLibrary.simpleMessage("ブラウザでリセット"),
     "reset_irreversible": MessageLookupByLibrary.simpleMessage(
       "リセット後は元に戻せません。現在のページは自動で再読み込みされます。",
@@ -1251,7 +1275,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "s_Show_Expunged_Galleries": MessageLookupByLibrary.simpleMessage("削除済み"),
     "s_and": MessageLookupByLibrary.simpleMessage("〜"),
     "s_pages": MessageLookupByLibrary.simpleMessage("ページ"),
-    "s_stars": m82,
+    "s_stars": m84,
     "save": MessageLookupByLibrary.simpleMessage("保存"),
     "save_current_image": MessageLookupByLibrary.simpleMessage("表示中の画像を保存"),
     "save_into_album": MessageLookupByLibrary.simpleMessage("保存"),
@@ -1314,10 +1338,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_diag_eh_nodes": MessageLookupByLibrary.simpleMessage("E-Hentai ノード確認"),
     "sni_diag_retest": MessageLookupByLibrary.simpleMessage("再テスト"),
     "sni_diag_section": MessageLookupByLibrary.simpleMessage("接続診断"),
-    "sni_diag_summary_ok": m83,
+    "sni_diag_summary_ok": m85,
     "sni_diag_tap_to_test": MessageLookupByLibrary.simpleMessage("タップして確認"),
     "sni_doh_auto": MessageLookupByLibrary.simpleMessage("自動選択"),
-    "sni_doh_auto_selected": m84,
+    "sni_doh_auto_selected": m86,
     "sni_doh_polluted": MessageLookupByLibrary.simpleMessage("汚染の疑い"),
     "sni_doh_section": MessageLookupByLibrary.simpleMessage("DoH サーバー"),
     "sni_doh_speed_test": MessageLookupByLibrary.simpleMessage("速度計測"),
@@ -1328,7 +1352,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_doh_sync_success": MessageLookupByLibrary.simpleMessage(
       "最新の DoH リストを同期しました",
     ),
-    "sni_doh_synced_at": m85,
+    "sni_doh_synced_at": m87,
     "sni_doh_syncing": MessageLookupByLibrary.simpleMessage("同期中…"),
     "sni_doh_testing": MessageLookupByLibrary.simpleMessage("計測中…"),
     "sni_mode_compat": MessageLookupByLibrary.simpleMessage("互換モード"),
@@ -1350,7 +1374,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_status_untested": MessageLookupByLibrary.simpleMessage("未計測"),
     "sni_switch_to_standard": MessageLookupByLibrary.simpleMessage("標準接続に戻す"),
     "sp_add_quick_search": MessageLookupByLibrary.simpleMessage("クイック検索に追加"),
-    "sp_add_tag": m86,
+    "sp_add_tag": m88,
     "sp_all": MessageLookupByLibrary.simpleMessage("すべて"),
     "sp_all_favcats": MessageLookupByLibrary.simpleMessage("すべてのお気に入り"),
     "sp_archive_original": MessageLookupByLibrary.simpleMessage("オリジナルアーカイブ"),
@@ -1388,16 +1412,16 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_page_last": MessageLookupByLibrary.simpleMessage("最後"),
     "sp_page_next": MessageLookupByLibrary.simpleMessage("次へ"),
     "sp_page_prev": MessageLookupByLibrary.simpleMessage("前へ"),
-    "sp_page_total": m87,
+    "sp_page_total": m89,
     "sp_pick_image": MessageLookupByLibrary.simpleMessage("タップして画像を選択"),
     "sp_quick_search_list": MessageLookupByLibrary.simpleMessage("クイック検索一覧"),
     "sp_rate_submit": MessageLookupByLibrary.simpleMessage("評価を送信"),
-    "sp_rating_summary": m88,
+    "sp_rating_summary": m90,
     "sp_recent_searches": MessageLookupByLibrary.simpleMessage("最近の検索"),
     "sp_refresh": MessageLookupByLibrary.simpleMessage("更新"),
     "sp_reset": MessageLookupByLibrary.simpleMessage("リセット"),
     "sp_retry": MessageLookupByLibrary.simpleMessage("再試行"),
-    "sp_search_for": m89,
+    "sp_search_for": m91,
     "sp_search_placeholder": MessageLookupByLibrary.simpleMessage(
       "タイトル・タグを検索、またはリンクを貼り付け",
     ),
@@ -1412,19 +1436,19 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_similar_scan": MessageLookupByLibrary.simpleMessage("類似スキャン"),
     "sp_start_search": MessageLookupByLibrary.simpleMessage("検索"),
     "sp_suggestions": MessageLookupByLibrary.simpleMessage("候補"),
-    "sp_tags_added": m90,
+    "sp_tags_added": m92,
     "sp_tags_example": MessageLookupByLibrary.simpleMessage(
       "例: female:glasses, full color",
     ),
     "sp_thumbs_jump": MessageLookupByLibrary.simpleMessage("プレビューページへ"),
-    "sp_thumbs_per_page": m91,
+    "sp_thumbs_per_page": m93,
     "sp_torrent_completed": MessageLookupByLibrary.simpleMessage("完了"),
     "sp_torrent_download": MessageLookupByLibrary.simpleMessage("トレントをダウンロード"),
     "sp_torrent_empty": MessageLookupByLibrary.simpleMessage("利用できるトレントはありません"),
     "sp_torrent_magnet": MessageLookupByLibrary.simpleMessage("マグネットを共有"),
     "sp_torrent_peers": MessageLookupByLibrary.simpleMessage("ピア"),
     "sp_torrent_seeds": MessageLookupByLibrary.simpleMessage("シード"),
-    "sp_torrent_title": m92,
+    "sp_torrent_title": m94,
     "sp_translate": MessageLookupByLibrary.simpleMessage("翻訳"),
     "split_follows_divider": MessageLookupByLibrary.simpleMessage("分割・仕切りで変化"),
     "sync_group": MessageLookupByLibrary.simpleMessage("グループ同期"),
@@ -1448,7 +1472,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "tab_watched": MessageLookupByLibrary.simpleMessage("登録"),
     "tabbar_setting": MessageLookupByLibrary.simpleMessage("カテゴリー設定"),
     "tablet_layout": MessageLookupByLibrary.simpleMessage("タブレットUI"),
-    "tagNamespace": m93,
+    "tagNamespace": m95,
     "tag_add_to_mytag": MessageLookupByLibrary.simpleMessage("マイタグに追加"),
     "tag_dialog_Default_color": MessageLookupByLibrary.simpleMessage(
       "Default Color",
@@ -1664,13 +1688,15 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "undo": MessageLookupByLibrary.simpleMessage("元に戻す"),
     "unlimited": MessageLookupByLibrary.simpleMessage("無制限"),
-    "update_to_version": m94,
+    "unlock_in_browser": MessageLookupByLibrary.simpleMessage("ブラウザで解除"),
+    "update_to_version": m96,
     "upload_avatar": MessageLookupByLibrary.simpleMessage("アバターをアップロード"),
     "uploader": MessageLookupByLibrary.simpleMessage("アップローダー"),
     "user_login": MessageLookupByLibrary.simpleMessage("ユーザーログイン"),
     "user_name": MessageLookupByLibrary.simpleMessage("ユーザー名"),
     "version": MessageLookupByLibrary.simpleMessage("バージョン"),
     "vibrate_feedback": MessageLookupByLibrary.simpleMessage("バイブレーション"),
+    "view_in_browser": MessageLookupByLibrary.simpleMessage("ブラウザで確認"),
     "volume_key_turn_page": MessageLookupByLibrary.simpleMessage(
       "ボリュームキーナビゲーション",
     ),

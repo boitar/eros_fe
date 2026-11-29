@@ -249,12 +249,34 @@ void main() {
       expect(find.textContaining('已用尽'), findsOneWidget);
 
       svc.home.value = const EhHome(
-        highResolutionLimited: true,
-        unlockCost: 10000,
+        ipBasedLimits: true,
+        hdRestricted: false,
+        highResolutionLimited: false,
+        unlockCost: 20000,
       );
       await tester.pump();
-      expect(find.text('高清图受限 · 解锁需 10,000 GP'), findsOneWidget);
+      expect(find.text('按 IP 计算 · 当前不受限'), findsOneWidget);
       expect(find.byType(QuotaMeter), findsNothing);
+      final ipFreeText = tester.widget<Text>(find.text('按 IP 计算 · 当前不受限'));
+      expect(
+        ipFreeText.style?.color?.toARGB32(),
+        isNot(CupertinoColors.systemRed.color.toARGB32()),
+      );
+
+      svc.home.value = const EhHome(
+        ipBasedLimits: true,
+        hdRestricted: true,
+        highResolutionLimited: true,
+        unlockCost: 20000,
+      );
+      await tester.pump();
+      expect(find.text('高清图受限'), findsOneWidget);
+      expect(find.byType(QuotaMeter), findsNothing);
+      final ipLockedText = tester.widget<Text>(find.text('高清图受限'));
+      expect(
+        ipLockedText.style?.color?.toARGB32(),
+        CupertinoColors.systemRed.color.toARGB32(),
+      );
     });
   });
 
@@ -394,6 +416,125 @@ void main() {
       expect(reloaded, isTrue);
       expect(find.text('额度已重置，正在重新载入本页'), findsOneWidget);
       expect(find.text('返回阅读'), findsOneWidget);
+    });
+
+    testWidgets('IP-based unrestricted sheet shows neutral copy, optional 24h unlock note, no GP/Credits dashes, and View in Browser button',
+        (tester) async {
+      String? launchedUrl;
+      final svc = ImageLimitService(
+        fetcher: ({bool refresh = false}) async => const EhHome(
+          ipBasedLimits: true,
+          hdRestricted: false,
+          highResolutionLimited: false,
+          unlockCost: 20000,
+        ),
+        storage: _MemoryQuotaStorage(),
+        clock: () => DateTime.utc(2026, 11, 29, 10, 0),
+      )..onInit();
+      addTearDown(svc.onClose);
+      await svc.fetch();
+
+      await tester.pumpWidget(
+        _wrapApp(
+          Center(
+            child: Builder(
+              builder: (context) => CupertinoButton(
+                child: const Text('open'),
+                onPressed: () => showImageLimitSheet(
+                  context,
+                  service: svc,
+                  urlLauncher: (url) async {
+                    launchedUrl = url;
+                    return true;
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('按 IP 计算 · 当前不受限'), findsOneWidget);
+      expect(
+        find.text('你的额度按网络 IP 计算，同一 IP 的其他用户也会共用。当前没有限制。'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('可花费 20,000 GP 解锁 24 小时账户额度（清除 Cookie 后失效）'),
+        findsOneWidget,
+      );
+      expect(find.text('在网页中查看'), findsOneWidget);
+      expect(find.text('在网页中重置'), findsNothing);
+      expect(find.text('GP 余额'), findsNothing);
+      expect(find.text('Credits 余额'), findsNothing);
+      expect(find.byType(QuotaMeter), findsNothing);
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('image-limit-browser-view-button')),
+      );
+      await tester.pump();
+      expect(launchedUrl, kEhHomePageUrl);
+    });
+
+    testWidgets('IP-based restricted sheet shows red warning, 1280x explanation, hides empty GP/Credits rows, and Unlock in Browser button',
+        (tester) async {
+      String? launchedUrl;
+      final svc = ImageLimitService(
+        fetcher: ({bool refresh = false}) async => const EhHome(
+          ipBasedLimits: true,
+          hdRestricted: true,
+          highResolutionLimited: true,
+          unlockCost: 20000,
+        ),
+        storage: _MemoryQuotaStorage(),
+        clock: () => DateTime.utc(2026, 11, 29, 10, 0),
+      )..onInit();
+      addTearDown(svc.onClose);
+      await svc.fetch();
+
+      await tester.pumpWidget(
+        _wrapApp(
+          Center(
+            child: Builder(
+              builder: (context) => CupertinoButton(
+                child: const Text('open'),
+                onPressed: () => showImageLimitSheet(
+                  context,
+                  service: svc,
+                  urlLauncher: (url) async {
+                    launchedUrl = url;
+                    return true;
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('高清图受限'), findsOneWidget);
+      expect(
+        find.text('当前 IP 只能看标清图（1280x），会随时间恢复；也可花 20,000 GP 解锁 24 小时账户额度。'),
+        findsOneWidget,
+      );
+      expect(find.text('解锁费用'), findsOneWidget);
+      expect(find.text('20,000 GP'), findsOneWidget);
+      expect(find.text('GP 余额'), findsNothing);
+      expect(find.text('Credits 余额'), findsNothing);
+      expect(find.text('在网页中解锁'), findsOneWidget);
+      expect(find.text('在网页中重置'), findsNothing);
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('image-limit-browser-reset-button')),
+      );
+      await tester.pump();
+      expect(launchedUrl, kEhHomePageUrl);
     });
 
     testWidgets('Duo inner landscape fallback without reservedRegions anchors to right half <= 367pt',

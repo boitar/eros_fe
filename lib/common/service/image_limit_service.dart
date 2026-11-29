@@ -66,26 +66,43 @@ class ImageLimitCacheEntry {
     return null;
   }
 
+  static bool? _strictBool(Object? raw) {
+    if (raw == null) {
+      return null;
+    }
+    if (raw is bool) {
+      return raw;
+    }
+    if (raw is String) {
+      return bool.tryParse(raw.trim(), caseSensitive: false);
+    }
+    return null;
+  }
+
   static EhHome _parseStrictEhHome(Map<String, dynamic> json) {
     final currentRaw = json['currentLimit'];
     final totalRaw = json['totLimit'];
     final resetRaw = json['resetCost'];
     final unlockRaw = json['unlockCost'];
     final hdRaw = json['high-resolutionLimited'];
+    final ipBasedRaw = json['ipBasedLimits'];
+    final hdRestrictedRaw = json['hdRestricted'];
 
     final current = _strictNonNegativeInt(currentRaw);
     final total = _strictNonNegativeInt(totalRaw);
     final reset = _strictNonNegativeInt(resetRaw);
     final unlock = _strictNonNegativeInt(unlockRaw);
-    final bool? hdLimited = hdRaw is bool
-        ? hdRaw
-        : (hdRaw is String ? bool.tryParse(hdRaw, caseSensitive: false) : null);
+    final hdLimited = _strictBool(hdRaw);
+    final ipBased = _strictBool(ipBasedRaw);
+    final hdRestricted = _strictBool(hdRestrictedRaw);
 
-    // Reject corrupted non-null numeric fields rather than coercing them to 0.
+    // Reject corrupted non-null numeric or boolean fields rather than coercing.
     if ((currentRaw != null && current == null) ||
         (totalRaw != null && total == null) ||
         (resetRaw != null && reset == null) ||
-        (unlockRaw != null && unlock == null)) {
+        (unlockRaw != null && unlock == null) ||
+        (ipBasedRaw != null && ipBased == null) ||
+        (hdRestrictedRaw != null && hdRestricted == null)) {
       return const EhHome();
     }
 
@@ -95,6 +112,8 @@ class ImageLimitCacheEntry {
       resetCost: reset,
       highResolutionLimited: hdLimited,
       unlockCost: unlock,
+      ipBasedLimits: ipBased,
+      hdRestricted: hdRestricted,
     );
   }
 
@@ -297,7 +316,7 @@ class ImageLimitService extends GetxService with WidgetsBindingObserver {
   /// Active reset or unlock GP cost for the current [home] snapshot.
   int? get activeCost {
     final current = home.value;
-    if (current == null) {
+    if (current == null || current.isIpUnrestricted) {
       return null;
     }
     return current.isHdLocked ? current.unlockCost : current.resetCost;
@@ -536,12 +555,12 @@ class ImageLimitService extends GetxService with WidgetsBindingObserver {
 
   void _recomputeIdlePhase() {
     final current = home.value;
-    if (current == null) {
+    if (current == null || current.isIpUnrestricted) {
       phase.value = ImageLimitResetPhase.idle;
       return;
     }
     final cost = activeCost ?? 0;
-    if (!current.isHdLocked && (current.currentLimit ?? 0) <= 0 && cost <= 0) {
+    if (!current.isIpBased && (current.currentLimit ?? 0) <= 0 && cost <= 0) {
       phase.value = ImageLimitResetPhase.nothingToReset;
       return;
     }
@@ -564,7 +583,7 @@ class ImageLimitService extends GetxService with WidgetsBindingObserver {
       return false;
     }
     final current = home.value;
-    if (current == null) {
+    if (current == null || current.isIpUnrestricted) {
       phase.value = ImageLimitResetPhase.failed;
       return false;
     }
@@ -596,7 +615,7 @@ class ImageLimitService extends GetxService with WidgetsBindingObserver {
       }
       final bool confirmed;
       if (current.isHdLocked) {
-        confirmed = !verified.isHdLocked && (verified.totLimit ?? 0) > 0;
+        confirmed = !verified.isHdLocked && verified.hasQuotaData;
       } else {
         confirmed =
             !verified.isHdLocked &&

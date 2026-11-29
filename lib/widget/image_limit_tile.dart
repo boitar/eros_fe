@@ -215,10 +215,18 @@ class _ImageLimitTileState extends State<ImageLimitTile> {
           unawaited(svc.fetch(refresh: true));
           _openSheet(context, svc);
         };
-      } else if (home.isHdLocked) {
-        final costText = formatQuotaNumber(home.unlockCost ?? 0);
+      } else if (home.isIpUnrestricted) {
         subtitle = Text(
-          l10n.image_limits_unlock_cost(costText),
+          l10n.image_limits_ip_unrestricted,
+          style: subBase,
+        );
+        trailing = isLoading
+            ? const CupertinoActivityIndicator(radius: 8)
+            : const CupertinoListTileChevron();
+        onTap = () => _openSheet(context, svc);
+      } else if (home.isHdLocked) {
+        subtitle = Text(
+          l10n.image_limits_hd_restricted_title,
           style: subBase.copyWith(
             color: CupertinoDynamicColor.resolve(
               CupertinoColors.systemRed,

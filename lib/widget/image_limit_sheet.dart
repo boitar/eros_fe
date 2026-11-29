@@ -417,6 +417,51 @@ class _ImageLimitSheetBodyState extends State<_ImageLimitSheetBody> {
     final gp = svc.gpBalance.value;
     final credits = svc.creditsBalance.value;
 
+    final List<Widget> detailRows = <Widget>[];
+    if (home.isIpUnrestricted) {
+      // IP-based unrestricted mode omits GP/Credits `—` rows entirely.
+    } else if (home.isHdLocked) {
+      if (home.unlockCost != null) {
+        detailRows.add(
+          _DetailKeyValueRow(
+            label: l10n.image_limits_unlock_cost_label,
+            value: '${formatQuotaNumber(home.unlockCost!)} GP',
+          ),
+        );
+      }
+      if (gp != null) {
+        detailRows.add(
+          _DetailKeyValueRow(
+            label: l10n.gp_balance,
+            value: '${formatQuotaNumber(gp)} GP',
+          ),
+        );
+      }
+      if (credits != null) {
+        detailRows.add(
+          _DetailKeyValueRow(
+            label: l10n.credits_balance,
+            value: formatQuotaNumber(credits),
+          ),
+        );
+      }
+    } else {
+      detailRows.addAll(<Widget>[
+        _DetailKeyValueRow(
+          label: l10n.image_limits_this_cost,
+          value: cost != null ? '${formatQuotaNumber(cost)} GP' : '—',
+        ),
+        _DetailKeyValueRow(
+          label: l10n.gp_balance,
+          value: gp != null ? '${formatQuotaNumber(gp)} GP' : '—',
+        ),
+        _DetailKeyValueRow(
+          label: l10n.credits_balance,
+          value: credits != null ? formatQuotaNumber(credits) : '—',
+        ),
+      ]);
+    }
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -429,28 +474,15 @@ class _ImageLimitSheetBodyState extends State<_ImageLimitSheetBody> {
           l10n: l10n,
           palette: palette,
         ),
-        const SizedBox(height: 16),
-        EhSheetGroup(
-          tray: false,
-          margin: EdgeInsets.zero,
-          dividerIndent: 0,
-          children: <Widget>[
-            _DetailKeyValueRow(
-              label: home.isHdLocked
-                  ? l10n.image_limits_unlock_cost_label
-                  : l10n.image_limits_this_cost,
-              value: cost != null ? '${formatQuotaNumber(cost)} GP' : '—',
-            ),
-            _DetailKeyValueRow(
-              label: l10n.gp_balance,
-              value: gp != null ? '${formatQuotaNumber(gp)} GP' : '—',
-            ),
-            _DetailKeyValueRow(
-              label: l10n.credits_balance,
-              value: credits != null ? formatQuotaNumber(credits) : '—',
-            ),
-          ],
-        ),
+        if (detailRows.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          EhSheetGroup(
+            tray: false,
+            margin: EdgeInsets.zero,
+            dividerIndent: 0,
+            children: detailRows,
+          ),
+        ],
         const SizedBox(height: 18),
         _buildActionSection(
           context,
@@ -475,28 +507,72 @@ class _ImageLimitSheetBodyState extends State<_ImageLimitSheetBody> {
   }) {
     final base = CupertinoTheme.of(context).textTheme.textStyle;
 
-    if (home.isHdLocked) {
-      final unlockCost = formatQuotaNumber(home.unlockCost ?? 0);
+    if (home.isIpUnrestricted) {
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(
-            l10n.image_limits_unlock_cost(unlockCost),
+            l10n.image_limits_ip_unrestricted,
             style: base.copyWith(
-              fontSize: 22,
+              fontSize: 20,
               fontWeight: FontWeight.w600,
-              color: statusColor,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+              color: palette.text1.resolveFrom(context),
             ),
           ),
           const SizedBox(height: 8),
           Text(
-            l10n.image_limits_hd_locked_caption,
+            l10n.image_limits_ip_unrestricted_desc,
             style: base.copyWith(
-              fontSize: 13,
-              height: 1.4,
+              fontSize: 14,
+              height: 1.45,
               color: palette.text2.resolveFrom(context),
+            ),
+          ),
+          if (home.unlockCost != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              l10n.image_limits_ip_unlock_optional(
+                formatQuotaNumber(home.unlockCost!),
+              ),
+              style: base.copyWith(
+                fontSize: 13,
+                height: 1.45,
+                color: palette.text3.resolveFrom(context),
+                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ],
+      );
+    }
+
+    if (home.isHdLocked) {
+      final desc = home.unlockCost != null
+          ? l10n.image_limits_hd_restricted_desc(
+              formatQuotaNumber(home.unlockCost!),
+            )
+          : l10n.image_limits_hd_restricted_desc_no_cost;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            l10n.image_limits_hd_restricted_title,
+            style: base.copyWith(
+              fontSize: 22,
+              fontWeight: FontWeight.w600,
+              color: statusColor,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            desc,
+            style: base.copyWith(
+              fontSize: 13.5,
+              height: 1.45,
+              color: palette.text2.resolveFrom(context),
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
             ),
           ),
         ],
@@ -598,6 +674,51 @@ class _ImageLimitSheetBodyState extends State<_ImageLimitSheetBody> {
   }) {
     final base = CupertinoTheme.of(context).textTheme.textStyle;
 
+    // IP-based unrestricted mode: never label as "reset"; offer a neutral
+    // "View in Browser" action to open home.php (and auto-refresh on return).
+    if (home.isIpUnrestricted) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (_browserLaunchFailed) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                l10n.image_limits_reset_failed,
+                textAlign: TextAlign.center,
+                style: base.copyWith(
+                  fontSize: 13,
+                  color: CupertinoDynamicColor.resolve(
+                    CupertinoColors.systemRed,
+                    context,
+                  ),
+                ),
+              ),
+            ),
+          ],
+          EhButton(
+            key: const ValueKey<String>('image-limit-browser-view-button'),
+            label: l10n.view_in_browser,
+            style: EhButtonStyle.fill,
+            size: 50,
+            expand: true,
+            onPressed: _handleOpenInBrowser,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            l10n.image_limits_browser_view_hint,
+            textAlign: TextAlign.center,
+            style: base.copyWith(
+              fontSize: 12,
+              height: 1.35,
+              color: palette.text3.resolveFrom(context),
+            ),
+          ),
+        ],
+      );
+    }
+
     // Nothing to reset: no action button needed regardless of mode.
     if (phase == ImageLimitResetPhase.nothingToReset) {
       return const SizedBox.shrink();
@@ -607,6 +728,7 @@ class _ImageLimitSheetBodyState extends State<_ImageLimitSheetBody> {
     // official `/home.php` page in an external browser instead of rendering a
     // non-functional reset button.
     if (!svc.supportsDirectReset) {
+      final bool isUnlock = home.isHdLocked;
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -629,7 +751,7 @@ class _ImageLimitSheetBodyState extends State<_ImageLimitSheetBody> {
           ],
           EhButton(
             key: const ValueKey<String>('image-limit-browser-reset-button'),
-            label: l10n.reset_in_browser,
+            label: isUnlock ? l10n.unlock_in_browser : l10n.reset_in_browser,
             style: EhButtonStyle.prominent,
             size: 50,
             expand: true,
@@ -637,7 +759,9 @@ class _ImageLimitSheetBodyState extends State<_ImageLimitSheetBody> {
           ),
           const SizedBox(height: 8),
           Text(
-            l10n.image_limits_browser_hint,
+            isUnlock
+                ? l10n.image_limits_browser_view_hint
+                : l10n.image_limits_browser_hint,
             textAlign: TextAlign.center,
             style: base.copyWith(
               fontSize: 12,

@@ -143,75 +143,81 @@ class MessageLookup extends MessageLookupByLibrary {
 
   static String m60(cost) => "GP가 부족합니다 (${cost} GP 필요)";
 
-  static String m61(remaining) => "${remaining} 남음";
+  static String m61(cost) =>
+      "현재 IP에서는 표준 화질(1280x)만 볼 수 있으며 시간이 지나면 회복됩니다. ${cost} GP로 24시간 계정 한도를 잠금 해제할 수도 있습니다.";
 
-  static String m62(hours) => "${hours}시간 전 업데이트";
+  static String m62(cost) =>
+      "선택적으로 ${cost} GP를 사용해 24시간 계정 한도를 잠금 해제할 수 있습니다 (쿠키 삭제 시 초기화).";
 
-  static String m63(minutes) => "${minutes}분 전 업데이트";
+  static String m63(remaining) => "${remaining} 남음";
 
-  static String m64(cost) => "고화질 제한 · 해제에 ${cost} GP";
+  static String m64(hours) => "${hours}시간 전 업데이트";
 
-  static String m65(used, total) => "사용 ${used} / ${total}";
+  static String m65(minutes) => "${minutes}분 전 업데이트";
 
-  static String m66(count) => "추가 ${count}";
+  static String m66(cost) => "고화질 제한 · 해제에 ${cost} GP";
 
-  static String m67(gid, reused) => "#${gid}로 로컬 업데이트 완료 (${reused}쪽 재사용)";
+  static String m67(used, total) => "사용 ${used} / ${total}";
 
-  static String m68(count) => "${count}쪽 다운로드";
+  static String m68(count) => "추가 ${count}";
 
-  static String m69(count) => "수정 약 ${count}";
+  static String m69(gid, reused) => "#${gid}로 로컬 업데이트 완료 (${reused}쪽 재사용)";
 
-  static String m70(count) => "${count}쪽 재사용";
+  static String m70(count) => "${count}쪽 다운로드";
 
-  static String m71(reused, fetch) =>
+  static String m71(count) => "수정 약 ${count}";
+
+  static String m72(count) => "${count}쪽 재사용";
+
+  static String m73(reused, fetch) =>
       "증분 업데이트 시작 (재사용 ${reused}, 다운로드 ${fetch})";
 
-  static String m72(count) => "새 버전 총 ${count}쪽";
+  static String m74(count) => "새 버전 총 ${count}쪽";
 
-  static String m73(count) => "갤러리 ${count}개의 다운로드가 완료되었습니다";
+  static String m75(count) => "갤러리 ${count}개의 다운로드가 완료되었습니다";
 
-  static String m74(title) => "「${title}」 다운로드가 완료되었습니다";
+  static String m76(title) => "「${title}」 다운로드가 완료되었습니다";
 
-  static String m75(count) => "갤러리 ${count}개 다운로드 중";
+  static String m77(count) => "갤러리 ${count}개 다운로드 중";
 
-  static String m76(completed, total) => "${completed}/${total}페이지 완료";
+  static String m78(completed, total) => "${completed}/${total}페이지 완료";
 
-  static String m77(modelName) => "Model ${modelName}";
+  static String m79(modelName) => "Model ${modelName}";
 
-  static String m78(count) => "${count}페이지";
+  static String m80(count) => "${count}페이지";
 
-  static String m79(seconds) => "${seconds}초";
+  static String m81(seconds) => "${seconds}초";
 
-  static String m80(page, total) => "${page} / ${total}쪽";
+  static String m82(page, total) => "${page} / ${total}쪽";
 
-  static String m81(cost) => "${cost} GP로 한도 초기화";
+  static String m83(cost) => "${cost} GP로 한도 초기화";
 
-  static String m82(rating) => "${rating} ⭐";
+  static String m84(rating) => "${rating} ⭐";
 
-  static String m83(ok, total) => "${ok}/${total} 연결 가능";
+  static String m85(ok, total) => "${ok}/${total} 연결 가능";
 
-  static String m84(name) => "현재: ${name}";
+  static String m86(name) => "현재: ${name}";
 
-  static String m85(time) => "· ${time} 동기화";
+  static String m87(time) => "· ${time} 동기화";
 
-  static String m86(tag) => "${tag} 추가";
+  static String m88(tag) => "${tag} 추가";
 
-  static String m87(count) => "총 ${count}페이지";
+  static String m89(count) => "총 ${count}페이지";
 
-  static String m88(avg, count) => "평균 ${avg} · ${count}명";
+  static String m90(avg, count) => "평균 ${avg} · ${count}명";
 
-  static String m89(text) => "“${text}” 검색";
+  static String m91(text) => "“${text}” 검색";
 
-  static String m90(count) => "${count}개 추가됨 · 쉼표로 구분";
+  static String m92(count) => "${count}개 추가됨 · 쉼표로 구분";
 
-  static String m91(count, per) => "총 ${count}페이지 · 페이지당 ${per}장";
+  static String m93(count, per) => "총 ${count}페이지 · 페이지당 ${per}장";
 
-  static String m92(count) => "토렌트 · ${count}개";
+  static String m94(count) => "토렌트 · ${count}개";
 
-  static String m93(tagNamespace) =>
+  static String m95(tagNamespace) =>
       "${Intl.select(tagNamespace, {'reclass': 'reclass', 'language': 'language', 'parody': 'parody', 'character': 'character', 'group': 'group', 'artist': 'artist', 'male': 'male', 'female': 'female', 'mixed': 'mixed', 'cosplayer': 'cosplayer', 'other': 'other', 'temp': 'temp'})}";
 
-  static String m94(version) => "Update to ${version}";
+  static String m96(version) => "Update to ${version}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -901,6 +907,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "image_limits_browser_hint": MessageLookupByLibrary.simpleMessage(
       "외부 브라우저에서 E-Hentai 홈을 엽니다. 초기화 후 돌아오면 새로고침됩니다.",
     ),
+    "image_limits_browser_view_hint": MessageLookupByLibrary.simpleMessage(
+      "외부 브라우저에서 E-Hentai 홈을 열며 돌아오면 자동으로 새로고침됩니다.",
+    ),
     "image_limits_exhausted": MessageLookupByLibrary.simpleMessage("소진됨"),
     "image_limits_exhausted_desc": MessageLookupByLibrary.simpleMessage(
       "당분간 표준 화질만 볼 수 있습니다",
@@ -908,11 +917,26 @@ class MessageLookup extends MessageLookupByLibrary {
     "image_limits_hd_locked_caption": MessageLookupByLibrary.simpleMessage(
       "고화질 이미지가 제한되었습니다. 해제하면 고화질로 볼 수 있습니다.",
     ),
+    "image_limits_hd_restricted_desc": m61,
+    "image_limits_hd_restricted_desc_no_cost":
+        MessageLookupByLibrary.simpleMessage(
+          "현재 IP에서는 표준 화질(1280x)만 볼 수 있으며 시간이 지나면 회복됩니다.",
+        ),
+    "image_limits_hd_restricted_title": MessageLookupByLibrary.simpleMessage(
+      "고화질 이미지 제한됨",
+    ),
+    "image_limits_ip_unlock_optional": m62,
+    "image_limits_ip_unrestricted": MessageLookupByLibrary.simpleMessage(
+      "IP 기반 · 제한 없음",
+    ),
+    "image_limits_ip_unrestricted_desc": MessageLookupByLibrary.simpleMessage(
+      "한도는 IP 주소 기준으로 계산되며 같은 IP의 다른 사용자와 공유됩니다. 현재 적용 중인 제한이 없습니다.",
+    ),
     "image_limits_near": MessageLookupByLibrary.simpleMessage("한도 근접"),
     "image_limits_nothing_to_reset": MessageLookupByLibrary.simpleMessage(
       "한도가 충분하여 초기화가 필요 없습니다",
     ),
-    "image_limits_remaining": m61,
+    "image_limits_remaining": m63,
     "image_limits_reset_done": MessageLookupByLibrary.simpleMessage(
       "이미지 한도가 초기화되었습니다",
     ),
@@ -932,18 +956,18 @@ class MessageLookup extends MessageLookupByLibrary {
     "image_limits_sync_failed": MessageLookupByLibrary.simpleMessage(
       "동기화 실패 · 탭하여 재시도",
     ),
-    "image_limits_synced_hours_ago": m62,
+    "image_limits_synced_hours_ago": m64,
     "image_limits_synced_just_now": MessageLookupByLibrary.simpleMessage(
       "방금 업데이트됨",
     ),
-    "image_limits_synced_minutes_ago": m63,
+    "image_limits_synced_minutes_ago": m65,
     "image_limits_syncing": MessageLookupByLibrary.simpleMessage("동기화 중…"),
     "image_limits_this_cost": MessageLookupByLibrary.simpleMessage("이번 소모"),
-    "image_limits_unlock_cost": m64,
+    "image_limits_unlock_cost": m66,
     "image_limits_unlock_cost_label": MessageLookupByLibrary.simpleMessage(
       "해제 비용",
     ),
-    "image_limits_used": m65,
+    "image_limits_used": m67,
     "image_limits_verifying": MessageLookupByLibrary.simpleMessage("결과 확인 중…"),
     "image_save_busy": MessageLookupByLibrary.simpleMessage("이미지를 저장하고 있습니다."),
     "image_save_download": MessageLookupByLibrary.simpleMessage(
@@ -967,7 +991,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "import_export": MessageLookupByLibrary.simpleMessage("가져오기 및 내보내기"),
     "incremental_update_added": MessageLookupByLibrary.simpleMessage("추가 페이지"),
-    "incremental_update_added_pages": m66,
+    "incremental_update_added_pages": m68,
     "incremental_update_all_reused": MessageLookupByLibrary.simpleMessage(
       "모든 페이지 로컬 재사용",
     ),
@@ -983,7 +1007,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_comparing": MessageLookupByLibrary.simpleMessage(
       "새 버전 페이지 비교 중…",
     ),
-    "incremental_update_completed_locally": m67,
+    "incremental_update_completed_locally": m69,
     "incremental_update_entry": MessageLookupByLibrary.simpleMessage(
       "다운로드한 갤러리 증분 업데이트",
     ),
@@ -1004,13 +1028,13 @@ class MessageLookup extends MessageLookupByLibrary {
         MessageLookupByLibrary.simpleMessage(
           "새 작업으로 전체 다운로드하며 이전 버전은 그대로 유지합니다.",
         ),
-    "incremental_update_need_download": m68,
+    "incremental_update_need_download": m70,
     "incremental_update_old_version": MessageLookupByLibrary.simpleMessage(
       "이전 버전",
     ),
-    "incremental_update_replaced_approx": m69,
+    "incremental_update_replaced_approx": m71,
     "incremental_update_reused": MessageLookupByLibrary.simpleMessage("재사용"),
-    "incremental_update_reused_pages": m70,
+    "incremental_update_reused_pages": m72,
     "incremental_update_saf_inplace_unsupported":
         MessageLookupByLibrary.simpleMessage(
           "SAF 저장소는 로컬 파일 재사용 및 제자리 업데이트를 지원하지 않아 새 작업으로 전체 다운로드합니다.",
@@ -1025,7 +1049,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_start_saf_full": MessageLookupByLibrary.simpleMessage(
       "새 버전 전체 다운로드",
     ),
-    "incremental_update_started": m71,
+    "incremental_update_started": m73,
     "incremental_update_subtitle": MessageLookupByLibrary.simpleMessage(
       "변경되지 않은 로컬 페이지 재사용",
     ),
@@ -1038,7 +1062,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_to_latest": MessageLookupByLibrary.simpleMessage(
       "최신 버전으로 업데이트",
     ),
-    "incremental_update_total_pages": m72,
+    "incremental_update_total_pages": m74,
     "incremental_update_view_newer": MessageLookupByLibrary.simpleMessage(
       "새 버전 상세 보기",
     ),
@@ -1047,19 +1071,19 @@ class MessageLookup extends MessageLookupByLibrary {
     "input_error": MessageLookupByLibrary.simpleMessage("인풋 에러"),
     "instantly": MessageLookupByLibrary.simpleMessage("즉시"),
     "ios_bg_download": MessageLookupByLibrary.simpleMessage("백그라운드 다운로드"),
-    "ios_bg_download_complete_multi": m73,
-    "ios_bg_download_complete_single": m74,
+    "ios_bg_download_complete_multi": m75,
+    "ios_bg_download_complete_single": m76,
     "ios_bg_download_complete_title": MessageLookupByLibrary.simpleMessage(
       "다운로드 완료",
     ),
-    "ios_bg_download_multi_title": m75,
+    "ios_bg_download_multi_title": m77,
     "ios_bg_download_notify": MessageLookupByLibrary.simpleMessage(
       "다운로드 완료 알림",
     ),
     "ios_bg_download_notify_subtitle": MessageLookupByLibrary.simpleMessage(
       "백그라운드 다운로드가 완료되면 로컬 알림을 보냅니다",
     ),
-    "ios_bg_download_progress_pages": m76,
+    "ios_bg_download_progress_pages": m78,
     "ios_bg_download_subtitle": MessageLookupByLibrary.simpleMessage(
       "음악 재생을 방해하지 않고 백그라운드에서 갤러리 다운로드를 계속합니다",
     ),
@@ -1120,7 +1144,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "login_web": MessageLookupByLibrary.simpleMessage("웹 로그인"),
     "max_history": MessageLookupByLibrary.simpleMessage("최대 방문 기록"),
     "min": MessageLookupByLibrary.simpleMessage("분"),
-    "model": m77,
+    "model": m79,
     "more_actions": MessageLookupByLibrary.simpleMessage("더 보기"),
     "more_thumbnails": MessageLookupByLibrary.simpleMessage("미리 보기 더 보기"),
     "multi_download": MessageLookupByLibrary.simpleMessage("다중 다운로드"),
@@ -1169,7 +1193,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "p_Rate": MessageLookupByLibrary.simpleMessage("평가"),
     "p_Similar": MessageLookupByLibrary.simpleMessage("유사"),
     "p_Torrent": MessageLookupByLibrary.simpleMessage("토렌트"),
-    "page_count": m78,
+    "page_count": m80,
     "page_range": MessageLookupByLibrary.simpleMessage("페이지 범위"),
     "page_range_error": MessageLookupByLibrary.simpleMessage("페이지 범위 오류"),
     "page_view_type": MessageLookupByLibrary.simpleMessage("Page View Type"),
@@ -1217,10 +1241,10 @@ class MessageLookup extends MessageLookupByLibrary {
       "가로 모드 전체 화면",
     ),
     "reader_fill_portrait": MessageLookupByLibrary.simpleMessage("세로 모드 전체 화면"),
-    "reader_interval_seconds": m79,
+    "reader_interval_seconds": m81,
     "reader_next_page": MessageLookupByLibrary.simpleMessage("다음 페이지"),
     "reader_page_layout": MessageLookupByLibrary.simpleMessage("페이지 레이아웃"),
-    "reader_page_of": m80,
+    "reader_page_of": m82,
     "reader_previous_page": MessageLookupByLibrary.simpleMessage("이전 페이지"),
     "reader_single_page": MessageLookupByLibrary.simpleMessage("단일 페이지"),
     "reader_surface_standard": MessageLookupByLibrary.simpleMessage("표준"),
@@ -1253,7 +1277,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "reset_image_limits_ellipsis": MessageLookupByLibrary.simpleMessage(
       "한도 초기화…",
     ),
-    "reset_image_limits_for": m81,
+    "reset_image_limits_for": m83,
     "reset_in_browser": MessageLookupByLibrary.simpleMessage("브라우저에서 초기화"),
     "reset_irreversible": MessageLookupByLibrary.simpleMessage(
       "초기화 후 취소할 수 없으며 현재 페이지가 바로 새로고침됩니다.",
@@ -1294,7 +1318,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "s_and": MessageLookupByLibrary.simpleMessage("그리고"),
     "s_pages": MessageLookupByLibrary.simpleMessage("페이지"),
-    "s_stars": m82,
+    "s_stars": m84,
     "save": MessageLookupByLibrary.simpleMessage("Save"),
     "save_current_image": MessageLookupByLibrary.simpleMessage("현재 이미지 저장"),
     "save_into_album": MessageLookupByLibrary.simpleMessage("앨범에 저장"),
@@ -1361,10 +1385,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_diag_eh_nodes": MessageLookupByLibrary.simpleMessage("E-Hentai 노드 확인"),
     "sni_diag_retest": MessageLookupByLibrary.simpleMessage("재측정"),
     "sni_diag_section": MessageLookupByLibrary.simpleMessage("연결 진단"),
-    "sni_diag_summary_ok": m83,
+    "sni_diag_summary_ok": m85,
     "sni_diag_tap_to_test": MessageLookupByLibrary.simpleMessage("탭하여 확인"),
     "sni_doh_auto": MessageLookupByLibrary.simpleMessage("자동 선택"),
-    "sni_doh_auto_selected": m84,
+    "sni_doh_auto_selected": m86,
     "sni_doh_polluted": MessageLookupByLibrary.simpleMessage("오염 의심"),
     "sni_doh_section": MessageLookupByLibrary.simpleMessage("DoH 서버"),
     "sni_doh_speed_test": MessageLookupByLibrary.simpleMessage("속도 측정"),
@@ -1375,7 +1399,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_doh_sync_success": MessageLookupByLibrary.simpleMessage(
       "최신 DoH 목록을 동기화했습니다",
     ),
-    "sni_doh_synced_at": m85,
+    "sni_doh_synced_at": m87,
     "sni_doh_syncing": MessageLookupByLibrary.simpleMessage("동기화 중…"),
     "sni_doh_testing": MessageLookupByLibrary.simpleMessage("측정 중…"),
     "sni_mode_compat": MessageLookupByLibrary.simpleMessage("호환 모드"),
@@ -1397,7 +1421,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_status_untested": MessageLookupByLibrary.simpleMessage("미측정"),
     "sni_switch_to_standard": MessageLookupByLibrary.simpleMessage("표준 연결로 전환"),
     "sp_add_quick_search": MessageLookupByLibrary.simpleMessage("빠른 검색에 추가"),
-    "sp_add_tag": m86,
+    "sp_add_tag": m88,
     "sp_all": MessageLookupByLibrary.simpleMessage("전체"),
     "sp_all_favcats": MessageLookupByLibrary.simpleMessage("전체 즐겨찾기"),
     "sp_archive_original": MessageLookupByLibrary.simpleMessage("원본 아카이브"),
@@ -1435,16 +1459,16 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_page_last": MessageLookupByLibrary.simpleMessage("마지막"),
     "sp_page_next": MessageLookupByLibrary.simpleMessage("다음"),
     "sp_page_prev": MessageLookupByLibrary.simpleMessage("이전"),
-    "sp_page_total": m87,
+    "sp_page_total": m89,
     "sp_pick_image": MessageLookupByLibrary.simpleMessage("탭하여 이미지 선택"),
     "sp_quick_search_list": MessageLookupByLibrary.simpleMessage("빠른 검색 목록"),
     "sp_rate_submit": MessageLookupByLibrary.simpleMessage("평가 제출"),
-    "sp_rating_summary": m88,
+    "sp_rating_summary": m90,
     "sp_recent_searches": MessageLookupByLibrary.simpleMessage("최근 검색"),
     "sp_refresh": MessageLookupByLibrary.simpleMessage("새로고침"),
     "sp_reset": MessageLookupByLibrary.simpleMessage("초기화"),
     "sp_retry": MessageLookupByLibrary.simpleMessage("다시 시도"),
-    "sp_search_for": m89,
+    "sp_search_for": m91,
     "sp_search_placeholder": MessageLookupByLibrary.simpleMessage(
       "제목, 태그 검색 또는 링크 붙여넣기",
     ),
@@ -1459,12 +1483,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_similar_scan": MessageLookupByLibrary.simpleMessage("유사 검색"),
     "sp_start_search": MessageLookupByLibrary.simpleMessage("검색"),
     "sp_suggestions": MessageLookupByLibrary.simpleMessage("추천"),
-    "sp_tags_added": m90,
+    "sp_tags_added": m92,
     "sp_tags_example": MessageLookupByLibrary.simpleMessage(
       "예: female:glasses, full color",
     ),
     "sp_thumbs_jump": MessageLookupByLibrary.simpleMessage("미리보기 페이지로"),
-    "sp_thumbs_per_page": m91,
+    "sp_thumbs_per_page": m93,
     "sp_torrent_completed": MessageLookupByLibrary.simpleMessage("완료"),
     "sp_torrent_download": MessageLookupByLibrary.simpleMessage("토렌트 다운로드"),
     "sp_torrent_empty": MessageLookupByLibrary.simpleMessage(
@@ -1473,7 +1497,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_torrent_magnet": MessageLookupByLibrary.simpleMessage("마그넷 공유"),
     "sp_torrent_peers": MessageLookupByLibrary.simpleMessage("피어"),
     "sp_torrent_seeds": MessageLookupByLibrary.simpleMessage("시드"),
-    "sp_torrent_title": m92,
+    "sp_torrent_title": m94,
     "sp_translate": MessageLookupByLibrary.simpleMessage("번역"),
     "split_follows_divider": MessageLookupByLibrary.simpleMessage(
       "분할 · 구분선에 따름",
@@ -1503,7 +1527,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "tab_watched": MessageLookupByLibrary.simpleMessage("Watched"),
     "tabbar_setting": MessageLookupByLibrary.simpleMessage("탭바 설정"),
     "tablet_layout": MessageLookupByLibrary.simpleMessage("Tablet layout"),
-    "tagNamespace": m93,
+    "tagNamespace": m95,
     "tag_add_to_mytag": MessageLookupByLibrary.simpleMessage("Add to mytags"),
     "tag_dialog_Default_color": MessageLookupByLibrary.simpleMessage(
       "Default color",
@@ -1769,13 +1793,15 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "undo": MessageLookupByLibrary.simpleMessage("실행 취소"),
     "unlimited": MessageLookupByLibrary.simpleMessage("제한 없음"),
-    "update_to_version": m94,
+    "unlock_in_browser": MessageLookupByLibrary.simpleMessage("브라우저에서 잠금 해제"),
+    "update_to_version": m96,
     "upload_avatar": MessageLookupByLibrary.simpleMessage("아바타 업로드"),
     "uploader": MessageLookupByLibrary.simpleMessage("업로더"),
     "user_login": MessageLookupByLibrary.simpleMessage("로그인"),
     "user_name": MessageLookupByLibrary.simpleMessage("사용자 이름"),
     "version": MessageLookupByLibrary.simpleMessage("Version"),
     "vibrate_feedback": MessageLookupByLibrary.simpleMessage("진동 피드백"),
+    "view_in_browser": MessageLookupByLibrary.simpleMessage("브라우저에서 보기"),
     "volume_key_turn_page": MessageLookupByLibrary.simpleMessage(
       "Volume key to turn page",
     ),

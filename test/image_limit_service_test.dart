@@ -12,13 +12,30 @@ import 'package:eros_fe/network/request.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 
-/// Sanitized `/home.php` HTML samples (no account identifiers or balances).
+/// Sanitized `/home.php` HTML samples (no account identifiers, cookies, or balances).
+/// Based on E-Hentai's 2024-08-26+ home.php image limits text.
+const String _kHomeAccountBasedHtml = '''
+<!DOCTYPE html>
+<html>
+<body>
+  <div class="stuffbox">
+    <div class="homebox">
+      <p>Due to widespread usage of bulk downloaders, high-resolution images can be limited.</p>
+      <p>You are currently at <strong>0</strong> towards your account limit of <strong>50,000</strong>.</p>
+      <p>You can reset your image quota by spending <strong>0</strong> GP.</p>
+    </div>
+  </div>
+</body>
+</html>
+''';
+
 const String _kHomeNormalHtml = '''
 <!DOCTYPE html>
 <html>
 <body>
   <div class="stuffbox">
     <div class="homebox">
+      <p>Due to widespread usage of bulk downloaders, high-resolution images can be limited.</p>
       <p>You are currently at <strong>1,240</strong> towards a limit of <strong>5,000</strong>.</p>
       <p>Reset Cost: <strong>2,480</strong> GP</p>
     </div>
@@ -27,14 +44,43 @@ const String _kHomeNormalHtml = '''
 </html>
 ''';
 
-const String _kHomeHdLockedHtml = '''
+const String _kHomeIpUnrestrictedHtml = '''
 <!DOCTYPE html>
 <html>
 <body>
   <div class="stuffbox">
     <div class="homebox">
-      <p>Viewing high-resolution images can be limited for this network.</p>
-      <p>Unlock Cost: <strong>10,000</strong> GP</p>
+      <p>Due to widespread usage of bulk downloaders, high-resolution images can be limited.</p>
+      <p>You are currently using IP-based limits. No restrictions are currently in effect.</p>
+      <p>You can get a Bronze Star or the More Pages hathperk to tie image limits to your account. Alternatively, you can unlock a high-resolution quota for 24 hours by spending <strong>20,000</strong> GP. Note that for the latter, clearing your cookies will revert you to IP-based limits.</p>
+    </div>
+  </div>
+</body>
+</html>
+''';
+
+const String _kHomeIpRestrictedHtml = '''
+<!DOCTYPE html>
+<html>
+<body>
+  <div class="stuffbox">
+    <div class="homebox">
+      <p>Due to widespread usage of bulk downloaders, high-resolution images can be limited.</p>
+      <p>Due to a high request rate, your IP is currently restricted to lower-resolution images.</p>
+      <p>You can get a Bronze Star or the More Pages hathperk to tie image limits to your account. Alternatively, you can unlock a high-resolution quota for 24 hours by spending <strong>20,000</strong> GP. Note that for the latter, clearing your cookies will revert you to IP-based limits.</p>
+    </div>
+  </div>
+</body>
+</html>
+''';
+
+const String _kHomeIpRestrictedNoCostHtml = '''
+<!DOCTYPE html>
+<html>
+<body>
+  <div class="stuffbox">
+    <div class="homebox">
+      <p>You are currently using ip-based limits and high-resolution images are restricted.</p>
     </div>
   </div>
 </body>
@@ -143,20 +189,61 @@ void main() {
       expect(full.isNear, isFalse);
       expect(full.isExhausted, isTrue);
 
-      const hdLocked = EhHome(
-        highResolutionLimited: true,
-        unlockCost: 10000,
+      const ipUnrestricted = EhHome(
+        ipBasedLimits: true,
+        hdRestricted: false,
+        highResolutionLimited: false,
+        unlockCost: 20000,
       );
+      expect(ipUnrestricted.isIpBased, isTrue);
+      expect(ipUnrestricted.isIpUnrestricted, isTrue);
+      expect(ipUnrestricted.isHdLocked, isFalse);
+      expect(ipUnrestricted.hasQuotaData, isTrue);
+      expect(ipUnrestricted.isNear, isFalse);
+      expect(ipUnrestricted.isExhausted, isFalse);
+
+      const hdLocked = EhHome(
+        ipBasedLimits: true,
+        hdRestricted: true,
+        highResolutionLimited: true,
+        unlockCost: 20000,
+      );
+      expect(hdLocked.isIpBased, isTrue);
+      expect(hdLocked.isIpUnrestricted, isFalse);
       expect(hdLocked.isHdLocked, isTrue);
       expect(hdLocked.hasQuotaData, isTrue);
       expect(hdLocked.ratio, 0.0);
       expect(hdLocked.isExhausted, isFalse);
 
+      // Legacy pre-3-state JSON (high-resolutionLimited without ipBasedLimits)
+      // must NOT falsely flag isHdLocked and is treated as stale cache so fresh
+      // 3-state home.php data is fetched.
+      final legacyEntry = ImageLimitCacheEntry.fromJson(const <String, dynamic>{
+        'memberId': '10001',
+        'home': <String, dynamic>{
+          'high-resolutionLimited': true,
+          'unlockCost': 20000,
+        },
+      });
+      expect(legacyEntry.home.isHdLocked, isFalse);
+      expect(legacyEntry.home.hasQuotaData, isFalse);
+
+      // New 3-state JSON round-trips cleanly.
+      final ipRoundTrip = ImageLimitCacheEntry.fromJson(
+        const ImageLimitCacheEntry(
+          home: ipUnrestricted,
+          memberId: '10001',
+        ).toJson(),
+      );
+      expect(ipRoundTrip.home, ipUnrestricted);
+      expect(ipRoundTrip.home.hasQuotaData, isTrue);
+      expect(ipRoundTrip.home.isHdLocked, isFalse);
+
       // Missing currentLimit is NOT valid normal quota data.
       const incomplete = EhHome(totLimit: 5000);
       expect(incomplete.hasQuotaData, isFalse);
 
-      // Corrupted cache JSON numeric fields are rejected instead of coerced to 0.
+      // Corrupted cache JSON numeric or boolean fields are rejected.
       final corrupt = ImageLimitCacheEntry.fromJson(const <String, dynamic>{
         'memberId': '10001',
         'home': <String, dynamic>{
@@ -171,7 +258,8 @@ void main() {
         const <String, dynamic>{
           'memberId': '10001',
           'home': <String, dynamic>{
-            'high-resolutionLimited': true,
+            'ipBasedLimits': true,
+            'hdRestricted': true,
             'unlockCost': 'nan',
           },
         },
@@ -179,17 +267,64 @@ void main() {
       expect(corruptUnlock.home.hasQuotaData, isFalse);
     });
 
-    test('parserEhHome parses valid HTML and rejects malformed or incomplete HTML',
+    test('parserEhHome distinguishes account-based, IP-unrestricted, and IP-restricted HTML and rejects malformed HTML',
         () {
+      // 1) Account-based (even with 2024-08-26 opening sentence).
+      final account = parserEhHome(_kHomeAccountBasedHtml);
+      expect(account.ipBasedLimits, isFalse);
+      expect(account.hdRestricted, isFalse);
+      expect(account.isIpBased, isFalse);
+      expect(account.isHdLocked, isFalse);
+      expect(account.currentLimit, 0);
+      expect(account.totLimit, 50000);
+      expect(account.resetCost, 0);
+      expect(account.hasQuotaData, isTrue);
+
       final normal = parserEhHome(_kHomeNormalHtml);
       expect(normal.currentLimit, 1240);
       expect(normal.totLimit, 5000);
       expect(normal.resetCost, 2480);
+      expect(normal.isIpBased, isFalse);
       expect(normal.isHdLocked, isFalse);
 
-      final locked = parserEhHome(_kHomeHdLockedHtml);
-      expect(locked.isHdLocked, isTrue);
-      expect(locked.unlockCost, 10000);
+      // 2) IP-based unrestricted: has "IP-based limits" AND "No restrictions are currently in effect".
+      final ipFree = parserEhHome(_kHomeIpUnrestrictedHtml);
+      expect(ipFree.ipBasedLimits, isTrue);
+      expect(ipFree.hdRestricted, isFalse);
+      expect(ipFree.isIpBased, isTrue);
+      expect(ipFree.isIpUnrestricted, isTrue);
+      expect(ipFree.isHdLocked, isFalse);
+      expect(ipFree.unlockCost, 20000);
+      expect(ipFree.hasQuotaData, isTrue);
+
+      // Case-insensitive matching works regardless of casing.
+      final ipFreeMixedCase = parserEhHome(
+        _kHomeIpUnrestrictedHtml
+            .replaceAll('IP-based limits', 'ip-BASED LIMITS')
+            .replaceAll(
+              'No restrictions are currently in effect',
+              'NO RESTRICTIONS ARE CURRENTLY IN EFFECT',
+            ),
+      );
+      expect(ipFreeMixedCase.isIpUnrestricted, isTrue);
+      expect(ipFreeMixedCase.isHdLocked, isFalse);
+
+      // 3) IP-based restricted: has "IP-based limits" WITHOUT "No restrictions are currently in effect".
+      final ipLocked = parserEhHome(_kHomeIpRestrictedHtml);
+      expect(ipLocked.ipBasedLimits, isTrue);
+      expect(ipLocked.hdRestricted, isTrue);
+      expect(ipLocked.isIpBased, isTrue);
+      expect(ipLocked.isIpUnrestricted, isFalse);
+      expect(ipLocked.isHdLocked, isTrue);
+      expect(ipLocked.unlockCost, 20000);
+      expect(ipLocked.hasQuotaData, isTrue);
+
+      // IP-based restricted without a <strong> cost number still parses cleanly.
+      final ipLockedNoCost = parserEhHome(_kHomeIpRestrictedNoCostHtml);
+      expect(ipLockedNoCost.isIpBased, isTrue);
+      expect(ipLockedNoCost.isHdLocked, isTrue);
+      expect(ipLockedNoCost.unlockCost, isNull);
+      expect(ipLockedNoCost.hasQuotaData, isTrue);
 
       for (final badHtml in <String>[
         _kHomeBrokenHtml,

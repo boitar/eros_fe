@@ -8369,6 +8369,96 @@ class L10n {
     );
   }
 
+  /// `IP-based · Unrestricted`
+  String get image_limits_ip_unrestricted {
+    return Intl.message(
+      'IP-based · Unrestricted',
+      name: 'image_limits_ip_unrestricted',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Your limits are tracked by IP address and shared with other users on the same IP. No restrictions are currently in effect.`
+  String get image_limits_ip_unrestricted_desc {
+    return Intl.message(
+      'Your limits are tracked by IP address and shared with other users on the same IP. No restrictions are currently in effect.',
+      name: 'image_limits_ip_unrestricted_desc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Optionally spend {cost} GP to unlock a 24-hour account quota (reverts if cookies are cleared).`
+  String image_limits_ip_unlock_optional(Object cost) {
+    return Intl.message(
+      'Optionally spend $cost GP to unlock a 24-hour account quota (reverts if cookies are cleared).',
+      name: 'image_limits_ip_unlock_optional',
+      desc: '',
+      args: [cost],
+    );
+  }
+
+  /// `HD images restricted`
+  String get image_limits_hd_restricted_title {
+    return Intl.message(
+      'HD images restricted',
+      name: 'image_limits_hd_restricted_title',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Your current IP is limited to standard resolution (1280x) and recovers over time. You can also spend {cost} GP to unlock a 24-hour account quota.`
+  String image_limits_hd_restricted_desc(Object cost) {
+    return Intl.message(
+      'Your current IP is limited to standard resolution (1280x) and recovers over time. You can also spend $cost GP to unlock a 24-hour account quota.',
+      name: 'image_limits_hd_restricted_desc',
+      desc: '',
+      args: [cost],
+    );
+  }
+
+  /// `Your current IP is limited to standard resolution (1280x) and recovers over time.`
+  String get image_limits_hd_restricted_desc_no_cost {
+    return Intl.message(
+      'Your current IP is limited to standard resolution (1280x) and recovers over time.',
+      name: 'image_limits_hd_restricted_desc_no_cost',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `View in Browser`
+  String get view_in_browser {
+    return Intl.message(
+      'View in Browser',
+      name: 'view_in_browser',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Unlock in Browser`
+  String get unlock_in_browser {
+    return Intl.message(
+      'Unlock in Browser',
+      name: 'unlock_in_browser',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Opens E-Hentai Home in your browser and refreshes automatically when you return.`
+  String get image_limits_browser_view_hint {
+    return Intl.message(
+      'Opens E-Hentai Home in your browser and refreshes automatically when you return.',
+      name: 'image_limits_browser_view_hint',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Syncing…`
   String get image_limits_syncing {
     return Intl.message(
