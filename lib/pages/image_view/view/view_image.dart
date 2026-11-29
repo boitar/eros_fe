@@ -412,7 +412,11 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
               logger.e('$ehErr');
               errInfo = ehErr.type.toString();
               if (ehErr.type == EhErrorType.image509) {
-                return ViewErr509(ser: widget.imageSer);
+                controller.markImage509(widget.imageSer);
+                return ViewErr509(
+                  ser: widget.imageSer,
+                  onReload: () => controller.initArchiveFuture(widget.imageSer),
+                );
               }
             } else if (snapshot.error is HttpException) {
               final HttpException e = snapshot.error as HttpException;
@@ -491,7 +495,10 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
 
             showImageSheet(
               context,
-              () => controller.reloadImage(widget.imageSer, changeSource: true),
+              () => controller.reloadImage(
+                widget.imageSer,
+                changeSource: !controller.isImage509(widget.imageSer),
+              ),
               imageUrl: currentImage?.imageUrl ?? '',
               filePath: currentImage?.filePath,
               tempPath: currentImage?.tempPath,
@@ -771,7 +778,14 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
       logger.e('$ehErr');
       errInfo = ehErr.type.toString();
       if (ehErr.type == EhErrorType.image509) {
-        return ViewErr509(ser: widget.imageSer);
+        controller.markImage509(widget.imageSer);
+        return ViewErr509(
+          ser: widget.imageSer,
+          onReload: () => controller.reloadImage(
+            widget.imageSer,
+            changeSource: false,
+          ),
+        );
       }
     } else if (e is HttpException) {
       if (e is BadRequestException && e.code == 429) {
@@ -783,22 +797,11 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
       errInfo = e.toString();
     }
 
-    if ((vState.errCountMap[widget.imageSer] ?? 0) < vState.retryCount) {
-      Future.delayed(const Duration(milliseconds: 100)).then(
-        (_) => controller.reloadImage(widget.imageSer, changeSource: true),
-      );
-      vState.errCountMap.update(
-        widget.imageSer,
-        (int value) => value + 1,
-        ifAbsent: () => 1,
-      );
-
-      logger.t('${vState.errCountMap}');
-      logger.d(
-        '${widget.imageSer} 重试 第 ${vState.errCountMap[widget.imageSer]} 次',
-      );
-    }
-    if ((vState.errCountMap[widget.imageSer] ?? 0) >= vState.retryCount) {
+    final bool scheduled = controller.scheduleAutoRetry(
+      widget.imageSer,
+      changeSource: true,
+    );
+    if (!scheduled) {
       return ViewError(ser: widget.imageSer, errInfo: errInfo);
     } else {
       return ViewLoading(

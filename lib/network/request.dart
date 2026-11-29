@@ -388,7 +388,11 @@ Future<GalleryImage?> fetchImageInfoByHtml(
     href,
     queryParameters: params,
     httpTransformer: isMpv
-        ? GalleryMpvImageHttpTransformer(mpvSer, sourceId: sourceId)
+        ? GalleryMpvImageHttpTransformer(
+            mpvSer,
+            sourceId: sourceId,
+            refresh: refresh,
+          )
         : GalleryImageHttpTransformer(),
     options: getCacheOptions(refresh: refresh),
     cancelToken: cancelToken,
@@ -759,19 +763,25 @@ Future<T?> getEhApi<T>({
   required String data,
   bool refresh = false,
   HttpTransformer? httpTransformer,
+  @visibleForTesting DioHttpClient? httpClient,
+  @visibleForTesting Options? options,
 }) async {
   const String url = '/api.php';
-  DioHttpClient dioHttpClient = DioHttpClient(dioConfig: globalDioConfig);
+  final DioHttpClient dioHttpClient =
+      httpClient ?? DioHttpClient(dioConfig: globalDioConfig);
 
-  DioHttpResponse httpResponse = await dioHttpClient.post(
+  final DioHttpResponse httpResponse = await dioHttpClient.post(
     url,
     data: data,
     httpTransformer: httpTransformer,
-    options: getCacheOptions(refresh: refresh),
+    options: options ?? getCacheOptions(refresh: refresh),
   );
 
   if (httpResponse.ok && httpResponse.data is T) {
     return httpResponse.data as T;
+  }
+  if (!httpResponse.ok && httpResponse.error != null) {
+    throw httpResponse.error!;
   }
   return null;
 }
@@ -782,20 +792,28 @@ Future<GalleryImage?> mpvLoadImageDispatch({
   required int page,
   required String imgkey,
   String? sourceId,
+  bool refresh = false,
+  @visibleForTesting DioHttpClient? httpClient,
+  @visibleForTesting Options? options,
 }) async {
-  final Map reqMap = {
+  final trimmedSourceId = sourceId?.trim();
+  final Map<String, Object> reqMap = <String, Object>{
     'imgkey': imgkey,
     'method': 'imagedispatch',
     'gid': gid,
     'page': page,
     'mpvkey': mpvkey,
-    if (sourceId != null) 'nl': sourceId,
+    if (trimmedSourceId != null && trimmedSourceId.isNotEmpty)
+      'nl': trimmedSourceId,
   };
   final String reqJsonStr = jsonEncode(reqMap);
 
   return await getEhApi<GalleryImage>(
     data: reqJsonStr,
+    refresh: refresh,
     httpTransformer: ImageDispatchTransformer(),
+    httpClient: httpClient,
+    options: options,
   );
 }
 
@@ -1612,19 +1630,40 @@ Future<GalleryList?> searchImage(
   }
 }
 
-Future<EhHome?> getEhHome({bool refresh = false}) async {
-  DioHttpClient dioHttpClient = DioHttpClient(dioConfig: globalDioConfig);
+/// Builds request [Options] that neither read nor write the shared Dio HTTP
+/// cache and never fall back to cached entries on error (mirroring
+/// `favoriteNetworkCacheOptions`). Used for account-sensitive endpoints such
+/// as `/home.php` and `/news.php`.
+@visibleForTesting
+Options buildNoCacheNetworkOptions() => Api.cacheOption
+    .copyWith(
+      policy: CachePolicy.noCache,
+      hitCacheOnErrorExcept: const Nullable(null),
+    )
+    .toOptions();
+
+Future<EhHome?> getEhHome({
+  bool refresh = false,
+  CancelToken? cancelToken,
+  @visibleForTesting DioHttpClient? httpClient,
+  @visibleForTesting Options? options,
+}) async {
+  final DioHttpClient dioHttpClient =
+      httpClient ?? DioHttpClient(dioConfig: globalDioConfig);
   const String url = '${EHConst.EH_BASE_URL}/home.php';
 
   final DioHttpResponse httpResponse = await dioHttpClient.get(
     url,
+    cancelToken: cancelToken,
     httpTransformer: HttpTransformerBuilder(
       (response) async {
         final ehHome = parserEhHome(response.data as String);
         return DioHttpResponse<EhHome>.success(ehHome);
       },
     ),
-    options: getCacheOptions(refresh: refresh),
+    // Always bypass shared URL-keyed HTTP cache so account switches never read
+    // another account's `/home.php` snapshot.
+    options: options ?? buildNoCacheNetworkOptions(),
   );
 
   if (httpResponse.ok && httpResponse.data is EhHome) {
@@ -1633,6 +1672,36 @@ Future<EhHome?> getEhHome({bool refresh = false}) async {
     logger.e('${httpResponse.error.runtimeType}');
     throw httpResponse.error ?? EhError(error: 'getEhHome error');
   }
+}
+
+/// Fetches raw HTML from `https://e-hentai.org/news.php` without reading or
+/// writing the HTTP cache and without error-cache fallback, used by
+/// `DawnRewardService` to trigger and detect E-Hentai's daily
+/// `Dawn of a New Day` login reward.
+///
+/// Always targets `EHConst.EH_BASE_URL` regardless of the ExHentai toggle.
+Future<String> getEhNewsRaw({
+  CancelToken? cancelToken,
+  @visibleForTesting DioHttpClient? httpClient,
+  @visibleForTesting Options? options,
+}) async {
+  final DioHttpClient dioHttpClient =
+      httpClient ?? DioHttpClient(dioConfig: globalDioConfig);
+  const String url = '${EHConst.EH_BASE_URL}/news.php';
+
+  final Options requestOptions = options ?? buildNoCacheNetworkOptions();
+
+  final DioHttpResponse httpResponse = await dioHttpClient.get(
+    url,
+    cancelToken: cancelToken,
+    options: requestOptions,
+  );
+
+  if (httpResponse.ok && httpResponse.data is String) {
+    return httpResponse.data as String;
+  }
+  logger.e('getEhNewsRaw error: ${httpResponse.error.runtimeType}');
+  throw httpResponse.error ?? EhError(error: 'getEhNewsRaw error');
 }
 
 /// Fetches and parses E-Hentai `stats.php` statistics for a specific gallery

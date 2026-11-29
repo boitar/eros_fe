@@ -8318,6 +8318,386 @@ class L10n {
       args: [fallback],
     );
   }
+
+  /// `Used {used} / {total}`
+  String image_limits_used(Object used, Object total) {
+    return Intl.message(
+      'Used $used / $total',
+      name: 'image_limits_used',
+      desc: '',
+      args: [used, total],
+    );
+  }
+
+  /// `Near limit`
+  String get image_limits_near {
+    return Intl.message(
+      'Near limit',
+      name: 'image_limits_near',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Exhausted`
+  String get image_limits_exhausted {
+    return Intl.message(
+      'Exhausted',
+      name: 'image_limits_exhausted',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Standard resolution only for now`
+  String get image_limits_exhausted_desc {
+    return Intl.message(
+      'Standard resolution only for now',
+      name: 'image_limits_exhausted_desc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `HD limited · {cost} GP to unlock`
+  String image_limits_unlock_cost(Object cost) {
+    return Intl.message(
+      'HD limited · $cost GP to unlock',
+      name: 'image_limits_unlock_cost',
+      desc: '',
+      args: [cost],
+    );
+  }
+
+  /// `Syncing…`
+  String get image_limits_syncing {
+    return Intl.message(
+      'Syncing…',
+      name: 'image_limits_syncing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sync failed · Tap to retry`
+  String get image_limits_sync_failed {
+    return Intl.message(
+      'Sync failed · Tap to retry',
+      name: 'image_limits_sync_failed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{remaining} left`
+  String image_limits_remaining(Object remaining) {
+    return Intl.message(
+      '$remaining left',
+      name: 'image_limits_remaining',
+      desc: '',
+      args: [remaining],
+    );
+  }
+
+  /// `Reset for {cost} GP`
+  String reset_image_limits_for(Object cost) {
+    return Intl.message(
+      'Reset for $cost GP',
+      name: 'reset_image_limits_for',
+      desc: '',
+      args: [cost],
+    );
+  }
+
+  /// `Reset in Browser`
+  String get reset_in_browser {
+    return Intl.message(
+      'Reset in Browser',
+      name: 'reset_in_browser',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `GP Balance`
+  String get gp_balance {
+    return Intl.message('GP Balance', name: 'gp_balance', desc: '', args: []);
+  }
+
+  /// `Credits Balance`
+  String get credits_balance {
+    return Intl.message(
+      'Credits Balance',
+      name: 'credits_balance',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This action cannot be undone. The current page will reload immediately.`
+  String get reset_irreversible {
+    return Intl.message(
+      'This action cannot be undone. The current page will reload immediately.',
+      name: 'reset_irreversible',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Opens E-Hentai Home in your browser. Return here to refresh after resetting.`
+  String get image_limits_browser_hint {
+    return Intl.message(
+      'Opens E-Hentai Home in your browser. Return here to refresh after resetting.',
+      name: 'image_limits_browser_hint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not enough GP ({cost} GP required)`
+  String gp_insufficient(Object cost) {
+    return Intl.message(
+      'Not enough GP ($cost GP required)',
+      name: 'gp_insufficient',
+      desc: '',
+      args: [cost],
+    );
+  }
+
+  /// `Image limits reset`
+  String get image_limits_reset_done {
+    return Intl.message(
+      'Image limits reset',
+      name: 'image_limits_reset_done',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Limits reset, reloading this page`
+  String get image_limits_reset_done_reloading {
+    return Intl.message(
+      'Limits reset, reloading this page',
+      name: 'image_limits_reset_done_reloading',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Back to Reading`
+  String get image_limits_return_reading {
+    return Intl.message(
+      'Back to Reading',
+      name: 'image_limits_return_reading',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Reset failed, please try again later`
+  String get image_limits_reset_failed {
+    return Intl.message(
+      'Reset failed, please try again later',
+      name: 'image_limits_reset_failed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Quota is still sufficient, no reset needed`
+  String get image_limits_nothing_to_reset {
+    return Intl.message(
+      'Quota is still sufficient, no reset needed',
+      name: 'image_limits_nothing_to_reset',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Only standard resolution images load when exhausted. Limits recover over time.`
+  String get image_limits_sheet_caption {
+    return Intl.message(
+      'Only standard resolution images load when exhausted. Limits recover over time.',
+      name: 'image_limits_sheet_caption',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `High-resolution images are restricted. Unlock to restore full quality.`
+  String get image_limits_hd_locked_caption {
+    return Intl.message(
+      'High-resolution images are restricted. Unlock to restore full quality.',
+      name: 'image_limits_hd_locked_caption',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Resetting…`
+  String get image_limits_submitting {
+    return Intl.message(
+      'Resetting…',
+      name: 'image_limits_submitting',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Verifying…`
+  String get image_limits_verifying {
+    return Intl.message(
+      'Verifying…',
+      name: 'image_limits_verifying',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Updated just now`
+  String get image_limits_synced_just_now {
+    return Intl.message(
+      'Updated just now',
+      name: 'image_limits_synced_just_now',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Updated {minutes}m ago`
+  String image_limits_synced_minutes_ago(Object minutes) {
+    return Intl.message(
+      'Updated ${minutes}m ago',
+      name: 'image_limits_synced_minutes_ago',
+      desc: '',
+      args: [minutes],
+    );
+  }
+
+  /// `Updated {hours}h ago`
+  String image_limits_synced_hours_ago(Object hours) {
+    return Intl.message(
+      'Updated ${hours}h ago',
+      name: 'image_limits_synced_hours_ago',
+      desc: '',
+      args: [hours],
+    );
+  }
+
+  /// `Reset Cost`
+  String get image_limits_this_cost {
+    return Intl.message(
+      'Reset Cost',
+      name: 'image_limits_this_cost',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Unlock Cost`
+  String get image_limits_unlock_cost_label {
+    return Intl.message(
+      'Unlock Cost',
+      name: 'image_limits_unlock_cost_label',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Image Limit Reached`
+  String get image_limit_hit_title {
+    return Intl.message(
+      'Image Limit Reached',
+      name: 'image_limit_hit_title',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Recovers over time, or spend GP to reset now`
+  String get image_limit_hit_body {
+    return Intl.message(
+      'Recovers over time, or spend GP to reset now',
+      name: 'image_limit_hit_body',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Reset Limits…`
+  String get reset_image_limits_ellipsis {
+    return Intl.message(
+      'Reset Limits…',
+      name: 'reset_image_limits_ellipsis',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Daily Login Reward`
+  String get daily_reward {
+    return Intl.message(
+      'Daily Login Reward',
+      name: 'daily_reward',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Claimed today at {time}`
+  String daily_reward_claimed(Object time) {
+    return Intl.message(
+      'Claimed today at $time',
+      name: 'daily_reward_claimed',
+      desc: '',
+      args: [time],
+    );
+  }
+
+  /// `Claimed today at {time}\n{items}`
+  String daily_reward_claimed_with_items(Object time, Object items) {
+    return Intl.message(
+      'Claimed today at $time\n$items',
+      name: 'daily_reward_claimed_with_items',
+      desc: '',
+      args: [time, items],
+    );
+  }
+
+  /// `Auto-claimed on first open after {time}`
+  String daily_reward_pending(Object time) {
+    return Intl.message(
+      'Auto-claimed on first open after $time',
+      name: 'daily_reward_pending',
+      desc: '',
+      args: [time],
+    );
+  }
+
+  /// `Already claimed elsewhere today`
+  String get daily_reward_elsewhere {
+    return Intl.message(
+      'Already claimed elsewhere today',
+      name: 'daily_reward_elsewhere',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Off`
+  String get daily_reward_off {
+    return Intl.message('Off', name: 'daily_reward_off', desc: '', args: []);
+  }
+
+  /// `Daily Login Reward Claimed`
+  String get daily_reward_banner_title {
+    return Intl.message(
+      'Daily Login Reward Claimed',
+      name: 'daily_reward_banner_title',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<L10n> {

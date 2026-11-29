@@ -27,6 +27,36 @@ class EhHome {
     highResolutionLimited: json['high-resolutionLimited'] != null ? bool.tryParse('${json['high-resolutionLimited']}', caseSensitive: false) ?? false : null,
     unlockCost: json['unlockCost'] != null ? int.tryParse('${json['unlockCost']}') ?? 0 : null
   );
+
+  double get ratio {
+    final total = totLimit ?? 0;
+    if (total <= 0) {
+      return 0.0;
+    }
+    return ((currentLimit ?? 0) / total).clamp(0.0, 1.0);
+  }
+
+  int get remaining {
+    final total = totLimit ?? 0;
+    if (total <= 0) {
+      return 0;
+    }
+    return (total - (currentLimit ?? 0)).clamp(0, total);
+  }
+
+  bool get isExhausted =>
+      (totLimit ?? 0) > 0 && (currentLimit ?? 0) >= totLimit!;
+
+  bool get isNear => !isExhausted && (totLimit ?? 0) > 0 && ratio >= 0.8;
+
+  bool get isHdLocked =>
+      (highResolutionLimited ?? false) &&
+      unlockCost != null &&
+      unlockCost! >= 0;
+
+  bool get hasQuotaData =>
+      isHdLocked ||
+      ((totLimit ?? 0) > 0 && currentLimit != null && currentLimit! >= 0);
   
   Map<String, dynamic> toJson() => {
     'currentLimit': currentLimit,

@@ -183,10 +183,15 @@ class GalleryImageHttpTransformer extends HttpTransformer {
 }
 
 class GalleryMpvImageHttpTransformer extends HttpTransformer {
-  GalleryMpvImageHttpTransformer(this.ser, {this.sourceId});
+  GalleryMpvImageHttpTransformer(
+    this.ser, {
+    this.sourceId,
+    this.refresh = false,
+  });
 
   final String ser;
   final String? sourceId;
+  final bool refresh;
 
   @override
   FutureOr<DioHttpResponse<GalleryImage>> parse(
@@ -223,7 +228,12 @@ class GalleryMpvImageHttpTransformer extends HttpTransformer {
       page: _page,
       imgkey: mpvImage.k!,
       sourceId: sourceId,
+      refresh: refresh,
     );
+
+    if (RegExp(EHConst.REG_509_URL).hasMatch(galleryImage?.imageUrl ?? '')) {
+      throw EhError(type: EhErrorType.image509);
+    }
 
     return DioHttpResponse<GalleryImage>.success(galleryImage);
   }
@@ -335,6 +345,9 @@ class ImageDispatchTransformer extends HttpTransformer {
     final json = response.data as String;
     // final GalleryImage image = await compute(parserMpvImageDispatch, json);
     final GalleryImage image = parserMpvImageDispatch(json);
+    if (RegExp(EHConst.REG_509_URL).hasMatch(image.imageUrl ?? '')) {
+      throw EhError(type: EhErrorType.image509);
+    }
     return DioHttpResponse<GalleryImage>.success(image);
   }
 }

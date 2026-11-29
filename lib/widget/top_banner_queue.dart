@@ -1,0 +1,442 @@
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:eros_fe/adaptive/platform_capabilities.dart';
+import 'package:eros_fe/common/parser/dawn_reward_parser.dart';
+import 'package:eros_fe/common/service/theme_service.dart';
+import 'package:eros_fe/const/eh_palette.dart';
+import 'package:eros_fe/generated/l10n.dart';
+import 'package:eros_fe/pages/login/widget/login_material_chrome.dart';
+import 'package:eros_fe/widget/eh_svg_icon.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:get/get.dart';
+
+typedef TopBannerDismissFn = Future<void> Function({bool userDismissed});
+typedef TopBannerBuilder = Widget Function(
+  BuildContext context,
+  TopBannerDismissFn dismiss,
+);
+
+/// Single item scheduled on [TopBannerQueue].
+class TopBannerItem {
+  const TopBannerItem({
+    required this.id,
+    required this.duration,
+    required this.builder,
+    this.ownerMemberId,
+    this.shouldDisplay,
+    this.onShown,
+    this.onDismissed,
+  });
+
+  final String id;
+  final Duration duration;
+  final TopBannerBuilder builder;
+
+  /// Optional account owner (`memberId`). When set, switching accounts or
+  /// signing out automatically drops this banner from the queue.
+  final String? ownerMemberId;
+
+  /// Checked right before promoting this banner to active.
+  final bool Function()? shouldDisplay;
+
+  /// Called once when this banner actually becomes active at the head of the
+  /// queue.
+  final VoidCallback? onShown;
+
+  /// Called when this banner finishes dismissing.
+  final void Function({required bool userDismissed})? onDismissed;
+}
+
+/// Serializes in-app top banners (auth expiry reminders, Dawn of a New Day
+/// rewards, etc.) so two banners never overlap at the top of the screen.
+class TopBannerQueue extends GetxService {
+  static TopBannerQueue ensure() {
+    if (Get.isRegistered<TopBannerQueue>()) {
+      return Get.find<TopBannerQueue>();
+    }
+    return Get.put<TopBannerQueue>(TopBannerQueue(), permanent: true);
+  }
+
+  final Queue<TopBannerItem> _pending = Queue<TopBannerItem>();
+  final Rx<TopBannerItem?> active = Rx<TopBannerItem?>(null);
+  final Set<String> _notifiedShownIds = <String>{};
+
+  int get pendingCount => _pending.length;
+
+  /// Enqueues [item] if eligible and no active or pending item shares [item.id].
+  void enqueue(TopBannerItem item) {
+    if (item.shouldDisplay != null && !item.shouldDisplay!()) {
+      return;
+    }
+    if (active.value?.id == item.id ||
+        _pending.any((queued) => queued.id == item.id)) {
+      return;
+    }
+    if (active.value == null) {
+      active.value = item;
+      return;
+    }
+    _pending.addLast(item);
+  }
+
+  /// Invoked by [TopBannerOverlayHost] only once [item] is actually mounted
+  /// and visible, ensuring `onShown` never fires prematurely while no host is
+  /// attached (e.g., during host disposal/remount).
+  void notifyDisplayed(TopBannerItem item) {
+    if (active.value?.id != item.id) {
+      return;
+    }
+    if (_notifiedShownIds.add(item.id)) {
+      item.onShown?.call();
+    }
+  }
+
+  /// Marks the currently active banner finished and promotes the next eligible
+  /// queued item, if any.
+  void completeActive(String id) {
+    if (active.value?.id != id) {
+      return;
+    }
+    _notifiedShownIds.remove(id);
+    _promoteNext();
+  }
+
+  void _promoteNext() {
+    while (_pending.isNotEmpty) {
+      final candidate = _pending.removeFirst();
+      if (candidate.shouldDisplay != null && !candidate.shouldDisplay!()) {
+        continue;
+      }
+      active.value = candidate;
+      return;
+    }
+    active.value = null;
+  }
+
+  /// Drops any pending or active banners bound to a different account than
+  /// [activeMemberId]. Passing an empty string drops all account-bound banners.
+  void dismissForAccount(String activeMemberId) {
+    final normalized = activeMemberId.trim();
+    _pending.removeWhere(
+      (item) =>
+          item.ownerMemberId != null &&
+          item.ownerMemberId!.isNotEmpty &&
+          item.ownerMemberId != normalized,
+    );
+    final current = active.value;
+    if (current != null &&
+        current.ownerMemberId != null &&
+        current.ownerMemberId!.isNotEmpty &&
+        current.ownerMemberId != normalized) {
+      _notifiedShownIds.remove(current.id);
+      _promoteNext();
+    }
+  }
+
+  /// Convenience helper for enqueuing a `Dawn of a New Day` reward pill banner.
+  void enqueueDawnReward(
+    DawnReward reward, {
+    Duration duration = const Duration(seconds: 4),
+    String? id,
+    String? ownerMemberId,
+    bool Function()? shouldDisplay,
+  }) {
+    enqueue(
+      TopBannerItem(
+        id: id ?? 'dawn-reward-${reward.hashCode}',
+        duration: duration,
+        ownerMemberId: ownerMemberId,
+        shouldDisplay: shouldDisplay,
+        builder: (context, dismiss) => _DawnRewardTopBanner(
+          reward: reward,
+          onDismiss: () => unawaited(dismiss(userDismissed: true)),
+        ),
+      ),
+    );
+  }
+
+  void clear() {
+    _pending.clear();
+    _notifiedShownIds.clear();
+    active.value = null;
+  }
+}
+
+/// Visual host that animates banners emitted by [TopBannerQueue].
+///
+/// Keeps [child] at a stable slot in the [Stack] whether or not a banner is
+/// visible so showing/hiding banners never unmounts nested navigators or resets
+/// tab state.
+class TopBannerOverlayHost extends StatefulWidget {
+  const TopBannerOverlayHost({
+    super.key,
+    required this.child,
+    this.queue,
+    this.animationDuration = const Duration(milliseconds: 320),
+  });
+
+  final Widget child;
+  final TopBannerQueue? queue;
+  final Duration animationDuration;
+
+  @override
+  State<TopBannerOverlayHost> createState() => _TopBannerOverlayHostState();
+}
+
+class _TopBannerOverlayHostState extends State<TopBannerOverlayHost>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _animController;
+  late final Animation<Offset> _slideAnimation;
+  late final TopBannerQueue _queue;
+  Worker? _activeWorker;
+  Timer? _autoHideTimer;
+  TopBannerItem? _displayed;
+  String? _builtItemId;
+  bool _isDismissing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _queue = widget.queue ?? TopBannerQueue.ensure();
+    _animController = AnimationController(
+      vsync: this,
+      duration: widget.animationDuration,
+    );
+    _slideAnimation = Tween<Offset>(
+      begin: const Offset(0, -1.35),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(
+        parent: _animController,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      ),
+    );
+    _activeWorker = ever<TopBannerItem?>(_queue.active, _handleActiveChanged);
+    if (_queue.active.value != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _handleActiveChanged(_queue.active.value);
+        }
+      });
+    }
+  }
+
+  void _handleActiveChanged(TopBannerItem? next) {
+    if (!mounted) {
+      return;
+    }
+    if (next == null) {
+      _autoHideTimer?.cancel();
+      _autoHideTimer = null;
+      _isDismissing = false;
+      _builtItemId = null;
+      if (_displayed != null) {
+        setState(() => _displayed = null);
+      }
+      return;
+    }
+    if (next.shouldDisplay != null && !next.shouldDisplay!()) {
+      _queue.completeActive(next.id);
+      return;
+    }
+    if (_displayed?.id == next.id) {
+      return;
+    }
+    _isDismissing = false;
+    _builtItemId = null;
+    _autoHideTimer?.cancel();
+    setState(() => _displayed = next);
+    _animController.forward(from: 0);
+    final itemId = next.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _isDismissing ||
+          _displayed?.id != itemId ||
+          _builtItemId != itemId) {
+        return;
+      }
+      _queue.notifyDisplayed(next);
+    });
+    _autoHideTimer = Timer(next.duration, () {
+      unawaited(_dismissItem(itemId, userDismissed: false));
+    });
+  }
+
+  Future<void> _dismissItem(String itemId, {bool userDismissed = false}) async {
+    final current = _displayed;
+    if (current == null || current.id != itemId || _isDismissing) {
+      return;
+    }
+    _isDismissing = true;
+    _autoHideTimer?.cancel();
+    _autoHideTimer = null;
+    current.onDismissed?.call(userDismissed: userDismissed);
+    try {
+      if (mounted) {
+        await _animController.reverse().orCancel;
+      }
+    } on TickerCanceled {
+      // Host disposed mid-exit; dispose() completes the active item.
+    }
+    if (!mounted) {
+      return;
+    }
+    if (_displayed?.id != itemId) {
+      return;
+    }
+    setState(() => _displayed = null);
+    _builtItemId = null;
+    _isDismissing = false;
+    _queue.completeActive(itemId);
+  }
+
+  @override
+  void dispose() {
+    _activeWorker?.dispose();
+    _autoHideTimer?.cancel();
+    _autoHideTimer = null;
+    final dismissingId = _isDismissing ? _displayed?.id : null;
+    _animController.dispose();
+    if (dismissingId != null) {
+      _queue.completeActive(dismissingId);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _displayed;
+    final isDesktop = PlatformCapabilities.isDesktop;
+    if (current != null) {
+      _builtItemId = current.id;
+    }
+
+    // Keep widget.child permanently at index 0 of this Stack so showing or
+    // hiding a banner never unmounts or resets the home navigation tree.
+    return Stack(
+      children: <Widget>[
+        widget.child,
+        if (current != null)
+          Positioned(
+            key: ValueKey<String>('top-banner-slot-${current.id}'),
+            top: 0,
+            left: isDesktop ? null : 12,
+            right: isDesktop ? 18 : 12,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: EdgeInsets.only(top: isDesktop ? 52 : 6),
+                child: SlideTransition(
+                  position: _slideAnimation,
+                  child: current.builder(
+                    context,
+                    ({bool userDismissed = false}) => _dismissItem(
+                      current.id,
+                      userDismissed: userDismissed,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _DawnRewardTopBanner extends StatelessWidget {
+  const _DawnRewardTopBanner({
+    required this.reward,
+    required this.onDismiss,
+  });
+
+  final DawnReward reward;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ehTheme.palette;
+    final accent = EhPalette.accent.resolveFrom(context);
+    final accentSoft = EhPalette.accentSoft.resolveFrom(context);
+    final l10n = L10n.of(context);
+    final isDesktop = PlatformCapabilities.isDesktop;
+    final summary = reward.summary;
+
+    return GestureDetector(
+      key: const ValueKey<String>('dawn-reward-top-banner'),
+      behavior: HitTestBehavior.opaque,
+      onTap: onDismiss,
+      onVerticalDragEnd: (details) {
+        if ((details.primaryVelocity ?? 0) < -80) {
+          onDismiss();
+        }
+      },
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: 58,
+          maxWidth: isDesktop ? 420 : 520,
+        ),
+        child: LoginFloatingMaterial(
+          radius: 29,
+          tone: LoginGlassTone.regular,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            mainAxisSize: isDesktop ? MainAxisSize.min : MainAxisSize.max,
+            children: <Widget>[
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: accentSoft,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: EhSvgIcon(
+                  CupertinoIcons.sunrise,
+                  size: 18,
+                  color: accent,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      l10n.daily_reward_banner_title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: palette.text1.resolveFrom(context),
+                      ),
+                    ),
+                    if (summary.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        summary,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: palette.text2.resolveFrom(context),
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

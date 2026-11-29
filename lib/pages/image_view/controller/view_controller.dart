@@ -9,6 +9,7 @@ import 'package:eros_fe/common/controller/archiver_download_controller.dart';
 import 'package:eros_fe/common/controller/download_controller.dart';
 import 'package:eros_fe/common/controller/gallerycache_controller.dart';
 import 'package:eros_fe/common/service/ehsetting_service.dart';
+import 'package:eros_fe/component/exception/error.dart';
 import 'package:eros_fe/index.dart';
 import 'package:eros_fe/network/request.dart';
 import 'package:eros_fe/pages/gallery/controller/gallery_page_controller.dart';
@@ -292,22 +293,10 @@ class ViewExtController extends GetxController {
     if (vState.loadFrom == LoadFrom.gallery) {
       // 预载
       logger.t('初始预载');
-
-      GalleryPara.instance
-          .ehPrecacheImages(
-            imageMap: vState.imageMap,
-            itemSer: vState.currentItemIndex,
-            max: _ehSettingService.preloadImage.value,
-            showKey: vState.pageState?.galleryProvider?.showKey,
-          )
-          .listen((GalleryImage? event) {
-            if (event != null) {
-              _galleryPageController?.uptImageBySer(
-                ser: event.ser,
-                imageCallback: (image) => event,
-              );
-            }
-          });
+      _startPrecacheImages(
+        imageMap: vState.imageMap,
+        itemSer: vState.currentItemIndex,
+      );
     }
 
     logger.t('旋转设置');
@@ -343,6 +332,10 @@ class ViewExtController extends GetxController {
     cancelAutoRead();
     autoNextTimer?.cancel();
     autoNextTimer = null;
+    for (final timer in _pendingRetryTimers.values) {
+      timer.cancel();
+    }
+    _pendingRetryTimers.clear();
 
     vState.speedTimer?.cancel();
     Get.find<GalleryCacheController>().saveAll();
@@ -515,21 +508,10 @@ class ViewExtController extends GetxController {
     if (vState.loadFrom == LoadFrom.gallery) {
       // 预载图片
       // logger.t('页码切换时的回调 预载图片');
-      GalleryPara.instance
-          .ehPrecacheImages(
-            imageMap: _galleryPageStat?.imageMap,
-            itemSer: vState.currentItemIndex,
-            max: _ehSettingService.preloadImage.value,
-            showKey: vState.pageState?.galleryProvider?.showKey,
-          )
-          .listen((GalleryImage? event) {
-            if (event != null) {
-              _galleryPageController?.uptImageBySer(
-                ser: event.ser,
-                imageCallback: (val) => event,
-              );
-            }
-          });
+      _startPrecacheImages(
+        imageMap: _galleryPageStat?.imageMap,
+        itemSer: vState.currentItemIndex,
+      );
     }
 
     // if (vState.currentItemIndex >= vState.fileCount - 1) {
@@ -670,10 +652,69 @@ class ViewExtController extends GetxController {
     return gTask?.realDirPath;
   }
 
+  /// 记录本会话中触发过 509 限额错误的页码，避免重载时误带 `nl` 换源。
+  final Set<int> _hit509Sers = <int>{};
+  final Map<int, int> _reloadGeneration = <int, int>{};
+  final Map<int, Timer> _pendingRetryTimers = <int, Timer>{};
+
+  Set<int> get hit509Sers => Set<int>.unmodifiable(_hit509Sers);
+
+  bool isImage509(int itemSer) => _hit509Sers.contains(itemSer);
+
+  void markImage509(int itemSer) {
+    _pendingRetryTimers.remove(itemSer)?.cancel();
+    _hit509Sers.add(itemSer);
+  }
+
+  void clearImage509(int itemSer) {
+    _hit509Sers.remove(itemSer);
+  }
+
+  /// 统一调度网络/解码失败后的有限次自动重试，沿用同一 `errCountMap` 预算并
+  /// 在页面销毁或人工重载时取消待执行计时器。
+  bool scheduleAutoRetry(
+    int itemSer, {
+    int? maxRetries,
+    bool changeSource = true,
+  }) {
+    if (isClosed || _hit509Sers.contains(itemSer)) {
+      return false;
+    }
+    final limit = maxRetries ?? vState.retryCount;
+    final currentCount = vState.errCountMap[itemSer] ?? 0;
+    if (currentCount >= limit) {
+      return false;
+    }
+    if (_pendingRetryTimers[itemSer]?.isActive ?? false) {
+      return true;
+    }
+    final nextCount = currentCount + 1;
+    vState.errCountMap[itemSer] = nextCount;
+    logger.d('$itemSer 重试 第 $nextCount 次');
+    _pendingRetryTimers[itemSer] = Timer(
+      const Duration(milliseconds: 100),
+      () {
+        _pendingRetryTimers.remove(itemSer);
+        if (isClosed) {
+          return;
+        }
+        unawaited(
+          reloadImage(
+            itemSer,
+            changeSource: changeSource,
+            resetRetryCount: false,
+          ),
+        );
+      },
+    );
+    return true;
+  }
+
   /// 拉取图片信息
   Future<GalleryImage?> fetchImage(
     int itemSer, {
     bool changeSource = false,
+    bool refresh = false,
   }) async {
     logger.t('fetchImage ser:$itemSer');
 
@@ -721,24 +762,14 @@ class ViewExtController extends GetxController {
           itemSer,
           cancelToken: vState.getMoreCancelToken,
           changeSource: changeSource,
+          refresh: refresh,
         );
       }
 
-      GalleryPara.instance
-          .ehPrecacheImages(
-            imageMap: _galleryPageStat?.imageMap,
-            itemSer: itemSer,
-            max: _ehSettingService.preloadImage.value,
-            showKey: vState.pageState?.galleryProvider?.showKey,
-          )
-          .listen((GalleryImage? event) {
-            if (event != null) {
-              _galleryPageController?.uptImageBySer(
-                ser: event.ser,
-                imageCallback: (val) => val = event,
-              );
-            }
-          });
+      _startPrecacheImages(
+        imageMap: _galleryPageStat?.imageMap,
+        itemSer: itemSer,
+      );
 
       if (!needShowKey) {
         // ehPrecacheImages() then fetchAndParserImageInfo()
@@ -747,11 +778,63 @@ class ViewExtController extends GetxController {
           itemSer,
           cancelToken: vState.getMoreCancelToken,
           changeSource: changeSource,
+          refresh: refresh,
         );
       }
     }
 
     return image;
+  }
+
+  void _startPrecacheImages({
+    required Map<int, GalleryImage>? imageMap,
+    required int itemSer,
+  }) {
+    final fetchGens =
+        _galleryPageController?.snapshotImageInfoFetchGenerations() ??
+            const <int, int>{};
+    final reloadGens = Map<int, int>.from(_reloadGeneration);
+    GalleryPara.instance
+        .ehPrecacheImages(
+          imageMap: imageMap,
+          itemSer: itemSer,
+          max: _ehSettingService.preloadImage.value,
+          showKey: vState.pageState?.galleryProvider?.showKey,
+        )
+        .listen(
+          (GalleryImage? event) {
+            if (event != null) {
+              applyPrecachedImage(
+                event,
+                fetchGenerationsAtStart: fetchGens,
+                reloadGenerationsAtStart: reloadGens,
+              );
+            }
+          },
+          onError: (Object error, StackTrace stack) {
+            logger.d('ehPrecacheImages error: $error');
+          },
+        );
+  }
+
+  /// Applies a precache completion event only if neither a reload nor a direct
+  /// image-info fetch/changeSource has started for `event.ser` since precache
+  /// began, preventing stale preload responses from clobbering newer URLs,
+  /// `sourceId`, or `showKey`.
+  @visibleForTesting
+  GalleryImage? applyPrecachedImage(
+    GalleryImage event, {
+    required Map<int, int> fetchGenerationsAtStart,
+    required Map<int, int> reloadGenerationsAtStart,
+  }) {
+    final int ser = event.ser;
+    if ((_reloadGeneration[ser] ?? 0) != (reloadGenerationsAtStart[ser] ?? 0)) {
+      return _galleryPageStat?.imageMap[ser];
+    }
+    return _galleryPageController?.applyPrecachedImage(
+      event,
+      expectedGeneration: fetchGenerationsAtStart[ser] ?? 0,
+    );
   }
 
   Future<GalleryImage?> getFromArchiverTask(int itemSer) async {
@@ -817,17 +900,45 @@ class ViewExtController extends GetxController {
   }
 
   /// 重载图片数据，重构部件
-  Future<void> reloadImage(int itemSer, {bool changeSource = true}) async {
+  ///
+  /// 默认 `changeSource = false`，避免对非网络错误（尤其是 509 限额）误传 `nl` 换源；
+  /// 仅当明确为网络或加载失败时由调用方传 `changeSource: true`。
+  /// 仅人工重载重置 `errCountMap`；自动重试须传 `resetRetryCount: false` 以共享重试预算。
+  Future<void> reloadImage(
+    int itemSer, {
+    bool changeSource = false,
+    bool resetRetryCount = true,
+  }) async {
+    if (isClosed) {
+      return;
+    }
+    _pendingRetryTimers.remove(itemSer)?.cancel();
+    if (resetRetryCount) {
+      vState.errCountMap.remove(itemSer);
+    }
+    // 509 标记在本次尝试真正产出结果之前保持有效，防止并发/重叠重载误带 nl。
+    final bool effectiveChangeSource =
+        _hit509Sers.contains(itemSer) ? false : changeSource;
+    final int generation = (_reloadGeneration[itemSer] ?? 0) + 1;
+    _reloadGeneration[itemSer] = generation;
+
     final GalleryImage? _currentImage = _galleryPageStat?.imageMap[itemSer];
-    // 清除CachedNetworkImage的缓存
+    // 清除 extended_image 磁盘与内存缓存（即使 509 页 imageUrl 为空也按 cacheKey 清理）
     try {
-      // CachedNetworkImage 清除指定缓存
-      // await CachedNetworkImage.evictFromCache(_currentImage?.imageUrl ?? '');
-      // extended_image 清除指定缓存
-      await clearDiskCachedImage(_currentImage?.imageUrl ?? '');
+      final imageUrl = _currentImage?.imageUrl ?? '';
+      final cacheKey = _currentImage?.cacheKey ?? '';
+      if (cacheKey.isNotEmpty) {
+        await clearDiskCachedImage(imageUrl, cacheKey: cacheKey);
+      }
+      if (imageUrl.isNotEmpty) {
+        await clearDiskCachedImage(imageUrl);
+      }
       clearMemoryImageCache();
     } catch (_) {}
 
+    if (isClosed || _reloadGeneration[itemSer] != generation) {
+      return;
+    }
     if (_currentImage == null) {
       return;
     }
@@ -835,16 +946,51 @@ class ViewExtController extends GetxController {
       ser: itemSer,
       imageCallback: (image) => image.copyWith(
         imageUrl: ''.oN,
-        changeSource: changeSource.oN,
+        changeSource: effectiveChangeSource.oN,
         completeCache: false.oN,
       ),
     );
 
-    // 换源重载
-    imageFutureMap[itemSer] = fetchImage(itemSer, changeSource: changeSource);
+    final Future<GalleryImage?> attempt = fetchImage(
+      itemSer,
+      changeSource: effectiveChangeSource,
+      refresh: true,
+    ).then(
+      (GalleryImage? result) {
+        if (!isClosed && _reloadGeneration[itemSer] == generation) {
+          if (result != null) {
+            _hit509Sers.remove(itemSer);
+          }
+        }
+        return result;
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (!isClosed && _reloadGeneration[itemSer] == generation) {
+          if (error is EhError && error.type == EhErrorType.image509) {
+            _hit509Sers.add(itemSer);
+          } else {
+            _hit509Sers.remove(itemSer);
+          }
+        }
+        Error.throwWithStackTrace(error, stackTrace);
+      },
+    );
+
+    imageFutureMap[itemSer] = attempt;
 
     // update();
     update(['$idImageListView$itemSer', idImagePageView]);
+  }
+
+  /// 额度重置完成后，统一以不换源方式重载所有曾命中 509 的页面。
+  Future<void> reloadAll509Pages({int? prioritySer}) async {
+    final targets = <int>[
+      if (prioritySer != null) prioritySer,
+      ..._hit509Sers.where((ser) => ser != prioritySer),
+    ];
+    for (final ser in targets) {
+      await reloadImage(ser, changeSource: false);
+    }
   }
 
   void setScale100(ImageInfo imageInfo, Size size) {
@@ -1354,6 +1500,7 @@ class ViewExtController extends GetxController {
   }
 
   Future<void> onLoadCompleted(int ser) async {
+    _hit509Sers.remove(ser);
     vState.loadCompleMap[ser] = true;
     vState.recordPresentedPage();
     await Future.delayed(const Duration(milliseconds: 100));

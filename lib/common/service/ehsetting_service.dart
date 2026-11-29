@@ -63,10 +63,25 @@ class EhSettingService extends ProfileService {
   RxBool get pureDarkThemeObs => _isPureDarkTheme;
 
   static const String appIconStyleKey = 'app_icon_style';
+  static const String autoClaimDawnKey = 'auto_claim_dawn';
 
   final Rx<EhAppIconStyle> _appIconStyle = EhAppIconStyle.auto.obs;
   EhAppIconStyle get appIconStyle => _appIconStyle.value;
   Rx<EhAppIconStyle> get appIconStyleObs => _appIconStyle;
+
+  /// Automatically visit `e-hentai.org/news.php` once per UTC day to claim
+  /// E-Hentai's `Dawn of a New Day` login reward. Enabled by default.
+  final RxBool _autoClaimDawn = true.obs;
+  bool get autoClaimDawn => _autoClaimDawn.value;
+  set autoClaimDawn(bool val) {
+    if (_autoClaimDawn.value == val) {
+      return;
+    }
+    _autoClaimDawn.value = val;
+    unawaited(_writeHiveConfigString(autoClaimDawnKey, val ? 'true' : 'false'));
+  }
+
+  RxBool get autoClaimDawnObs => _autoClaimDawn;
 
   String? _readHiveConfigString(String key) {
     try {
@@ -94,6 +109,16 @@ class EhSettingService extends ProfileService {
     _appIconStyle.value =
         EhAppIconStyle.parse(_readHiveConfigString(appIconStyleKey));
     unawaited(AppIconService.syncStartupIcon(_appIconStyle.value));
+  }
+
+  @visibleForTesting
+  void initAutoClaimDawnPreference() {
+    final stored = _readHiveConfigString(autoClaimDawnKey);
+    if (stored == 'false') {
+      _autoClaimDawn.value = false;
+    } else if (stored == 'true') {
+      _autoClaimDawn.value = true;
+    }
   }
 
   Future<void> setAppIconStyle(EhAppIconStyle style) async {
@@ -1179,6 +1204,7 @@ class EhSettingService extends ProfileService {
     _initBlockConfig();
 
     initAppIconPreference();
+    initAutoClaimDawnPreference();
   }
 
   void applyBlurredInRecentTasks() {

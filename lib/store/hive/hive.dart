@@ -21,6 +21,9 @@ const String customImageHideKey = 'custom_image_hide';
 const String profileKey = 'profile';
 
 const String ehHomeKey = 'eh_home';
+const String ehHomeCacheKey = 'eh_home_cache_v2';
+const String ehHomeSyncedAtKey = 'eh_home_synced_at';
+const String ehHomeMemberIdKey = 'eh_home_member_id';
 const String viewHistoryMigrationKey = 'viewHistoryMigration';
 const String downloadTaskMigrationKey = 'downloadTaskMigration';
 const String backgroundSuspendedDownloadGidsKey =
@@ -202,6 +205,32 @@ class HiveHelper {
     final val = _configBox.get(ehHomeKey, defaultValue: '{}');
 
     return EhHome.fromJson(jsonDecode(val ?? '{}') as Map<String, dynamic>);
+  }
+
+  Future<void> setEhHomeSyncedAt(DateTime? syncedAt) async {
+    if (syncedAt == null) {
+      await _configBox.delete(ehHomeSyncedAtKey);
+      return;
+    }
+    await _configBox.put(
+      ehHomeSyncedAtKey,
+      '${syncedAt.millisecondsSinceEpoch}',
+    );
+  }
+
+  DateTime? getEhHomeSyncedAt() {
+    final raw = _configBox.get(ehHomeSyncedAtKey);
+    final ms = raw == null ? null : int.tryParse(raw);
+    if (ms == null || ms <= 0) {
+      return null;
+    }
+    return DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  Future<void> clearEhHome() async {
+    await _configBox.delete(ehHomeKey);
+    await _configBox.delete(ehHomeSyncedAtKey);
+    await _configBox.delete(ehHomeMemberIdKey);
   }
 
   String? getString(String key) {
