@@ -8968,6 +8968,16 @@ class L10n {
       args: [days],
     );
   }
+
+  /// `{count} pages missing, node connection failed`
+  String download_missing_pages_node_failed(Object count) {
+    return Intl.message(
+      '$count pages missing, node connection failed',
+      name: 'download_missing_pages_node_failed',
+      desc: '',
+      args: [count],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<L10n> {

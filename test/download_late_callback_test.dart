@@ -51,9 +51,11 @@ class _LateWorker extends ImageDownloadProcessor {
     CancelToken? cancelToken,
     Future<void> Function(String fileName)? onDownloadCompleteWithFileName,
     ProgressCallback? progressCallback,
+    void Function(int bytes)? onNetworkBytesReceived,
   }) async {
     started.complete();
     await release.future;
+    onNetworkBytesReceived?.call(12);
     progressCallback?.call(12, 12);
     await onDownloadCompleteWithFileName?.call('1.jpg');
   }
@@ -69,6 +71,7 @@ void main() {
       state.cancelTokenMap[1] = token;
       final worker = _LateWorker(state);
       final writes = <String>[];
+      int? inFlightCountDuringComplete;
       final future = worker.downloadImageFlow(
         const GalleryImage(ser: 1),
         null,
@@ -78,15 +81,20 @@ void main() {
         cancelToken: token,
         putImageTaskCallback: (gid, image, file, status) async =>
             writes.add('image:$file:$status'),
-        onDownloadCompleteWithFileName: (file) async =>
-            writes.add('gallery:$file'),
+        onDownloadCompleteWithFileName: (file) async {
+          inFlightCountDuringComplete = state.downloadCounts['1_1'];
+          writes.add('gallery:$file');
+        },
       );
       await worker.started.future;
       if (action == 'active') {
         worker.release.complete();
         await future;
         expect(writes, ['image:1.jpg:3', 'gallery:1.jpg']);
-        expect(state.downloadCounts['1_1'], 12);
+        // Present while in-flight for iOS background estimation, cleaned up in finally.
+        expect(inFlightCountDuringComplete, 12);
+        expect(state.downloadCounts, isEmpty);
+        expect(state.receivedBytes[1], 12);
       } else {
         final checked = expectLater(
           future,
@@ -97,11 +105,18 @@ void main() {
           token.cancel();
         } else {
           state.cancelTokenMap[1] = CancelToken();
+          // Seed a newer attempt's live progress to verify stale finally won't delete it.
+          state.downloadCounts['1_1'] = 99;
         }
         worker.release.complete();
         await checked;
         expect(writes, isEmpty);
-        expect(state.downloadCounts, isEmpty);
+        if (action == 'replaced') {
+          expect(state.downloadCounts['1_1'], 99);
+        } else {
+          expect(state.downloadCounts, isEmpty);
+        }
+        expect(state.receivedBytes, isEmpty);
       }
     });
   }

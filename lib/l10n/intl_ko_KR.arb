@@ -1020,5 +1020,6 @@
   "account_assets_kgp_unit": "{amount} kGP",
   "account_assets_minutes_ago": "{minutes}분 전",
   "account_assets_hours_ago": "{hours}시간 전",
-  "account_assets_days_ago": "{days}일 전"
+  "account_assets_days_ago": "{days}일 전",
+  "download_missing_pages_node_failed": "{count}페이지 누락, 노드 연결 실패"
 }

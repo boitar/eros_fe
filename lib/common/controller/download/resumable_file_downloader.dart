@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:dio_cache_interceptor/dio_cache_interceptor.dart';
@@ -32,13 +34,45 @@ class ResumableDownloadException implements Exception {
 class ResumableFileDownloader {
   ResumableFileDownloader(this._dio);
 
+  static final Expando<Set<void Function()>> _cancelListeners =
+      Expando<Set<void Function()>>('resumableDownloaderCancelListeners');
+
+  static void _registerCancelListener(
+    CancelToken token,
+    void Function() listener,
+  ) {
+    var listeners = _cancelListeners[token];
+    if (listeners == null) {
+      listeners = <void Function()>{};
+      _cancelListeners[token] = listeners;
+      unawaited(token.whenCancel.then((_) {
+        final callbacks = listeners!.toList(growable: false);
+        listeners.clear();
+        for (final callback in callbacks) {
+          callback();
+        }
+      }));
+    }
+    listeners.add(listener);
+  }
+
+  static void _unregisterCancelListener(
+    CancelToken token,
+    void Function() listener,
+  ) {
+    _cancelListeners[token]?.remove(listener);
+  }
+
   final Dio _dio;
+
+  Dio get dio => _dio;
 
   Future<ResumableDownloadResult> download({
     required String url,
     required String destinationPath,
     CancelToken? cancelToken,
     ProgressCallback? onReceiveProgress,
+    void Function(int bytes)? onNetworkBytesReceived,
     Future<bool> Function()? isDestinationClaimed,
   }) async {
     final destination = File(destinationPath);
@@ -108,7 +142,7 @@ class ResumableFileDownloader {
         final range = _parseContentRange(
           response.headers.value('content-range'),
         );
-        await _drainResponseBody(response.data);
+        await _closeResponseBody(response.data);
         if (range?.total != null && offset == range!.total) {
           final preserved =
               await _finalize(part, destination, isDestinationClaimed);
@@ -147,7 +181,7 @@ class ResumableFileDownloader {
           requestOptions: response.requestOptions,
           response: response,
         );
-        await _drainResponseBody(response.data);
+        await _closeResponseBody(response.data);
         throw error;
       }
 
@@ -158,7 +192,7 @@ class ResumableFileDownloader {
           response.headers.value('content-range'),
         );
         if (range == null || range.start != offset) {
-          await _drainResponseBody(response.data);
+          await _closeResponseBody(response.data);
           if (requestAttempt == 0) {
             await _resetPartial(part, metadataFile);
             offset = 0;
@@ -199,15 +233,66 @@ class ResumableFileDownloader {
 
       var received = append ? offset : 0;
       RandomAccessFile? output;
+      final streamReceiveTimeout = _dio.options.receiveTimeout;
+      final Stream<Uint8List> byteStream =
+          streamReceiveTimeout != null && streamReceiveTimeout > Duration.zero
+              ? responseBody.stream.timeout(
+                  streamReceiveTimeout,
+                  onTimeout: (sink) {
+                    sink.addError(
+                      DioException.receiveTimeout(
+                        timeout: streamReceiveTimeout,
+                        requestOptions: response.requestOptions,
+                      ),
+                    );
+                    sink.close();
+                  },
+                )
+              : responseBody.stream;
+      final iterator = StreamIterator<Uint8List>(byteStream);
+      var streamDone = false;
+      var cancelledByToken = false;
+      void Function()? cancelHook;
+      if (cancelToken != null) {
+        if (cancelToken.isCancelled) {
+          cancelledByToken = true;
+          await _closeResponseBody(responseBody);
+          throw cancelToken.cancelError ??
+              DioException.requestCancelled(
+                requestOptions: response.requestOptions,
+                reason: null,
+              );
+        }
+        cancelHook = () {
+          if (!streamDone) {
+            cancelledByToken = true;
+            unawaited(iterator.cancel().catchError((_) {}));
+          }
+        };
+        _registerCancelListener(cancelToken, cancelHook);
+      }
+      var streamStarted = false;
       try {
         output = await part.open(
           mode: append ? FileMode.append : FileMode.write,
         );
-        await for (final chunk in responseBody.stream) {
+        streamStarted = true;
+        while (await iterator.moveNext()) {
+          if (cancelledByToken || (cancelToken?.isCancelled ?? false)) {
+            throw cancelToken!.cancelError ??
+                DioException.requestCancelled(
+                  requestOptions: response.requestOptions,
+                  reason: null,
+                );
+          }
+          final chunk = iterator.current;
           await output.writeFrom(chunk);
           received += chunk.length;
+          if (chunk.isNotEmpty) {
+            onNetworkBytesReceived?.call(chunk.length);
+          }
           onReceiveProgress?.call(received, totalLength ?? -1);
-          if (cancelToken?.isCancelled ?? false) {
+          if (cancelledByToken || (cancelToken?.isCancelled ?? false)) {
             throw cancelToken!.cancelError ??
                 DioException.requestCancelled(
                   requestOptions: response.requestOptions,
@@ -215,7 +300,23 @@ class ResumableFileDownloader {
                 );
           }
         }
+        if (cancelledByToken || (cancelToken?.isCancelled ?? false)) {
+          throw cancelToken!.cancelError ??
+              DioException.requestCancelled(
+                requestOptions: response.requestOptions,
+                reason: null,
+              );
+        }
       } finally {
+        streamDone = true;
+        if (cancelToken != null && cancelHook != null) {
+          _unregisterCancelListener(cancelToken, cancelHook);
+        }
+        if (streamStarted) {
+          await iterator.cancel().catchError((_) {});
+        } else {
+          await _closeResponseBody(responseBody);
+        }
         await output?.close();
       }
 
@@ -271,8 +372,16 @@ class ResumableFileDownloader {
     await file.writeAsString(jsonEncode(metadata.toJson()));
   }
 
-  Future<void> _drainResponseBody(ResponseBody? responseBody) async {
-    await responseBody?.stream.drain<void>();
+  /// 立即取消不需要的响应体流订阅，防止错误响应体挂起导致无限阻塞。
+  Future<void> _closeResponseBody(ResponseBody? responseBody) async {
+    if (responseBody == null) {
+      return;
+    }
+    try {
+      await responseBody.stream.listen((_) {}).cancel();
+    } on Object {
+      // Best-effort stream close so stalled error bodies cannot block retries.
+    }
   }
 
   Future<void> _resetPartial(File part, File metadata) async {

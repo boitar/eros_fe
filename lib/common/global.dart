@@ -46,6 +46,7 @@ void switchGlobalDioConfig(bool isSiteEx) {
   DioHttpConfig dioConfig = isSiteEx ? exDioConfig : ehDioConfig;
   globalDioConfig = globalDioConfig.copyWith(
     baseUrl: dioConfig.baseUrl,
+    sendTimeout: dioConfig.sendTimeout,
     receiveTimeout: dioConfig.receiveTimeout,
     connectTimeout: dioConfig.connectTimeout,
     maxConnectionsPerHost: dioConfig.maxConnectionsPerHost,

@@ -23,8 +23,13 @@ class DioHttpConfig {
   final String? proxy;
   final String? cookiesPath;
   final List<Interceptor>? interceptors;
+  /// 连接超时时间（毫秒）
   final int connectTimeout;
+
+  /// 发送超时时间（毫秒）
   final int sendTimeout;
+
+  /// 接收超时时间（毫秒）
   final int receiveTimeout;
   final bool? domainFronting;
   final String sniBypassMode;

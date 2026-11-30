@@ -1020,5 +1020,6 @@
   "account_assets_kgp_unit": "{amount} kGP",
   "account_assets_minutes_ago": "{minutes} мин назад",
   "account_assets_hours_ago": "{hours} ч назад",
-  "account_assets_days_ago": "{days} дн назад"
+  "account_assets_days_ago": "{days} дн назад",
+  "download_missing_pages_node_failed": "Не хватает {count} стр., ошибка подключения к узлу"
 }

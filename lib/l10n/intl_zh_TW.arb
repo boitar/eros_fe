@@ -1020,5 +1020,6 @@
   "account_assets_kgp_unit": "{amount} kGP",
   "account_assets_minutes_ago": "{minutes} 分鐘前",
   "account_assets_hours_ago": "{hours} 小時前",
-  "account_assets_days_ago": "{days} 天前"
+  "account_assets_days_ago": "{days} 天前",
+  "download_missing_pages_node_failed": "缺 {count} 張，節點連線失敗"
 }

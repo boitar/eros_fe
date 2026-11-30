@@ -114,11 +114,11 @@ HttpException _parseException(Exception error, {dynamic data}) {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.receiveTimeout:
       case DioExceptionType.sendTimeout:
+      case DioExceptionType.connectionError:
+      case DioExceptionType.badCertificate:
         return NetworkException(message: error.message);
       case DioExceptionType.cancel:
         return CancelException(error.message);
-      case DioExceptionType.badCertificate:
-        return BadServiceException(message: error.message);
       default:
         try {
           if (_isResponseCloudflareChallenge(error.response)) {
@@ -155,7 +155,11 @@ HttpException _parseException(Exception error, {dynamic data}) {
             case 505:
               return UnauthorisedException(message: '505', code: errCode);
             default:
-              if (error.error is Exception) {
+              if (error.error is SocketException ||
+                  error.error is TlsException ||
+                  error.error is TimeoutException) {
+                return NetworkException(message: error.error.toString());
+              } else if (error.error is Exception) {
                 final Exception _error = error.error as Exception;
                 return UnknownException(_error.toString());
               } else {

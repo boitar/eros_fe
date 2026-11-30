@@ -1020,5 +1020,6 @@
   "account_assets_kgp_unit": "{amount} kGP",
   "account_assets_minutes_ago": "{minutes}m ago",
   "account_assets_hours_ago": "{hours}h ago",
-  "account_assets_days_ago": "{days}d ago"
+  "account_assets_days_ago": "{days}d ago",
+  "download_missing_pages_node_failed": "{count} pages missing, node connection failed"
 }
