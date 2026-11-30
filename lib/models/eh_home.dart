@@ -14,6 +14,7 @@ class EhHome {
     this.unlockCost,
     this.ipBasedLimits,
     this.hdRestricted,
+    this.moderationPower,
   });
 
   final int? currentLimit;
@@ -23,6 +24,7 @@ class EhHome {
   final int? unlockCost;
   final bool? ipBasedLimits;
   final bool? hdRestricted;
+  final int? moderationPower;
 
   factory EhHome.fromJson(Map<String,dynamic> json) => EhHome(
     currentLimit: json['currentLimit'] != null ? int.tryParse('${json['currentLimit']}') ?? 0 : null,
@@ -32,6 +34,7 @@ class EhHome {
     unlockCost: json['unlockCost'] != null ? int.tryParse('${json['unlockCost']}') ?? 0 : null,
     ipBasedLimits: json['ipBasedLimits'] != null ? bool.tryParse('${json['ipBasedLimits']}', caseSensitive: false) : null,
     hdRestricted: json['hdRestricted'] != null ? bool.tryParse('${json['hdRestricted']}', caseSensitive: false) : null,
+    moderationPower: json['moderationPower'] != null ? int.tryParse('${json['moderationPower']}') : null,
   );
 
   double get ratio {
@@ -73,6 +76,7 @@ class EhHome {
     'unlockCost': unlockCost,
     'ipBasedLimits': ipBasedLimits,
     'hdRestricted': hdRestricted,
+    'moderationPower': moderationPower,
   };
 
   EhHome clone() => EhHome(
@@ -83,6 +87,7 @@ class EhHome {
     unlockCost: unlockCost,
     ipBasedLimits: ipBasedLimits,
     hdRestricted: hdRestricted,
+    moderationPower: moderationPower,
   );
 
 
@@ -94,6 +99,7 @@ class EhHome {
     Optional<int?>? unlockCost,
     Optional<bool?>? ipBasedLimits,
     Optional<bool?>? hdRestricted,
+    Optional<int?>? moderationPower,
   }) => EhHome(
     currentLimit: checkOptional(currentLimit, () => this.currentLimit),
     totLimit: checkOptional(totLimit, () => this.totLimit),
@@ -102,6 +108,7 @@ class EhHome {
     unlockCost: checkOptional(unlockCost, () => this.unlockCost),
     ipBasedLimits: checkOptional(ipBasedLimits, () => this.ipBasedLimits),
     hdRestricted: checkOptional(hdRestricted, () => this.hdRestricted),
+    moderationPower: checkOptional(moderationPower, () => this.moderationPower),
   );
 
   @override
@@ -113,7 +120,8 @@ class EhHome {
       highResolutionLimited == other.highResolutionLimited &&
       unlockCost == other.unlockCost &&
       ipBasedLimits == other.ipBasedLimits &&
-      hdRestricted == other.hdRestricted;
+      hdRestricted == other.hdRestricted &&
+      moderationPower == other.moderationPower;
 
   @override
   int get hashCode =>
@@ -123,5 +131,6 @@ class EhHome {
       highResolutionLimited.hashCode ^
       unlockCost.hashCode ^
       ipBasedLimits.hashCode ^
-      hdRestricted.hashCode;
+      hdRestricted.hashCode ^
+      moderationPower.hashCode;
 }

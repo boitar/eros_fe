@@ -8764,10 +8764,10 @@ class L10n {
     );
   }
 
-  /// `Already claimed elsewhere today`
+  /// `Checked in today`
   String get daily_reward_elsewhere {
     return Intl.message(
-      'Already claimed elsewhere today',
+      'Checked in today',
       name: 'daily_reward_elsewhere',
       desc: '',
       args: [],
@@ -8786,6 +8786,186 @@ class L10n {
       name: 'daily_reward_banner_title',
       desc: '',
       args: [],
+    );
+  }
+
+  /// `Checked in`
+  String get daily_reward_badge_claimed {
+    return Intl.message(
+      'Checked in',
+      name: 'daily_reward_badge_claimed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not checked in`
+  String get daily_reward_badge_pending {
+    return Intl.message(
+      'Not checked in',
+      name: 'daily_reward_badge_pending',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Checking…`
+  String get daily_reward_badge_checking {
+    return Intl.message(
+      'Checking…',
+      name: 'daily_reward_badge_checking',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Checking today's check-in…`
+  String get daily_reward_checking {
+    return Intl.message(
+      'Checking today\'s check-in…',
+      name: 'daily_reward_checking',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Auto-claims after {time} · Tap to check now`
+  String daily_reward_pending_tap(Object time) {
+    return Intl.message(
+      'Auto-claims after $time · Tap to check now',
+      name: 'daily_reward_pending_tap',
+      desc: '',
+      args: [time],
+    );
+  }
+
+  /// `Account Assets & Status`
+  String get account_assets_section {
+    return Intl.message(
+      'Account Assets & Status',
+      name: 'account_assets_section',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Moderation Power`
+  String get account_moderation_power {
+    return Intl.message(
+      'Moderation Power',
+      name: 'account_moderation_power',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Refresh assets & limits`
+  String get account_assets_refresh {
+    return Intl.message(
+      'Refresh assets & limits',
+      name: 'account_assets_refresh',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Available`
+  String get account_assets_available {
+    return Intl.message(
+      'Available',
+      name: 'account_assets_available',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Cached`
+  String get account_assets_cached {
+    return Intl.message(
+      'Cached',
+      name: 'account_assets_cached',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Unavailable`
+  String get account_assets_unavailable {
+    return Intl.message(
+      'Unavailable',
+      name: 'account_assets_unavailable',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Partially updated`
+  String get account_assets_partial_error {
+    return Intl.message(
+      'Partially updated',
+      name: 'account_assets_partial_error',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Refresh failed`
+  String get account_assets_refresh_failed {
+    return Intl.message(
+      'Refresh failed',
+      name: 'account_assets_refresh_failed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{time} · Refresh failed`
+  String account_assets_stale_failed(Object time) {
+    return Intl.message(
+      '$time · Refresh failed',
+      name: 'account_assets_stale_failed',
+      desc: '',
+      args: [time],
+    );
+  }
+
+  /// `{amount} kGP`
+  String account_assets_kgp_unit(Object amount) {
+    return Intl.message(
+      '$amount kGP',
+      name: 'account_assets_kgp_unit',
+      desc: '',
+      args: [amount],
+    );
+  }
+
+  /// `{minutes}m ago`
+  String account_assets_minutes_ago(Object minutes) {
+    return Intl.message(
+      '${minutes}m ago',
+      name: 'account_assets_minutes_ago',
+      desc: '',
+      args: [minutes],
+    );
+  }
+
+  /// `{hours}h ago`
+  String account_assets_hours_ago(Object hours) {
+    return Intl.message(
+      '${hours}h ago',
+      name: 'account_assets_hours_ago',
+      desc: '',
+      args: [hours],
+    );
+  }
+
+  /// `{days}d ago`
+  String account_assets_days_ago(Object days) {
+    return Intl.message(
+      '${days}d ago',
+      name: 'account_assets_days_ago',
+      desc: '',
+      args: [days],
     );
   }
 }

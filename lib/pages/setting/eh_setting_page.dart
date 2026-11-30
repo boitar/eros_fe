@@ -10,7 +10,6 @@ import 'package:eros_fe/index.dart';
 import 'package:eros_fe/network/api.dart';
 import 'package:eros_fe/network/request.dart';
 import 'package:eros_fe/pages/setting/avatar_manage.dart';
-import 'package:eros_fe/widget/daily_reward_tile.dart';
 import 'package:eros_fe/widget/image_limit_tile.dart';
 import 'package:eros_fe/widget/user_avatar_image.dart';
 import 'package:flutter/cupertino.dart';
@@ -157,7 +156,6 @@ class ListViewEhSetting extends StatelessWidget {
             },
           ),
         if (isLogin) const ImageLimitTile(),
-        if (isLogin) const DailyRewardTile(),
         if (isLogin)
           EhCupertinoListTile(
             title: Text(L10n.of(context).upload_avatar),

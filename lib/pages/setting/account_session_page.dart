@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
 import 'package:eros_fe/common/controller/user_controller.dart';
+import 'package:eros_fe/common/service/account_assets_service.dart';
 import 'package:eros_fe/common/service/auth_session_service.dart';
 import 'package:eros_fe/common/service/dawn_reward_service.dart';
+import 'package:eros_fe/common/service/image_limit_service.dart';
 import 'package:eros_fe/common/service/theme_service.dart';
 import 'package:eros_fe/component/exception/error.dart';
 import 'package:eros_fe/component/setting/android_setting_group.dart';
@@ -18,6 +20,8 @@ import 'package:eros_fe/pages/login/widget/login_material_chrome.dart';
 import 'package:eros_fe/pages/setting/avatar_manage.dart';
 import 'package:eros_fe/pages/setting/webview/cf_verify_in.dart';
 import 'package:eros_fe/pages/tab/controller/setting_controller.dart';
+import 'package:eros_fe/widget/account_assets_strip.dart';
+import 'package:eros_fe/widget/daily_reward_tile.dart';
 import 'package:eros_fe/widget/eh_buttons.dart';
 import 'package:eros_fe/widget/eh_sheet.dart';
 import 'package:eros_fe/widget/image_limit_tile.dart';
@@ -69,7 +73,18 @@ Future<void> showReauthenticateSheet(BuildContext context) async {
 
 /// 常驻「账号与登录态」管理页（iOS / Android / Desktop 三端自适应）
 class AccountSessionPage extends StatefulWidget {
-  const AccountSessionPage({super.key});
+  const AccountSessionPage({
+    super.key,
+    this.imageLimitService,
+    this.accountAssetsService,
+    this.dawnRewardService,
+    this.autoFetch = true,
+  });
+
+  final ImageLimitService? imageLimitService;
+  final AccountAssetsService? accountAssetsService;
+  final DawnRewardService? dawnRewardService;
+  final bool autoFetch;
 
   @override
   State<AccountSessionPage> createState() => _AccountSessionPageState();
@@ -77,9 +92,132 @@ class AccountSessionPage extends StatefulWidget {
 
 class _AccountSessionPageState extends State<AccountSessionPage> {
   bool _retryingEx = false;
+  Worker? _userWorker;
+  String _lastFetchedMemberId = '';
+
+  ImageLimitService get _imageLimitSvc =>
+      widget.imageLimitService ?? ImageLimitService.ensure();
+
+  AccountAssetsService get _assetsSvc =>
+      widget.accountAssetsService ?? AccountAssetsService.ensure();
+
+  DawnRewardService get _dawnSvc =>
+      widget.dawnRewardService ?? DawnRewardService.ensure();
 
   bool get _isAndroid =>
       PlatformCapabilities.hostPlatform == TargetPlatform.android;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoFetch) {
+      _attachUserWatcher();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_isSignedIn()) {
+          return;
+        }
+        _lastFetchedMemberId = _activeMemberId();
+        unawaited(_syncAccountAssetsAndQuota(refresh: false));
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _userWorker?.dispose();
+    _userWorker = null;
+    super.dispose();
+  }
+
+  bool _isSignedIn() {
+    if (!Get.isRegistered<UserController>()) {
+      return false;
+    }
+    return Get.find<UserController>().isLogin;
+  }
+
+  String _activeMemberId() {
+    if (!Get.isRegistered<UserController>()) {
+      return '';
+    }
+    final userCtrl = Get.find<UserController>();
+    if (!userCtrl.isLogin) {
+      return '';
+    }
+    return userCtrl.user.value.memberId?.trim() ?? '';
+  }
+
+  void _attachUserWatcher() {
+    if (!Get.isRegistered<UserController>()) {
+      return;
+    }
+    final userCtrl = Get.find<UserController>();
+    _userWorker = ever<User>(userCtrl.user, (_) {
+      if (!mounted) {
+        return;
+      }
+      final nextMember = _activeMemberId();
+      if (nextMember.isEmpty) {
+        _lastFetchedMemberId = '';
+        return;
+      }
+      if (nextMember != _lastFetchedMemberId) {
+        _lastFetchedMemberId = nextMember;
+        Future<void>.microtask(() {
+          if (mounted && _activeMemberId() == nextMember) {
+            unawaited(_syncAccountAssetsAndQuota(refresh: false));
+          }
+        });
+      }
+    });
+  }
+
+  Future<void> _syncAccountAssetsAndQuota({required bool refresh}) async {
+    await Future.wait<void>(<Future<void>>[
+      _imageLimitSvc.fetch(refresh: refresh).then((_) {}, onError: (_) {}),
+      _assetsSvc.fetchAll(refresh: refresh).then((_) {}, onError: (_) {}),
+    ]);
+  }
+
+  Widget _buildUnifiedAssetsCard(
+    BuildContext context, {
+    required double radius,
+  }) {
+    final palette = ehTheme.palette;
+    final sepColor = EhPalette.separator.resolveFrom(context);
+    return ClipRRect(
+      key: const ValueKey<String>('account-assets-status-card'),
+      borderRadius: BorderRadius.circular(radius),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: palette.surface.resolveFrom(context),
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(
+            color: palette.hairline.resolveFrom(context),
+            width: 0.5,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            AccountAssetsStrip(service: _assetsSvc),
+            Container(height: 0.5, color: sepColor),
+            ImageLimitTile(
+              service: _imageLimitSvc,
+              assetsService: _assetsSvc,
+              autoFetch: false,
+            ),
+            Padding(
+              padding: const EdgeInsets.only(left: 16),
+              child: Container(height: 0.5, color: sepColor),
+            ),
+            DailyRewardTile(service: _dawnSvc),
+          ],
+        ),
+      ),
+    );
+  }
 
   Future<void> _handleRetryEx() async {
     if (_retryingEx) {
@@ -563,6 +701,8 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
     required AuthStrings strings,
   }) {
     final palette = ehTheme.palette;
+    final l10n = L10n.of(context);
+    final int? moderationPower = _imageLimitSvc.home.value?.moderationPower;
     final exitSummary = snap.lastExit?.compactWithColo(zh: strings.zh) ??
         authService.currentExit.value?.compactWithColo(zh: strings.zh) ??
         '—';
@@ -581,28 +721,13 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
           strings: strings,
           onReauthenticate: () => showReauthenticateSheet(context),
         ),
-        const SizedBox(height: 12),
-        if (_isAndroid)
-          const AndroidSettingGroup(
-            children: <Widget>[
-              ImageLimitTile(),
-            ],
-          )
-        else
-          ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: palette.surface.resolveFrom(context),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: palette.hairline.resolveFrom(context),
-                  width: 0.5,
-                ),
-              ),
-              child: const ImageLimitTile(),
-            ),
-          ),
+        AccountAssetsSectionHeader(
+          assetsService: _assetsSvc,
+          imageLimitService: _imageLimitSvc,
+          topPadding: 14,
+          onRefresh: () => unawaited(_syncAccountAssetsAndQuota(refresh: true)),
+        ),
+        _buildUnifiedAssetsCard(context, radius: _isAndroid ? 20 : 14),
 
         _SectionHeader(title: strings.sectionSiteStatus),
         if (_isAndroid)
@@ -625,6 +750,22 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
                 title: Text(strings.exitAtAuth),
                 subtitle: Text(exitSummary),
               ),
+              if (moderationPower != null)
+                AndroidSettingTile(
+                  key: const ValueKey<String>('account-moderation-power-row'),
+                  title: Text(l10n.account_moderation_power),
+                  trailing: Text(
+                    formatQuotaNumber(moderationPower),
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w500,
+                      color: palette.text2.resolveFrom(context),
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
+                  ),
+                ),
             ],
           )
         else
@@ -665,6 +806,13 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
                 label: strings.exitAtAuth,
                 value: exitSummary,
               ),
+              if (moderationPower != null)
+                _AccountInfoRow(
+                  key: const ValueKey<String>('account-moderation-power-row'),
+                  label: l10n.account_moderation_power,
+                  value: formatQuotaNumber(moderationPower),
+                  tabular: true,
+                ),
             ],
           ),
 
@@ -813,6 +961,8 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
     required AuthStrings strings,
   }) {
     final palette = ehTheme.palette;
+    final l10n = L10n.of(context);
+    final int? moderationPower = _imageLimitSvc.home.value?.moderationPower;
     final accent = EhPalette.accent.resolveFrom(context);
     final onAccent = EhPalette.onAccent.resolveFrom(context);
     final displayName = user.nickName ?? user.username ?? 'E-Hentai';
@@ -1029,21 +1179,14 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
                 ),
               ),
 
-              const SizedBox(height: 14),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: palette.surface.resolveFrom(context),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: palette.hairline.resolveFrom(context),
-                      width: 0.5,
-                    ),
-                  ),
-                  child: const ImageLimitTile(),
-                ),
+              AccountAssetsSectionHeader(
+                assetsService: _assetsSvc,
+                imageLimitService: _imageLimitSvc,
+                topPadding: 14,
+                onRefresh: () =>
+                    unawaited(_syncAccountAssetsAndQuota(refresh: true)),
               ),
+              _buildUnifiedAssetsCard(context, radius: 14),
 
               const SizedBox(height: 18),
               // 下方双列：左凭据，右到期提醒与退出
@@ -1075,6 +1218,15 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
                               ],
                             ),
                           ),
+                          if (moderationPower != null)
+                            _AccountInfoRow(
+                              key: const ValueKey<String>(
+                                'account-moderation-power-row',
+                              ),
+                              label: l10n.account_moderation_power,
+                              value: formatQuotaNumber(moderationPower),
+                              tabular: true,
+                            ),
                           _AccountInfoRow(
                             label: 'ipb_member_id',
                             mono: true,
@@ -1899,10 +2051,12 @@ class _SurfaceCardGroup extends StatelessWidget {
 
 class _AccountInfoRow extends StatelessWidget {
   const _AccountInfoRow({
+    super.key,
     required this.label,
     this.value,
     this.trailing,
     this.mono = false,
+    this.tabular = false,
     this.showChevron = false,
     this.onTap,
   });
@@ -1911,6 +2065,7 @@ class _AccountInfoRow extends StatelessWidget {
   final String? value;
   final Widget? trailing;
   final bool mono;
+  final bool tabular;
   final bool showChevron;
   final VoidCallback? onTap;
 
@@ -1949,6 +2104,11 @@ class _AccountInfoRow extends StatelessWidget {
                                 fontSize: mono ? 12.5 : 13.5,
                                 fontFamily: mono ? 'Menlo' : null,
                                 color: palette.text2.resolveFrom(context),
+                                fontFeatures: tabular
+                                    ? const <FontFeature>[
+                                        FontFeature.tabularFigures(),
+                                      ]
+                                    : null,
                               ),
                             ),
                           ),

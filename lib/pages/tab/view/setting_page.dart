@@ -19,6 +19,7 @@ import 'package:eros_fe/pages/setting/read_setting_page.dart';
 import 'package:eros_fe/pages/tab/controller/setting_controller.dart';
 import 'package:eros_fe/utils/liquid_glass.dart';
 import 'package:eros_fe/widget/canvas_grain.dart';
+import 'package:eros_fe/widget/daily_reward_badge.dart';
 import 'package:eros_fe/widget/desktop_browse_style.dart';
 import 'package:eros_fe/widget/user_avatar_image.dart';
 import 'package:flutter/cupertino.dart';
@@ -494,10 +495,15 @@ class _ProfileRow extends StatelessWidget {
             )
           : null;
 
+      final String? dawnSemantic = signedIn
+          ? DailyRewardBadge.semanticSummary(context)
+          : null;
+
       if (_androidGroups) {
         return MergeSemantics(
           child: Semantics(
             button: true,
+            value: dawnSemantic,
             child: AndroidSettingTile(
               key: const ValueKey<String>('setting-profile-row'),
               minHeight: 80,
@@ -505,13 +511,32 @@ class _ProfileRow extends StatelessWidget {
                 url: signedIn ? user.avatarUrl ?? '' : '',
                 size: 52,
               ),
-              title: Text(
-                name,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
+              title: signedIn
+                  ? Row(
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        const DailyRewardBadge(
+                          margin: EdgeInsetsDirectional.only(start: 8),
+                        ),
+                      ],
+                    )
+                  : Text(
+                      name,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
               subtitle: signedInSubtitle,
               trailing: EhSvgIcon(
                 CupertinoIcons.chevron_right,
@@ -530,6 +555,7 @@ class _ProfileRow extends StatelessWidget {
         child: Semantics(
           button: true,
           selected: selected,
+          value: dawnSemantic,
           child: EhCupertinoListTile(
             key: const ValueKey<String>('setting-profile-row'),
             backgroundColor:
@@ -543,15 +569,39 @@ class _ProfileRow extends StatelessWidget {
                 size: 56,
               ),
             ),
-            title: Text(
-              name,
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.4,
-                color: selected ? accent : palette.text1.resolveFrom(context),
-              ),
-            ),
+            title: signedIn
+                ? Row(
+                    children: <Widget>[
+                      Flexible(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.4,
+                            color: selected
+                                ? accent
+                                : palette.text1.resolveFrom(context),
+                          ),
+                        ),
+                      ),
+                      const DailyRewardBadge(
+                        margin: EdgeInsetsDirectional.only(start: 8),
+                      ),
+                    ],
+                  )
+                : Text(
+                    name,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.4,
+                      color:
+                          selected ? accent : palette.text1.resolveFrom(context),
+                    ),
+                  ),
             subtitle: signedInSubtitle,
             trailing: panes ? null : const CupertinoListTileChevron(),
             onTap: open,
@@ -977,6 +1027,9 @@ class _SplitProfileHeaderState extends State<_SplitProfileHeader>
       final Color focusBorderColor = _focus
           ? EhPalette.accent.resolveFrom(context)
           : const Color(0x00000000);
+      final String? dawnSemantic = signedIn
+          ? DailyRewardBadge.semanticSummary(context)
+          : null;
       final Widget rowContent = Row(
         children: <Widget>[
           ExcludeSemantics(child: avatar),
@@ -986,16 +1039,26 @@ class _SplitProfileHeaderState extends State<_SplitProfileHeader>
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.3,
-                    color: palette.text1.resolveFrom(context),
-                  ),
+                Row(
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.3,
+                          color: palette.text1.resolveFrom(context),
+                        ),
+                      ),
+                    ),
+                    if (signedIn)
+                      const DailyRewardBadge(
+                        margin: EdgeInsetsDirectional.only(start: 8),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 2),
                 subtitleWidget,
@@ -1009,7 +1072,7 @@ class _SplitProfileHeaderState extends State<_SplitProfileHeader>
         key: const ValueKey<String>('setting-profile-row'),
         button: true,
         selected: selected,
-        label: name,
+        label: dawnSemantic != null ? '$name, $dawnSemantic' : name,
         onTap: open,
         child: FocusableActionDetector(
           mouseCursor: MouseCursor.defer,

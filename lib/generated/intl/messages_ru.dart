@@ -20,207 +20,220 @@ typedef String MessageIfAbsent(String messageStr, List<dynamic> args);
 class MessageLookup extends MessageLookupByLibrary {
   String get localeName => 'ru';
 
-  static String m0(count) => "Столбцов: ${count}";
+  static String m0(days) => "${days} дн назад";
 
-  static String m1(min, max) => "Столбцов: ${min}–${max}";
+  static String m1(hours) => "${hours} ч назад";
 
-  static String m2(count) => "Комментарии: ${count}";
+  static String m2(amount) => "${amount} kGP";
 
-  static String m3(page) => "Продолжить · стр. ${page}";
+  static String m3(minutes) => "${minutes} мин назад";
 
-  static String m4(site) => "Текущий ${site}";
+  static String m4(time) => "${time} · Ошибка";
 
-  static String m5(time) => "Получено сегодня в ${time}";
+  static String m5(count) => "Столбцов: ${count}";
 
-  static String m6(time, items) => "Получено сегодня в ${time}\n${items}";
+  static String m6(min, max) => "Столбцов: ${min}–${max}";
 
-  static String m7(time) => "Получается при первом запуске после ${time}";
+  static String m7(count) => "Комментарии: ${count}";
 
-  static String m8(checked, total) =>
+  static String m8(page) => "Продолжить · стр. ${page}";
+
+  static String m9(site) => "Текущий ${site}";
+
+  static String m10(time) => "Получено сегодня в ${time}";
+
+  static String m11(time, items) => "Получено сегодня в ${time}\n${items}";
+
+  static String m12(time) => "Получается при первом запуске после ${time}";
+
+  static String m13(time) =>
+      "Автополучение после ${time} · Нажмите для проверки";
+
+  static String m14(checked, total) =>
       "Проверка обновлений ${checked} / ${total}";
 
-  static String m9(done, total) => "Загрузка ${done} / ${total}";
+  static String m15(done, total) => "Загрузка ${done} / ${total}";
 
-  static String m10(reused) => "Пауза · повт.: ${reused}";
+  static String m16(reused) => "Пауза · повт.: ${reused}";
 
-  static String m11(reused) => "Обновление · повт.: ${reused}";
+  static String m17(reused) => "Обновление · повт.: ${reused}";
 
-  static String m12(checked, found, failed) =>
+  static String m18(checked, found, failed) =>
       "Проверено ${checked} · обновлений ${found} (ошибок: ${failed})";
 
-  static String m13(count) => "ошибок: ${count}";
+  static String m19(count) => "ошибок: ${count}";
 
-  static String m14(count) => "Обновлений: ${count}";
+  static String m20(count) => "Обновлений: ${count}";
 
-  static String m15(count) => "Всё актуально · проверено: ${count}";
+  static String m21(count) => "Всё актуально · проверено: ${count}";
 
-  static String m16(favcat) => "Перемещено в «${favcat}»";
+  static String m22(favcat) => "Перемещено в «${favcat}»";
 
-  static String m17(ok, fail) => "Перемещено: ${ok}, ошибок: ${fail}";
+  static String m23(ok, fail) => "Перемещено: ${ok}, ошибок: ${fail}";
 
-  static String m18(ok, fail) => "Удалено: ${ok}, ошибок: ${fail}";
+  static String m24(ok, fail) => "Удалено: ${ok}, ошибок: ${fail}";
 
-  static String m19(notes) =>
+  static String m25(notes) =>
       "Также будет удалено заметок: ${notes}. Это действие нельзя отменить.";
 
-  static String m20(count) => "Удалить ${count} из избранного?";
+  static String m26(count) => "Удалить ${count} из избранного?";
 
-  static String m21(count) => "Удалено из избранного: ${count}";
+  static String m27(count) => "Удалено из избранного: ${count}";
 
-  static String m22(folder) => "Уже в «${folder}»";
+  static String m28(folder) => "Уже в «${folder}»";
 
-  static String m23(count) => "Используется в правилах: ${count}";
+  static String m29(count) => "Используется в правилах: ${count}";
 
-  static String m24(count) => "${count}";
+  static String m30(count) => "${count}";
 
-  static String m25(category) => "Новое правило для «${category}»";
+  static String m31(category) => "Новое правило для «${category}»";
 
-  static String m26(count) => "${count} галерей";
+  static String m32(count) => "${count} галерей";
 
-  static String m27(count) => "Совпало в истории: ${count}";
+  static String m33(count) => "Совпало в истории: ${count}";
 
-  static String m28(count) => "Совпало в истории: ${count}";
+  static String m34(count) => "Совпало в истории: ${count}";
 
-  static String m29(count) => "Совпадений: ${count}";
+  static String m35(count) => "Совпадений: ${count}";
 
-  static String m30(count, time) => "Совпадений: ${count} · ${time}";
+  static String m36(count, time) => "Совпадений: ${count} · ${time}";
 
-  static String m31(count) => "Тегов: ${count}";
+  static String m37(count) => "Тегов: ${count}";
 
-  static String m32(folder) => "Оставлено в «${folder}»";
+  static String m38(folder) => "Оставлено в «${folder}»";
 
-  static String m33(folder) => "Переместить в «${folder}»";
+  static String m39(folder) => "Переместить в «${folder}»";
 
-  static String m34(from, to) => "Перемещено из «${from}» в «${to}»";
+  static String m40(from, to) => "Перемещено из «${from}» в «${to}»";
 
-  static String m35(rules) => "Также совпало: «${rules}» (ниже по приоритету)";
+  static String m41(rules) => "Также совпало: «${rules}» (ниже по приоритету)";
 
-  static String m36(rule) => "Правило «${rule}»";
+  static String m42(rule) => "Правило «${rule}»";
 
-  static String m37(rule, tag) => "Правило «${rule}» · ${tag}";
+  static String m43(rule, tag) => "Правило «${rule}» · ${tag}";
 
-  static String m38(folder) => "В «${folder}»";
+  static String m44(folder) => "В «${folder}»";
 
-  static String m39(folder) => "Сохранено в «${folder}»";
+  static String m45(folder) => "Сохранено в «${folder}»";
 
-  static String m40(count) => "Вкл. · ${count}";
+  static String m46(count) => "Вкл. · ${count}";
 
-  static String m41(fallback) => "Запасное действие: ${fallback}";
+  static String m47(fallback) => "Запасное действие: ${fallback}";
 
-  static String m42(count) => "Всего: ${count}";
+  static String m48(count) => "Всего: ${count}";
 
-  static String m43(favcat) => "В папке ${favcat}";
+  static String m49(favcat) => "В папке ${favcat}";
 
-  static String m44(count, scope) => "В «${scope}»: ${count}";
+  static String m50(count, scope) => "В «${scope}»: ${count}";
 
-  static String m45(query, scope) => "В «${scope}» нет «${query}»";
+  static String m51(query, scope) => "В «${scope}» нет «${query}»";
 
-  static String m46(favcat) => "Искать в ${favcat}";
+  static String m52(favcat) => "Искать в ${favcat}";
 
-  static String m47(count) => "Выбрано: ${count}";
+  static String m53(count) => "Выбрано: ${count}";
 
-  static String m48(favcat, total) => "${favcat} · ${total} эл.";
+  static String m54(favcat, total) => "${favcat} · ${total} эл.";
 
-  static String m49(count) => "Оценок: ${count}";
+  static String m55(count) => "Оценок: ${count}";
 
-  static String m50(count) => "Версий: ${count}";
+  static String m56(count) => "Версий: ${count}";
 
-  static String m51(count) => "Из родительской · версий: ${count}";
+  static String m57(count) => "Из родительской · версий: ${count}";
 
-  static String m52(count) => "Новых версий: ${count}";
+  static String m58(count) => "Новых версий: ${count}";
 
-  static String m53(gid) => "Текущая версия #${gid}";
+  static String m59(gid) => "Текущая версия #${gid}";
 
-  static String m54(value) => "Пик ${value}";
+  static String m60(value) => "Пик ${value}";
 
-  static String m55(value) => "Средн. ${value}";
+  static String m61(value) => "Средн. ${value}";
 
-  static String m56(period, percent) => "${period} · ${percent}%";
+  static String m62(period, percent) => "${period} · ${percent}%";
 
-  static String m57(value) => "Всего ${value}";
+  static String m63(value) => "Всего ${value}";
 
-  static String m58(score) => "Счёт ${score}";
+  static String m64(score) => "Счёт ${score}";
 
-  static String m59(date) => "Обновлено ${date}";
+  static String m65(date) => "Обновлено ${date}";
 
-  static String m60(cost) => "Недостаточно GP (нужно ${cost} GP)";
+  static String m66(cost) => "Недостаточно GP (нужно ${cost} GP)";
 
-  static String m61(cost) =>
+  static String m67(cost) =>
       "Для текущего IP доступно только стандартное качество (1280x), ограничение снимается со временем. Также можно разблокировать лимит аккаунта на 24 часа за ${cost} GP.";
 
-  static String m62(cost) =>
+  static String m68(cost) =>
       "При желании можно потратить ${cost} GP, чтобы разблокировать лимит аккаунта на 24 часа (сбрасывается при очистке Cookie).";
 
-  static String m63(remaining) => "Осталось ${remaining}";
+  static String m69(remaining) => "Осталось ${remaining}";
 
-  static String m64(hours) => "Обновлено ${hours} ч назад";
+  static String m70(hours) => "Обновлено ${hours} ч назад";
 
-  static String m65(minutes) => "Обновлено ${minutes} мин назад";
+  static String m71(minutes) => "Обновлено ${minutes} мин назад";
 
-  static String m66(cost) => "HD ограничено · ${cost} GP для разблокировки";
+  static String m72(cost) => "HD ограничено · ${cost} GP для разблокировки";
 
-  static String m67(used, total) => "Использовано ${used} / ${total}";
+  static String m73(used, total) => "Использовано ${used} / ${total}";
 
-  static String m68(count) => "Новых: ${count}";
+  static String m74(count) => "Новых: ${count}";
 
-  static String m69(gid, reused) =>
+  static String m75(gid, reused) =>
       "Обновлено локально до #${gid} (повторно: ${reused} стр.)";
 
-  static String m70(count) => "Скачать: ${count}";
+  static String m76(count) => "Скачать: ${count}";
 
-  static String m71(count) => "≈${count} изм.";
+  static String m77(count) => "≈${count} изм.";
 
-  static String m72(count) => "Повторно: ${count}";
+  static String m78(count) => "Повторно: ${count}";
 
-  static String m73(reused, fetch) =>
+  static String m79(reused, fetch) =>
       "Обновление запущено (повторно: ${reused}, загрузка: ${fetch})";
 
-  static String m74(count) => "Всего стр.: ${count}";
+  static String m80(count) => "Всего стр.: ${count}";
 
-  static String m75(count) => "Загрузка ${count} галерей завершена";
+  static String m81(count) => "Загрузка ${count} галерей завершена";
 
-  static String m76(title) => "Загрузка «${title}» завершена";
+  static String m82(title) => "Загрузка «${title}» завершена";
 
-  static String m77(count) => "Загрузка галерей: ${count}";
+  static String m83(count) => "Загрузка галерей: ${count}";
 
-  static String m78(completed, total) => "${completed}/${total} стр.";
+  static String m84(completed, total) => "${completed}/${total} стр.";
 
-  static String m79(modelName) => "Модель ${modelName}";
+  static String m85(modelName) => "Модель ${modelName}";
 
-  static String m80(count) => "${count} стр.";
+  static String m86(count) => "${count} стр.";
 
-  static String m81(seconds) => "${seconds} с";
+  static String m87(seconds) => "${seconds} с";
 
-  static String m82(page, total) => "Стр. ${page} из ${total}";
+  static String m88(page, total) => "Стр. ${page} из ${total}";
 
-  static String m83(cost) => "Сбросить за ${cost} GP";
+  static String m89(cost) => "Сбросить за ${cost} GP";
 
-  static String m84(rating) => "${rating} ⭐";
+  static String m90(rating) => "${rating} ⭐";
 
-  static String m85(ok, total) => "${ok}/${total} доступно";
+  static String m91(ok, total) => "${ok}/${total} доступно";
 
-  static String m86(name) => "Текущий: ${name}";
+  static String m92(name) => "Текущий: ${name}";
 
-  static String m87(time) => "· Синхр. ${time}";
+  static String m93(time) => "· Синхр. ${time}";
 
-  static String m88(tag) => "Добавить ${tag}";
+  static String m94(tag) => "Добавить ${tag}";
 
-  static String m89(count) => "Всего ${count} стр.";
+  static String m95(count) => "Всего ${count} стр.";
 
-  static String m90(avg, count) => "Средняя ${avg} · ${count} оценок";
+  static String m96(avg, count) => "Средняя ${avg} · ${count} оценок";
 
-  static String m91(text) => "Искать «${text}»";
+  static String m97(text) => "Искать «${text}»";
 
-  static String m92(count) => "Добавлено: ${count} · через запятую";
+  static String m98(count) => "Добавлено: ${count} · через запятую";
 
-  static String m93(count, per) => "${count} стр. · по ${per}";
+  static String m99(count, per) => "${count} стр. · по ${per}";
 
-  static String m94(count) => "Торренты · ${count}";
+  static String m100(count) => "Торренты · ${count}";
 
-  static String m95(tagNamespace) =>
+  static String m101(tagNamespace) =>
       "${Intl.select(tagNamespace, {'reclass': 'reclass', 'language': 'language', 'parody': 'parody', 'character': 'character', 'group': 'group', 'artist': 'artist', 'male': 'male', 'female': 'female', 'mixed': 'mixed', 'cosplayer': 'cosplayer', 'other': 'other', 'temp': 'temp'})}";
 
-  static String m96(version) => "Обновиться до ${version}";
+  static String m102(version) => "Обновиться до ${version}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -231,6 +244,33 @@ class MessageLookup extends MessageLookupByLibrary {
       "Block images containing QR codes",
     ),
     "about": MessageLookupByLibrary.simpleMessage("О приложении"),
+    "account_assets_available": MessageLookupByLibrary.simpleMessage(
+      "Доступно",
+    ),
+    "account_assets_cached": MessageLookupByLibrary.simpleMessage("Кэш"),
+    "account_assets_days_ago": m0,
+    "account_assets_hours_ago": m1,
+    "account_assets_kgp_unit": m2,
+    "account_assets_minutes_ago": m3,
+    "account_assets_partial_error": MessageLookupByLibrary.simpleMessage(
+      "Частично обновлено",
+    ),
+    "account_assets_refresh": MessageLookupByLibrary.simpleMessage(
+      "Обновить активы и лимиты",
+    ),
+    "account_assets_refresh_failed": MessageLookupByLibrary.simpleMessage(
+      "Ошибка обновления",
+    ),
+    "account_assets_section": MessageLookupByLibrary.simpleMessage(
+      "Активы и статус",
+    ),
+    "account_assets_stale_failed": m4,
+    "account_assets_unavailable": MessageLookupByLibrary.simpleMessage(
+      "Недоступно",
+    ),
+    "account_moderation_power": MessageLookupByLibrary.simpleMessage(
+      "Вес модерации",
+    ),
     "add": MessageLookupByLibrary.simpleMessage("Добавить"),
     "add_quick_search": MessageLookupByLibrary.simpleMessage("Добавить в БП"),
     "add_tag_placeholder": MessageLookupByLibrary.simpleMessage(
@@ -376,15 +416,15 @@ class MessageLookup extends MessageLookupByLibrary {
     "collapse": MessageLookupByLibrary.simpleMessage("Скрыть"),
     "color_picker_primary": MessageLookupByLibrary.simpleMessage("основной"),
     "color_picker_wheel": MessageLookupByLibrary.simpleMessage("wheel"),
-    "column_count": m0,
-    "column_range": m1,
+    "column_count": m5,
+    "column_range": m6,
     "comment": MessageLookupByLibrary.simpleMessage("Comment"),
-    "comment_count": m2,
+    "comment_count": m7,
     "commentator": MessageLookupByLibrary.simpleMessage("Commentator"),
     "concurrent_galleries": MessageLookupByLibrary.simpleMessage(
       "Макс. одновременных загрузок галерей",
     ),
-    "continue_reading_page": m3,
+    "continue_reading_page": m8,
     "copied_to_clipboard": MessageLookupByLibrary.simpleMessage(
       "Скопировано в буфер обмена",
     ),
@@ -392,23 +432,36 @@ class MessageLookup extends MessageLookupByLibrary {
     "copy_link": MessageLookupByLibrary.simpleMessage("Копировать ссылку"),
     "copy_title": MessageLookupByLibrary.simpleMessage("Копировать название"),
     "credits_balance": MessageLookupByLibrary.simpleMessage("Баланс Credits"),
-    "current_site": m4,
+    "current_site": m9,
     "current_version": MessageLookupByLibrary.simpleMessage("Текущая версия"),
     "custom_hosts": MessageLookupByLibrary.simpleMessage(
       "Пользовательские узлы",
     ),
     "custom_width": MessageLookupByLibrary.simpleMessage("Custom Width"),
     "daily_reward": MessageLookupByLibrary.simpleMessage("Ежедневная награда"),
+    "daily_reward_badge_checking": MessageLookupByLibrary.simpleMessage(
+      "Проверка…",
+    ),
+    "daily_reward_badge_claimed": MessageLookupByLibrary.simpleMessage(
+      "Получено",
+    ),
+    "daily_reward_badge_pending": MessageLookupByLibrary.simpleMessage(
+      "Не получено",
+    ),
     "daily_reward_banner_title": MessageLookupByLibrary.simpleMessage(
       "Ежедневная награда получена",
     ),
-    "daily_reward_claimed": m5,
-    "daily_reward_claimed_with_items": m6,
+    "daily_reward_checking": MessageLookupByLibrary.simpleMessage(
+      "Проверка ежедневной награды…",
+    ),
+    "daily_reward_claimed": m10,
+    "daily_reward_claimed_with_items": m11,
     "daily_reward_elsewhere": MessageLookupByLibrary.simpleMessage(
-      "Уже получено в другом месте сегодня",
+      "Получено сегодня",
     ),
     "daily_reward_off": MessageLookupByLibrary.simpleMessage("Выключено"),
-    "daily_reward_pending": m7,
+    "daily_reward_pending": m12,
+    "daily_reward_pending_tap": m13,
     "dark": MessageLookupByLibrary.simpleMessage("Тёмная"),
     "dark_mode_effect": MessageLookupByLibrary.simpleMessage("Вид тёмной темы"),
     "date_or_offset": MessageLookupByLibrary.simpleMessage("Date or Offset"),
@@ -492,7 +545,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "download_check_updates": MessageLookupByLibrary.simpleMessage(
       "Проверить обновления",
     ),
-    "download_checking_updates_progress": m8,
+    "download_checking_updates_progress": m14,
     "download_files_unavailable": MessageLookupByLibrary.simpleMessage(
       "Файлы временно недоступны",
     ),
@@ -502,12 +555,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "download_has_update_badge": MessageLookupByLibrary.simpleMessage(
       "Обновление",
     ),
-    "download_incremental_download_progress": m9,
+    "download_incremental_download_progress": m15,
     "download_incremental_failed_status": MessageLookupByLibrary.simpleMessage(
       "Ошибка обновления",
     ),
-    "download_incremental_paused_status": m10,
-    "download_incremental_status": m11,
+    "download_incremental_paused_status": m16,
+    "download_incremental_status": m17,
     "download_incremental_updating": MessageLookupByLibrary.simpleMessage(
       "Обновление",
     ),
@@ -523,13 +576,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "download_stop_check": MessageLookupByLibrary.simpleMessage("Стоп"),
     "download_update_action": MessageLookupByLibrary.simpleMessage("Обновить"),
     "download_update_all": MessageLookupByLibrary.simpleMessage("Обновить все"),
-    "download_updates_checked_with_errors": m12,
-    "download_updates_failed_count": m13,
-    "download_updates_found": m14,
+    "download_updates_checked_with_errors": m18,
+    "download_updates_failed_count": m19,
+    "download_updates_found": m20,
     "download_updates_no_targets": MessageLookupByLibrary.simpleMessage(
       "Нет завершённых загрузок для проверки",
     ),
-    "download_updates_none": m15,
+    "download_updates_none": m21,
     "downloaded": MessageLookupByLibrary.simpleMessage("Скачано"),
     "downloading": MessageLookupByLibrary.simpleMessage("Скачивание"),
     "edit": MessageLookupByLibrary.simpleMessage("Редактировать"),
@@ -560,32 +613,32 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_current": MessageLookupByLibrary.simpleMessage("Текущая"),
     "fav_deselect_all": MessageLookupByLibrary.simpleMessage("Снять выбор"),
     "fav_move_to": MessageLookupByLibrary.simpleMessage("Переместить…"),
-    "fav_moved_to": m16,
+    "fav_moved_to": m22,
     "fav_note_add": MessageLookupByLibrary.simpleMessage("Добавить заметку"),
     "fav_note_edit": MessageLookupByLibrary.simpleMessage("Изменить заметку"),
-    "fav_partial_failed": m17,
-    "fav_partial_remove_failed": m18,
+    "fav_partial_failed": m23,
+    "fav_partial_remove_failed": m24,
     "fav_remove_irreversible": MessageLookupByLibrary.simpleMessage(
       "Это действие нельзя отменить.",
     ),
-    "fav_remove_note_warn": m19,
-    "fav_remove_title": m20,
-    "fav_removed_count": m21,
+    "fav_remove_note_warn": m25,
+    "fav_remove_title": m26,
+    "fav_removed_count": m27,
     "fav_rule_add_condition": MessageLookupByLibrary.simpleMessage(
       "Добавить условие",
     ),
-    "fav_rule_already_in_folder": m22,
+    "fav_rule_already_in_folder": m28,
     "fav_rule_category_badge": MessageLookupByLibrary.simpleMessage(
       "Категория",
     ),
-    "fav_rule_category_used_count": m23,
+    "fav_rule_category_used_count": m29,
     "fav_rule_change_folder": MessageLookupByLibrary.simpleMessage("Изменить"),
     "fav_rule_clear_selection": MessageLookupByLibrary.simpleMessage(
       "Очистить",
     ),
     "fav_rule_conditions": MessageLookupByLibrary.simpleMessage("Условия"),
-    "fav_rule_count_items": m24,
-    "fav_rule_create_by_category": m25,
+    "fav_rule_count_items": m30,
+    "fav_rule_create_by_category": m31,
     "fav_rule_create_from_gallery": MessageLookupByLibrary.simpleMessage(
       "Новое правило из этой галереи",
     ),
@@ -643,25 +696,25 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_fetch_tags_failed": MessageLookupByLibrary.simpleMessage(
       "Не удалось получить теги",
     ),
-    "fav_rule_gallery_count": m26,
+    "fav_rule_gallery_count": m32,
     "fav_rule_history_empty_save_ok": MessageLookupByLibrary.simpleMessage(
       "В истории пока нет совпадений, но после сохранения правило будет работать.",
     ),
-    "fav_rule_history_hits_count": m27,
+    "fav_rule_history_hits_count": m33,
     "fav_rule_history_hits_empty": MessageLookupByLibrary.simpleMessage(
       "В истории пока нет совпадений.",
     ),
-    "fav_rule_history_hits_matched": m28,
-    "fav_rule_hit_stats": m29,
-    "fav_rule_hit_stats_with_time": m30,
-    "fav_rule_hit_tag_count": m31,
+    "fav_rule_history_hits_matched": m34,
+    "fav_rule_hit_stats": m35,
+    "fav_rule_hit_stats_with_time": m36,
+    "fav_rule_hit_tag_count": m37,
     "fav_rule_invalid_condition": MessageLookupByLibrary.simpleMessage(
       "Некорректное условие или регулярное выражение",
     ),
     "fav_rule_invalid_regex": MessageLookupByLibrary.simpleMessage(
       "Некорректное регулярное выражение",
     ),
-    "fav_rule_kept_in_folder": m32,
+    "fav_rule_kept_in_folder": m38,
     "fav_rule_last_used_badge": MessageLookupByLibrary.simpleMessage(
       "Последняя",
     ),
@@ -706,8 +759,8 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "fav_rule_mode_category": MessageLookupByLibrary.simpleMessage("Категория"),
     "fav_rule_mode_tag": MessageLookupByLibrary.simpleMessage("Тег"),
-    "fav_rule_move_to_folder": m33,
-    "fav_rule_moved_folder": m34,
+    "fav_rule_move_to_folder": m39,
+    "fav_rule_moved_folder": m40,
     "fav_rule_my_tags_short": MessageLookupByLibrary.simpleMessage("Мои теги"),
     "fav_rule_name_placeholder": MessageLookupByLibrary.simpleMessage(
       "Название правила (авто, если пусто)",
@@ -736,7 +789,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_order_hint": MessageLookupByLibrary.simpleMessage(
       "Сверху вниз, до первого совпадения",
     ),
-    "fav_rule_other_hits_note": m35,
+    "fav_rule_other_hits_note": m41,
     "fav_rule_pick_one_folder_hint": MessageLookupByLibrary.simpleMessage(
       "Выберите папку",
     ),
@@ -756,8 +809,8 @@ class MessageLookup extends MessageLookupByLibrary {
       "Колесо выбора",
     ),
     "fav_rule_preview": MessageLookupByLibrary.simpleMessage("Предпросмотр"),
-    "fav_rule_reason_only": m36,
-    "fav_rule_reason_with_tag": m37,
+    "fav_rule_reason_only": m42,
+    "fav_rule_reason_with_tag": m43,
     "fav_rule_regex_placeholder": MessageLookupByLibrary.simpleMessage(
       "Регулярное выражение, напр. ^foot.*",
     ),
@@ -770,8 +823,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_save_into_lead": MessageLookupByLibrary.simpleMessage(
       "Сохранить в",
     ),
-    "fav_rule_save_to_folder": m38,
-    "fav_rule_saved_to_folder": m39,
+    "fav_rule_save_to_folder": m44,
+    "fav_rule_saved_to_folder": m45,
     "fav_rule_search_this_category": MessageLookupByLibrary.simpleMessage(
       "Искать категорию",
     ),
@@ -787,7 +840,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "fav_rule_status_disabled": MessageLookupByLibrary.simpleMessage("Выкл."),
     "fav_rule_status_enabled": MessageLookupByLibrary.simpleMessage("Вкл."),
-    "fav_rule_status_enabled_count": m40,
+    "fav_rule_status_enabled_count": m46,
     "fav_rule_tag_namespace": MessageLookupByLibrary.simpleMessage(
       "Категория тега",
     ),
@@ -797,7 +850,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_test_custom_tags": MessageLookupByLibrary.simpleMessage(
       "Свои теги",
     ),
-    "fav_rule_test_fallback_desc": m41,
+    "fav_rule_test_fallback_desc": m47,
     "fav_rule_test_from_history": MessageLookupByLibrary.simpleMessage(
       "Из истории",
     ),
@@ -817,7 +870,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_title": MessageLookupByLibrary.simpleMessage(
       "Правила избранного",
     ),
-    "fav_rule_total_count": m42,
+    "fav_rule_total_count": m48,
     "fav_rule_trigger": MessageLookupByLibrary.simpleMessage("Способ запуска"),
     "fav_rule_trigger_long_press": MessageLookupByLibrary.simpleMessage(
       "Долгое нажатие",
@@ -832,7 +885,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_value_placeholder": MessageLookupByLibrary.simpleMessage(
       "Введите тег или ключевое слово",
     ),
-    "fav_saved_in": m43,
+    "fav_saved_in": m49,
     "fav_scope_all": MessageLookupByLibrary.simpleMessage("Всё"),
     "fav_scope_note": MessageLookupByLibrary.simpleMessage("Заметки"),
     "fav_scope_tag": MessageLookupByLibrary.simpleMessage("Теги"),
@@ -843,12 +896,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_search_all_folders": MessageLookupByLibrary.simpleMessage(
       "Искать во всём избранном",
     ),
-    "fav_search_count": m44,
-    "fav_search_empty": m45,
-    "fav_search_in": m46,
+    "fav_search_count": m50,
+    "fav_search_empty": m51,
+    "fav_search_in": m52,
     "fav_select": MessageLookupByLibrary.simpleMessage("Выбрать"),
-    "fav_selected_count": m47,
-    "fav_selected_scope": m48,
+    "fav_selected_count": m53,
+    "fav_selected_scope": m54,
     "favcat": MessageLookupByLibrary.simpleMessage("Избранное"),
     "favorite_note_hint": MessageLookupByLibrary.simpleMessage(
       "Заметка (необязательно)",
@@ -910,7 +963,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Не удалось открыть ссылку в браузере",
     ),
     "gallery_info_posted": MessageLookupByLibrary.simpleMessage("Опубликовано"),
-    "gallery_info_rating_votes": m49,
+    "gallery_info_rating_votes": m55,
     "gallery_info_section_details": MessageLookupByLibrary.simpleMessage(
       "Сведения",
     ),
@@ -926,14 +979,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "gallery_lineage_copy_hint": MessageLookupByLibrary.simpleMessage(
       "Нажмите, чтобы открыть · Удерживайте для копирования",
     ),
-    "gallery_lineage_count": m50,
+    "gallery_lineage_count": m56,
     "gallery_lineage_current": MessageLookupByLibrary.simpleMessage("Текущая"),
-    "gallery_lineage_from_parent": m51,
+    "gallery_lineage_from_parent": m57,
     "gallery_lineage_newer": MessageLookupByLibrary.simpleMessage(
       "Новая версия",
     ),
     "gallery_metadata": MessageLookupByLibrary.simpleMessage("Метаданные"),
-    "gallery_newer_version_count": m52,
+    "gallery_newer_version_count": m58,
     "gallery_newer_version_single": MessageLookupByLibrary.simpleMessage(
       "Доступна новая версия",
     ),
@@ -956,7 +1009,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "За всё время",
     ),
     "gallery_stats_collapse": MessageLookupByLibrary.simpleMessage("Свернуть"),
-    "gallery_stats_current_version": m53,
+    "gallery_stats_current_version": m59,
     "gallery_stats_daily": MessageLookupByLibrary.simpleMessage("По дням"),
     "gallery_stats_daily_avg": MessageLookupByLibrary.simpleMessage("В день"),
     "gallery_stats_empty_body": MessageLookupByLibrary.simpleMessage(
@@ -996,16 +1049,16 @@ class MessageLookup extends MessageLookupByLibrary {
       "За месяц",
     ),
     "gallery_stats_past_year": MessageLookupByLibrary.simpleMessage("За год"),
-    "gallery_stats_peak": m54,
-    "gallery_stats_period_avg": m55,
-    "gallery_stats_period_share": m56,
-    "gallery_stats_period_total": m57,
+    "gallery_stats_peak": m60,
+    "gallery_stats_period_avg": m61,
+    "gallery_stats_period_share": m62,
+    "gallery_stats_period_total": m63,
     "gallery_stats_ranking": MessageLookupByLibrary.simpleMessage("Рейтинг"),
     "gallery_stats_refresh": MessageLookupByLibrary.simpleMessage(
       "Обновить статистику",
     ),
     "gallery_stats_retry": MessageLookupByLibrary.simpleMessage("Повторить"),
-    "gallery_stats_score": m58,
+    "gallery_stats_score": m64,
     "gallery_stats_total_visits": MessageLookupByLibrary.simpleMessage(
       "Просмотры",
     ),
@@ -1016,7 +1069,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "gallery_updatable_hint": MessageLookupByLibrary.simpleMessage(
       "Можно обновить",
     ),
-    "gallery_updated_on": m59,
+    "gallery_updated_on": m65,
     "glass_effect": MessageLookupByLibrary.simpleMessage("Эффект стекла"),
     "glass_material": MessageLookupByLibrary.simpleMessage("Материал стекла"),
     "glass_material_frosted": MessageLookupByLibrary.simpleMessage(
@@ -1036,7 +1089,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "global_setting": MessageLookupByLibrary.simpleMessage("Как в настройках"),
     "gp_balance": MessageLookupByLibrary.simpleMessage("Баланс GP"),
-    "gp_insufficient": m60,
+    "gp_insufficient": m66,
     "gray_black": MessageLookupByLibrary.simpleMessage("Тёмная"),
     "group": MessageLookupByLibrary.simpleMessage("Категории"),
     "groupName": MessageLookupByLibrary.simpleMessage("Название категории"),
@@ -1084,14 +1137,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "image_limits_hd_locked_caption": MessageLookupByLibrary.simpleMessage(
       "Изображения высокого качества ограничены. Разблокируйте для полного качества.",
     ),
-    "image_limits_hd_restricted_desc": m61,
+    "image_limits_hd_restricted_desc": m67,
     "image_limits_hd_restricted_desc_no_cost": MessageLookupByLibrary.simpleMessage(
       "Для текущего IP доступно только стандартное качество (1280x), ограничение снимается со временем.",
     ),
     "image_limits_hd_restricted_title": MessageLookupByLibrary.simpleMessage(
       "Высокое качество ограничено",
     ),
-    "image_limits_ip_unlock_optional": m62,
+    "image_limits_ip_unlock_optional": m68,
     "image_limits_ip_unrestricted": MessageLookupByLibrary.simpleMessage(
       "По IP · без ограничений",
     ),
@@ -1104,7 +1157,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "image_limits_nothing_to_reset": MessageLookupByLibrary.simpleMessage(
       "Лимита достаточно, сброс не требуется",
     ),
-    "image_limits_remaining": m63,
+    "image_limits_remaining": m69,
     "image_limits_reset_done": MessageLookupByLibrary.simpleMessage(
       "Лимит изображений сброшен",
     ),
@@ -1124,22 +1177,22 @@ class MessageLookup extends MessageLookupByLibrary {
     "image_limits_sync_failed": MessageLookupByLibrary.simpleMessage(
       "Ошибка синхронизации · Нажмите для повтора",
     ),
-    "image_limits_synced_hours_ago": m64,
+    "image_limits_synced_hours_ago": m70,
     "image_limits_synced_just_now": MessageLookupByLibrary.simpleMessage(
       "Обновлено только что",
     ),
-    "image_limits_synced_minutes_ago": m65,
+    "image_limits_synced_minutes_ago": m71,
     "image_limits_syncing": MessageLookupByLibrary.simpleMessage(
       "Синхронизация…",
     ),
     "image_limits_this_cost": MessageLookupByLibrary.simpleMessage(
       "Стоимость сброса",
     ),
-    "image_limits_unlock_cost": m66,
+    "image_limits_unlock_cost": m72,
     "image_limits_unlock_cost_label": MessageLookupByLibrary.simpleMessage(
       "Стоимость разблокировки",
     ),
-    "image_limits_used": m67,
+    "image_limits_used": m73,
     "image_limits_verifying": MessageLookupByLibrary.simpleMessage(
       "Проверка результата…",
     ),
@@ -1169,7 +1222,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_added": MessageLookupByLibrary.simpleMessage(
       "Добавлено",
     ),
-    "incremental_update_added_pages": m68,
+    "incremental_update_added_pages": m74,
     "incremental_update_all_reused": MessageLookupByLibrary.simpleMessage(
       "Все страницы использованы локально",
     ),
@@ -1185,7 +1238,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_comparing": MessageLookupByLibrary.simpleMessage(
       "Сравнение новых страниц…",
     ),
-    "incremental_update_completed_locally": m69,
+    "incremental_update_completed_locally": m75,
     "incremental_update_entry": MessageLookupByLibrary.simpleMessage(
       "Инкрементально обновить загрузку",
     ),
@@ -1206,15 +1259,15 @@ class MessageLookup extends MessageLookupByLibrary {
         MessageLookupByLibrary.simpleMessage(
           "Скачивает новую версию целиком как новую задачу, сохраняя старую.",
         ),
-    "incremental_update_need_download": m70,
+    "incremental_update_need_download": m76,
     "incremental_update_old_version": MessageLookupByLibrary.simpleMessage(
       "Старая версия",
     ),
-    "incremental_update_replaced_approx": m71,
+    "incremental_update_replaced_approx": m77,
     "incremental_update_reused": MessageLookupByLibrary.simpleMessage(
       "Повторно",
     ),
-    "incremental_update_reused_pages": m72,
+    "incremental_update_reused_pages": m78,
     "incremental_update_saf_inplace_unsupported":
         MessageLookupByLibrary.simpleMessage(
           "Хранилище SAF не поддерживает локальное копирование и обновление на месте; все страницы будут загружены как новая задача.",
@@ -1231,7 +1284,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_start_saf_full": MessageLookupByLibrary.simpleMessage(
       "Скачать целиком",
     ),
-    "incremental_update_started": m73,
+    "incremental_update_started": m79,
     "incremental_update_subtitle": MessageLookupByLibrary.simpleMessage(
       "Повторное использование неизменённых страниц",
     ),
@@ -1244,7 +1297,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_to_latest": MessageLookupByLibrary.simpleMessage(
       "Обновить до последней",
     ),
-    "incremental_update_total_pages": m74,
+    "incremental_update_total_pages": m80,
     "incremental_update_view_newer": MessageLookupByLibrary.simpleMessage(
       "Открыть новую версию",
     ),
@@ -1253,19 +1306,19 @@ class MessageLookup extends MessageLookupByLibrary {
     "input_error": MessageLookupByLibrary.simpleMessage("Ошибка ввода"),
     "instantly": MessageLookupByLibrary.simpleMessage("Сразу"),
     "ios_bg_download": MessageLookupByLibrary.simpleMessage("Фоновая загрузка"),
-    "ios_bg_download_complete_multi": m75,
-    "ios_bg_download_complete_single": m76,
+    "ios_bg_download_complete_multi": m81,
+    "ios_bg_download_complete_single": m82,
     "ios_bg_download_complete_title": MessageLookupByLibrary.simpleMessage(
       "Загрузка завершена",
     ),
-    "ios_bg_download_multi_title": m77,
+    "ios_bg_download_multi_title": m83,
     "ios_bg_download_notify": MessageLookupByLibrary.simpleMessage(
       "Уведомление о завершении",
     ),
     "ios_bg_download_notify_subtitle": MessageLookupByLibrary.simpleMessage(
       "Отправлять локальное уведомление по завершении фоновой загрузки",
     ),
-    "ios_bg_download_progress_pages": m78,
+    "ios_bg_download_progress_pages": m84,
     "ios_bg_download_subtitle": MessageLookupByLibrary.simpleMessage(
       "Продолжать загрузку галерей в фоне, не прерывая воспроизведение музыки",
     ),
@@ -1334,7 +1387,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "login_web": MessageLookupByLibrary.simpleMessage("Войти через браузер"),
     "max_history": MessageLookupByLibrary.simpleMessage("Maximum history"),
     "min": MessageLookupByLibrary.simpleMessage("минут"),
-    "model": m79,
+    "model": m85,
     "more_actions": MessageLookupByLibrary.simpleMessage("Ещё"),
     "more_thumbnails": MessageLookupByLibrary.simpleMessage("Показать ещё"),
     "multi_download": MessageLookupByLibrary.simpleMessage(
@@ -1391,7 +1444,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "p_Rate": MessageLookupByLibrary.simpleMessage("Оценить"),
     "p_Similar": MessageLookupByLibrary.simpleMessage("Похожие"),
     "p_Torrent": MessageLookupByLibrary.simpleMessage("Торрент"),
-    "page_count": m80,
+    "page_count": m86,
     "page_range": MessageLookupByLibrary.simpleMessage("Диапазон страниц"),
     "page_range_error": MessageLookupByLibrary.simpleMessage(
       "Ошибка в диапазоне страниц",
@@ -1451,14 +1504,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "reader_fill_portrait": MessageLookupByLibrary.simpleMessage(
       "Весь экран в портретной ориентации",
     ),
-    "reader_interval_seconds": m81,
+    "reader_interval_seconds": m87,
     "reader_next_page": MessageLookupByLibrary.simpleMessage(
       "Следующая страница",
     ),
     "reader_page_layout": MessageLookupByLibrary.simpleMessage(
       "Макет страницы",
     ),
-    "reader_page_of": m82,
+    "reader_page_of": m88,
     "reader_previous_page": MessageLookupByLibrary.simpleMessage(
       "Предыдущая страница",
     ),
@@ -1499,7 +1552,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "reset_image_limits_ellipsis": MessageLookupByLibrary.simpleMessage(
       "Сбросить лимит…",
     ),
-    "reset_image_limits_for": m83,
+    "reset_image_limits_for": m89,
     "reset_in_browser": MessageLookupByLibrary.simpleMessage(
       "Сбросить в браузере",
     ),
@@ -1554,7 +1607,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "s_and": MessageLookupByLibrary.simpleMessage("и"),
     "s_pages": MessageLookupByLibrary.simpleMessage("страницы"),
-    "s_stars": m84,
+    "s_stars": m90,
     "save": MessageLookupByLibrary.simpleMessage("Сохранить"),
     "save_current_image": MessageLookupByLibrary.simpleMessage(
       "Сохранить текущее изображение",
@@ -1649,12 +1702,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_diag_section": MessageLookupByLibrary.simpleMessage(
       "Диагностика подключения",
     ),
-    "sni_diag_summary_ok": m85,
+    "sni_diag_summary_ok": m91,
     "sni_diag_tap_to_test": MessageLookupByLibrary.simpleMessage(
       "Нажмите для проверки",
     ),
     "sni_doh_auto": MessageLookupByLibrary.simpleMessage("Автовыбор"),
-    "sni_doh_auto_selected": m86,
+    "sni_doh_auto_selected": m92,
     "sni_doh_polluted": MessageLookupByLibrary.simpleMessage("Подмена DNS"),
     "sni_doh_section": MessageLookupByLibrary.simpleMessage("DoH-серверы"),
     "sni_doh_speed_test": MessageLookupByLibrary.simpleMessage("Тест"),
@@ -1665,7 +1718,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_doh_sync_success": MessageLookupByLibrary.simpleMessage(
       "Список DoH-серверов обновлён",
     ),
-    "sni_doh_synced_at": m87,
+    "sni_doh_synced_at": m93,
     "sni_doh_syncing": MessageLookupByLibrary.simpleMessage("Синхр…"),
     "sni_doh_testing": MessageLookupByLibrary.simpleMessage("Тест…"),
     "sni_mode_compat": MessageLookupByLibrary.simpleMessage(
@@ -1699,7 +1752,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_add_quick_search": MessageLookupByLibrary.simpleMessage(
       "В быстрые запросы",
     ),
-    "sp_add_tag": m88,
+    "sp_add_tag": m94,
     "sp_all": MessageLookupByLibrary.simpleMessage("Все"),
     "sp_all_favcats": MessageLookupByLibrary.simpleMessage("Всё избранное"),
     "sp_archive_original": MessageLookupByLibrary.simpleMessage(
@@ -1755,7 +1808,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_page_last": MessageLookupByLibrary.simpleMessage("Последняя"),
     "sp_page_next": MessageLookupByLibrary.simpleMessage("Вперёд"),
     "sp_page_prev": MessageLookupByLibrary.simpleMessage("Назад"),
-    "sp_page_total": m89,
+    "sp_page_total": m95,
     "sp_pick_image": MessageLookupByLibrary.simpleMessage(
       "Нажмите, чтобы выбрать изображение",
     ),
@@ -1763,12 +1816,12 @@ class MessageLookup extends MessageLookupByLibrary {
       "Быстрые запросы",
     ),
     "sp_rate_submit": MessageLookupByLibrary.simpleMessage("Оценить"),
-    "sp_rating_summary": m90,
+    "sp_rating_summary": m96,
     "sp_recent_searches": MessageLookupByLibrary.simpleMessage("Недавние"),
     "sp_refresh": MessageLookupByLibrary.simpleMessage("Обновить"),
     "sp_reset": MessageLookupByLibrary.simpleMessage("Сбросить"),
     "sp_retry": MessageLookupByLibrary.simpleMessage("Повторить"),
-    "sp_search_for": m91,
+    "sp_search_for": m97,
     "sp_search_placeholder": MessageLookupByLibrary.simpleMessage(
       "Название, теги или ссылка",
     ),
@@ -1785,12 +1838,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_similar_scan": MessageLookupByLibrary.simpleMessage("Поиск похожих"),
     "sp_start_search": MessageLookupByLibrary.simpleMessage("Искать"),
     "sp_suggestions": MessageLookupByLibrary.simpleMessage("Подсказки"),
-    "sp_tags_added": m92,
+    "sp_tags_added": m98,
     "sp_tags_example": MessageLookupByLibrary.simpleMessage(
       "Напр. female:glasses, full color",
     ),
     "sp_thumbs_jump": MessageLookupByLibrary.simpleMessage("К странице превью"),
-    "sp_thumbs_per_page": m93,
+    "sp_thumbs_per_page": m99,
     "sp_torrent_completed": MessageLookupByLibrary.simpleMessage("Готово"),
     "sp_torrent_download": MessageLookupByLibrary.simpleMessage(
       "Скачать торрент",
@@ -1803,7 +1856,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "sp_torrent_peers": MessageLookupByLibrary.simpleMessage("Пиры"),
     "sp_torrent_seeds": MessageLookupByLibrary.simpleMessage("Сиды"),
-    "sp_torrent_title": m94,
+    "sp_torrent_title": m100,
     "sp_translate": MessageLookupByLibrary.simpleMessage("Перевод"),
     "split_follows_divider": MessageLookupByLibrary.simpleMessage(
       "разделение по разделителю",
@@ -1843,7 +1896,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Настройки нижней панели",
     ),
     "tablet_layout": MessageLookupByLibrary.simpleMessage("Tablet layout"),
-    "tagNamespace": m95,
+    "tagNamespace": m101,
     "tag_add_to_mytag": MessageLookupByLibrary.simpleMessage(
       "Добавить в мои теги",
     ),
@@ -2148,7 +2201,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "unlock_in_browser": MessageLookupByLibrary.simpleMessage(
       "Разблокировать в браузере",
     ),
-    "update_to_version": m96,
+    "update_to_version": m102,
     "upload_avatar": MessageLookupByLibrary.simpleMessage("Загрузить аватар"),
     "uploader": MessageLookupByLibrary.simpleMessage("Загрузчик"),
     "user_login": MessageLookupByLibrary.simpleMessage("Вход в аккаунт"),

@@ -24,6 +24,7 @@ const String ehHomeKey = 'eh_home';
 const String ehHomeCacheKey = 'eh_home_cache_v2';
 const String ehHomeSyncedAtKey = 'eh_home_synced_at';
 const String ehHomeMemberIdKey = 'eh_home_member_id';
+const String ehAccountAssetsCacheKey = 'eh_account_assets_cache_v1';
 const String viewHistoryMigrationKey = 'viewHistoryMigration';
 const String downloadTaskMigrationKey = 'downloadTaskMigration';
 const String backgroundSuspendedDownloadGidsKey =

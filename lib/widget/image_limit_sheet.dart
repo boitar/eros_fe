@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:eros_fe/common/controller/user_controller.dart';
+import 'package:eros_fe/common/service/account_assets_service.dart';
 import 'package:eros_fe/common/service/image_limit_service.dart';
 import 'package:eros_fe/common/service/theme_service.dart';
 import 'package:eros_fe/const/const.dart';
@@ -34,13 +36,42 @@ Future<void> showImageLimitSheet(
   BuildContext context, {
   int? reloadSer,
   ImageLimitService? service,
+  AccountAssetsService? assetsService,
   ExternalUrlLauncher? urlLauncher,
   VoidCallback? onReloadAfterReset,
 }) async {
   final svc = service ?? ImageLimitService.ensure();
   svc.resetPhaseIfNotBusy();
-  if (svc.consumePendingBrowserReturnRefresh() || svc.isStaleForSheet) {
+  final didBrowserReturn = svc.consumePendingBrowserReturnRefresh();
+  if (didBrowserReturn || svc.isStaleForSheet) {
     unawaited(svc.fetch(refresh: true));
+  }
+  final bool isLoggedIn =
+      !Get.isRegistered<UserController>() ||
+      Get.find<UserController>().isLogin;
+  final AccountAssetsService? resolvedAssetsSvc = assetsService ??
+      (Get.isRegistered<AccountAssetsService>()
+          ? Get.find<AccountAssetsService>()
+          : (service == null && isLoggedIn
+                ? AccountAssetsService.ensure()
+                : null));
+  if (resolvedAssetsSvc != null) {
+    final didAssetsBrowserReturn =
+        resolvedAssetsSvc.consumePendingBrowserReturnRefresh();
+    final cachedAssets = resolvedAssetsSvc.assets.value;
+    if (cachedAssets != null) {
+      svc.applyAccountBalances(
+        gp: cachedAssets.gpBalance,
+        credits: cachedAssets.creditsBalance,
+      );
+    }
+    if (isLoggedIn) {
+      unawaited(
+        resolvedAssetsSvc.fetchExchangeOnly(
+          refresh: didBrowserReturn || didAssetsBrowserReturn,
+        ),
+      );
+    }
   }
   final dismissibleNotifier = ValueNotifier<bool>(!svc.isResetBusy);
   final phaseWorker = ever<ImageLimitResetPhase>(svc.phase, (_) {
@@ -52,6 +83,7 @@ Future<void> showImageLimitSheet(
       dismissibleListenable: dismissibleNotifier,
       builder: (sheetContext) => _ImageLimitSheetBody(
         service: svc,
+        assetsService: resolvedAssetsSvc,
         reloadSer: reloadSer,
         urlLauncher: urlLauncher ?? _defaultExternalLauncher,
         onReloadAfterReset: onReloadAfterReset,
@@ -67,11 +99,13 @@ class _ImageLimitSheetBody extends StatefulWidget {
   const _ImageLimitSheetBody({
     required this.service,
     required this.urlLauncher,
+    this.assetsService,
     this.reloadSer,
     this.onReloadAfterReset,
   });
 
   final ImageLimitService service;
+  final AccountAssetsService? assetsService;
   final ExternalUrlLauncher urlLauncher;
   final int? reloadSer;
   final VoidCallback? onReloadAfterReset;
@@ -129,15 +163,23 @@ class _ImageLimitSheetBodyState extends State<_ImageLimitSheetBody> {
       setState(() => _browserLaunchFailed = false);
     }
     final launchToken = widget.service.beginBrowserResetLaunch();
+    final assetsLaunchToken =
+        widget.assetsService?.beginBrowserReturnRefresh();
     bool launched = false;
     try {
       launched = await widget.urlLauncher(kEhHomePageUrl);
     } on Object {
       launched = false;
     }
-    // Complete on the long-lived service even if this sheet State unmounted or
+    // Complete on the long-lived services even if this sheet State unmounted or
     // the app already resumed while the launcher Future was pending.
     widget.service.finishBrowserResetLaunch(launchToken, launched: launched);
+    if (assetsLaunchToken != null) {
+      widget.assetsService?.finishBrowserReturnRefresh(
+        assetsLaunchToken,
+        launched: launched,
+      );
+    }
     if (!launched && mounted) {
       setState(() => _browserLaunchFailed = true);
     }

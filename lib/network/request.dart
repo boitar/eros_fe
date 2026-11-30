@@ -1704,6 +1704,60 @@ Future<String> getEhNewsRaw({
   throw httpResponse.error ?? EhError(error: 'getEhNewsRaw error');
 }
 
+/// Fetches raw HTML from `https://e-hentai.org/exchange.php?t=gp` without
+/// reading or writing the HTTP cache and without error-cache fallback, used by
+/// `AccountAssetsService` to parse GP (`kGP × 1000`) and Credits balances.
+///
+/// Always targets `EHConst.EH_BASE_URL` regardless of the ExHentai toggle.
+Future<String> getEhExchangeGpRaw({
+  CancelToken? cancelToken,
+  @visibleForTesting DioHttpClient? httpClient,
+  @visibleForTesting Options? options,
+}) async {
+  final DioHttpClient dioHttpClient =
+      httpClient ?? DioHttpClient(dioConfig: globalDioConfig);
+  const String url = '${EHConst.EH_BASE_URL}/exchange.php?t=gp';
+
+  final DioHttpResponse httpResponse = await dioHttpClient.get(
+    url,
+    cancelToken: cancelToken,
+    options: options ?? buildNoCacheNetworkOptions(),
+  );
+
+  if (httpResponse.ok && httpResponse.data is String) {
+    return httpResponse.data as String;
+  }
+  logger.e('getEhExchangeGpRaw error: ${httpResponse.error.runtimeType}');
+  throw httpResponse.error ?? EhError(error: 'getEhExchangeGpRaw error');
+}
+
+/// Fetches raw HTML from `https://e-hentai.org/hathperks.php` without reading
+/// or writing the HTTP cache and without error-cache fallback, used by
+/// `AccountAssetsService` to parse the current available Hath balance.
+///
+/// Always targets `EHConst.EH_BASE_URL` regardless of the ExHentai toggle.
+Future<String> getEhHathPerksRaw({
+  CancelToken? cancelToken,
+  @visibleForTesting DioHttpClient? httpClient,
+  @visibleForTesting Options? options,
+}) async {
+  final DioHttpClient dioHttpClient =
+      httpClient ?? DioHttpClient(dioConfig: globalDioConfig);
+  const String url = '${EHConst.EH_BASE_URL}/hathperks.php';
+
+  final DioHttpResponse httpResponse = await dioHttpClient.get(
+    url,
+    cancelToken: cancelToken,
+    options: options ?? buildNoCacheNetworkOptions(),
+  );
+
+  if (httpResponse.ok && httpResponse.data is String) {
+    return httpResponse.data as String;
+  }
+  logger.e('getEhHathPerksRaw error: ${httpResponse.error.runtimeType}');
+  throw httpResponse.error ?? EhError(error: 'getEhHathPerksRaw error');
+}
+
 /// Fetches and parses E-Hentai `stats.php` statistics for a specific gallery
 /// version (`gid`, `token`). Always requests `e-hentai.org/stats.php` because
 /// ExHentai does not host a separate stats endpoint.

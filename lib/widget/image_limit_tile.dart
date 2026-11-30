@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:eros_fe/common/controller/user_controller.dart';
+import 'package:eros_fe/common/service/account_assets_service.dart';
 import 'package:eros_fe/common/service/image_limit_service.dart';
 import 'package:eros_fe/common/service/theme_service.dart';
 import 'package:eros_fe/const/eh_palette.dart';
@@ -79,11 +80,13 @@ class ImageLimitTile extends StatefulWidget {
   const ImageLimitTile({
     super.key,
     this.service,
+    this.assetsService,
     this.onOpenSheet,
     this.autoFetch = true,
   });
 
   final ImageLimitService? service;
+  final AccountAssetsService? assetsService;
   final VoidCallback? onOpenSheet;
   final bool autoFetch;
 
@@ -327,6 +330,10 @@ class _ImageLimitTileState extends State<ImageLimitTile> {
       widget.onOpenSheet!();
       return;
     }
-    showImageLimitSheet(context, service: svc);
+    showImageLimitSheet(
+      context,
+      service: widget.service,
+      assetsService: widget.assetsService,
+    );
   }
 }

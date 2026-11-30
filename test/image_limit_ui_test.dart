@@ -1004,7 +1004,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('每日登录奖励'), findsOneWidget);
-      expect(find.textContaining('首次打开时领取'), findsOneWidget);
+      expect(find.textContaining('点按立即检查'), findsOneWidget);
 
       dawnSvc.currentRecord.value = DawnAccountRecord(
         utcDay: formatDawnUtcDay(now),
@@ -1022,7 +1022,8 @@ void main() {
         claimedAt: now,
       );
       await tester.pump();
-      expect(find.text('今天已在别处领取'), findsOneWidget);
+      expect(find.text('今天已签'), findsOneWidget);
+      expect(find.text('今天已在别处领取'), findsNothing);
 
       await tester.tap(find.byKey(const ValueKey<String>('daily-reward-switch')));
       await tester.pump();

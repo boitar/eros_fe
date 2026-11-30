@@ -87,6 +87,7 @@ class ImageLimitCacheEntry {
     final hdRaw = json['high-resolutionLimited'];
     final ipBasedRaw = json['ipBasedLimits'];
     final hdRestrictedRaw = json['hdRestricted'];
+    final modPowerRaw = json['moderationPower'];
 
     final current = _strictNonNegativeInt(currentRaw);
     final total = _strictNonNegativeInt(totalRaw);
@@ -95,6 +96,7 @@ class ImageLimitCacheEntry {
     final hdLimited = _strictBool(hdRaw);
     final ipBased = _strictBool(ipBasedRaw);
     final hdRestricted = _strictBool(hdRestrictedRaw);
+    final moderationPower = _strictNonNegativeInt(modPowerRaw);
 
     // Reject corrupted non-null numeric or boolean fields rather than coercing.
     if ((currentRaw != null && current == null) ||
@@ -102,7 +104,8 @@ class ImageLimitCacheEntry {
         (resetRaw != null && reset == null) ||
         (unlockRaw != null && unlock == null) ||
         (ipBasedRaw != null && ipBased == null) ||
-        (hdRestrictedRaw != null && hdRestricted == null)) {
+        (hdRestrictedRaw != null && hdRestricted == null) ||
+        (modPowerRaw != null && moderationPower == null)) {
       return const EhHome();
     }
 
@@ -114,6 +117,7 @@ class ImageLimitCacheEntry {
       unlockCost: unlock,
       ipBasedLimits: ipBased,
       hdRestricted: hdRestricted,
+      moderationPower: moderationPower,
     );
   }
 
@@ -551,6 +555,22 @@ class ImageLimitService extends GetxService with WidgetsBindingObserver {
       return;
     }
     _recomputeIdlePhase();
+  }
+
+  /// Applies GP / Credits balances retrieved from `/exchange.php?t=gp` and
+  /// updates the resting reset phase accordingly.
+  void applyAccountBalances({
+    int? gp,
+    int? credits,
+    bool overwriteNull = false,
+  }) {
+    if (gp != null || overwriteNull) {
+      gpBalance.value = gp;
+    }
+    if (credits != null || overwriteNull) {
+      creditsBalance.value = credits;
+    }
+    resetPhaseIfNotBusy();
   }
 
   void _recomputeIdlePhase() {
