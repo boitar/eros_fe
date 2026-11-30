@@ -20,208 +20,237 @@ typedef String MessageIfAbsent(String messageStr, List<dynamic> args);
 class MessageLookup extends MessageLookupByLibrary {
   String get localeName => 'zh_TW';
 
-  static String m0(count) => "${count} 欄";
+  static String m0(days) => "${days} 天前";
 
-  static String m1(min, max) => "${min}–${max} 欄";
+  static String m1(hours) => "${hours} 小時前";
 
-  static String m2(count) => "${count} 則";
+  static String m2(amount) => "${amount} kGP";
 
-  static String m3(page) => "繼續閱讀 · 第 ${page} 頁";
+  static String m3(minutes) => "${minutes} 分鐘前";
 
-  static String m4(site) => "目前 ${site}";
+  static String m4(time) => "${time} · 重新整理失敗";
 
-  static String m5(time) => "今天 ${time} 已領取";
+  static String m5(count) => "${count} 欄";
 
-  static String m6(time, items) => "今天 ${time} 已領取\n${items}";
+  static String m6(min, max) => "${min}–${max} 欄";
 
-  static String m7(time) => "每天 ${time} 後首次開啟時領取";
+  static String m7(count) => "${count} 則";
 
-  static String m8(checked, total) => "正在檢查更新 ${checked} / ${total}";
+  static String m8(page) => "繼續閱讀 · 第 ${page} 頁";
 
-  static String m9(done, total) => "下載 ${done} / ${total}";
+  static String m9(site) => "目前 ${site}";
 
-  static String m10(reused) => "已暫停 · 複用 ${reused} 頁";
+  static String m10(time) => "今天 ${time} 已領取";
 
-  static String m11(reused) => "更新中 · 複用 ${reused} 頁";
+  static String m11(time, items) => "今天 ${time} 已領取\n${items}";
 
-  static String m12(checked, found, failed) =>
+  static String m12(time) => "每天 ${time} 後首次開啟時領取";
+
+  static String m13(time) => "每天 ${time} 後自動領取 · 點按立即檢查";
+
+  static String m14(checked, total) => "正在檢查更新 ${checked} / ${total}";
+
+  static String m15(done, total) => "下載 ${done} / ${total}";
+
+  static String m16(reused) => "已暫停 · 複用 ${reused} 頁";
+
+  static String m17(reused) => "更新中 · 複用 ${reused} 頁";
+
+  static String m18(checked, found, failed) =>
       "已檢查 ${checked} 部 · ${found} 部有新版（${failed} 部失敗）";
 
-  static String m13(count) => "${count} 部失敗";
+  static String m19(count) => "${count} 部失敗";
 
-  static String m14(count) => "${count} 部有新版";
+  static String m20(count) => "${count} 部有新版";
 
-  static String m15(count) => "都是最新版本 · 已檢查 ${count} 部";
+  static String m21(count) => "都是最新版本 · 已檢查 ${count} 部";
 
-  static String m16(favcat) => "已移到「${favcat}」";
+  static String m22(favcat) => "已移到「${favcat}」";
 
-  static String m17(ok, fail) => "${ok} 項已移動，${fail} 項失敗";
+  static String m23(ok, fail) => "${ok} 項已移動，${fail} 項失敗";
 
-  static String m18(ok, fail) => "${ok} 項已移出，${fail} 項失敗";
+  static String m24(ok, fail) => "${ok} 項已移出，${fail} 項失敗";
 
-  static String m19(notes) => "其中 ${notes} 條備註會一起刪除，無法復原。";
+  static String m25(notes) => "其中 ${notes} 條備註會一起刪除，無法復原。";
 
-  static String m20(count) => "移出 ${count} 個收藏？";
+  static String m26(count) => "移出 ${count} 個收藏？";
 
-  static String m21(count) => "已移出 ${count} 個收藏";
+  static String m27(count) => "已移出 ${count} 個收藏";
 
-  static String m22(folder) => "已在「${folder}」";
+  static String m28(folder) => "已在「${folder}」";
 
-  static String m23(count) => "已有 ${count} 條規則用到這個分類";
+  static String m29(count) => "已有 ${count} 條規則用到這個分類";
 
-  static String m24(count) => "${count} 個";
+  static String m30(count) => "${count} 個";
 
-  static String m25(category) => "依「${category}」新增規則";
+  static String m31(category) => "依「${category}」新增規則";
 
-  static String m26(count) => "${count} 個畫廊";
+  static String m32(count) => "${count} 個畫廊";
 
-  static String m27(count) => "瀏覽歷史中 ${count} 個畫廊命中";
+  static String m33(count) => "瀏覽歷史中 ${count} 個畫廊命中";
 
-  static String m28(count) => "瀏覽歷史中 ${count} 個畫廊符合";
+  static String m34(count) => "瀏覽歷史中 ${count} 個畫廊符合";
 
-  static String m29(count) => "已命中 ${count} 次";
+  static String m35(count) => "已命中 ${count} 次";
 
-  static String m30(count, time) => "已命中 ${count} 次 · 上次 ${time}";
+  static String m36(count, time) => "已命中 ${count} 次 · 上次 ${time}";
 
-  static String m31(count) => "命中 ${count} 個";
+  static String m37(count) => "命中 ${count} 個";
 
-  static String m32(folder) => "已在「${folder}」（未移動）";
+  static String m38(folder) => "已在「${folder}」（未移動）";
 
-  static String m33(folder) => "移到「${folder}」";
+  static String m39(folder) => "移到「${folder}」";
 
-  static String m34(from, to) => "已從「${from}」移到「${to}」";
+  static String m40(from, to) => "已從「${from}」移到「${to}」";
 
-  static String m35(rules) => "另有「${rules}」也命中，依順序未採用";
+  static String m41(rules) => "另有「${rules}」也命中，依順序未採用";
 
-  static String m36(rule) => "規則「${rule}」";
+  static String m42(rule) => "規則「${rule}」";
 
-  static String m37(rule, tag) => "規則「${rule}」· ${tag}";
+  static String m43(rule, tag) => "規則「${rule}」· ${tag}";
 
-  static String m38(folder) => "收進「${folder}」";
+  static String m44(folder) => "收進「${folder}」";
 
-  static String m39(folder) => "已收進「${folder}」";
+  static String m45(folder) => "已收進「${folder}」";
 
-  static String m40(count) => "已開啟 · ${count} 條";
+  static String m46(count) => "已開啟 · ${count} 條";
 
-  static String m41(fallback) => "將執行備援策略：${fallback}";
+  static String m47(fallback) => "將執行備援策略：${fallback}";
 
-  static String m42(count) => "全部 ${count} 個";
+  static String m48(count) => "全部 ${count} 個";
 
-  static String m43(favcat) => "收藏於 ${favcat}";
+  static String m49(favcat) => "收藏於 ${favcat}";
 
-  static String m44(count, scope) => "${scope}中 ${count} 個結果";
+  static String m50(count, scope) => "${scope}中 ${count} 個結果";
 
-  static String m45(query, scope) => "${scope}裡沒有「${query}」";
+  static String m51(query, scope) => "${scope}裡沒有「${query}」";
 
-  static String m46(favcat) => "在 ${favcat} 中搜尋";
+  static String m52(favcat) => "在 ${favcat} 中搜尋";
 
-  static String m47(count) => "已選 ${count} 項";
+  static String m53(count) => "已選 ${count} 項";
 
-  static String m48(favcat, total) => "${favcat} · ${total} 項";
+  static String m54(favcat, total) => "${favcat} · ${total} 項";
 
-  static String m49(count) => "${count} 人評分";
+  static String m55(count) => "${count} 人評分";
 
-  static String m50(count) => "共 ${count} 個版本";
+  static String m56(count) => "共 ${count} 個版本";
 
-  static String m51(count) => "源自父畫廊 · 共 ${count} 個版本";
+  static String m57(count) => "源自父畫廊 · 共 ${count} 個版本";
 
-  static String m52(count) => "有 ${count} 個更新版本";
+  static String m58(count) => "有 ${count} 個更新版本";
 
-  static String m53(gid) => "目前版本 #${gid}";
+  static String m59(gid) => "目前版本 #${gid}";
 
-  static String m54(value) => "峰值 ${value}";
+  static String m60(value) => "峰值 ${value}";
 
-  static String m55(value) => "週期均值 ${value}";
+  static String m61(value) => "週期均值 ${value}";
 
-  static String m56(period, percent) => "${period} · 佔比 ${percent}%";
+  static String m62(period, percent) => "${period} · 佔比 ${percent}%";
 
-  static String m57(value) => "週期總計 ${value}";
+  static String m63(value) => "週期總計 ${value}";
 
-  static String m58(score) => "積分 ${score}";
+  static String m64(score) => "積分 ${score}";
 
-  static String m59(date) => "${date} 修訂";
+  static String m65(date) => "${date} 修訂";
 
-  static String m60(cost) => "GP 不足，需要 ${cost} GP";
+  static String m66(cost) => "GP 不足，需要 ${cost} GP";
 
-  static String m61(cost) =>
+  static String m67(cost) =>
       "目前 IP 只能看標清圖（1280x），會隨時間恢復；也可花 ${cost} GP 解鎖 24 小時帳號額度。";
 
-  static String m62(cost) => "可花費 ${cost} GP 解鎖 24 小時帳號額度（清除 Cookie 後失效）";
+  static String m68(cost) => "可花費 ${cost} GP 解鎖 24 小時帳號額度（清除 Cookie 後失效）";
 
-  static String m63(remaining) => "剩 ${remaining}";
+  static String m69(remaining) => "剩 ${remaining}";
 
-  static String m64(hours) => "${hours} 小時前更新";
+  static String m70(hours) => "${hours} 小時前更新";
 
-  static String m65(minutes) => "${minutes} 分鐘前更新";
+  static String m71(minutes) => "${minutes} 分鐘前更新";
 
-  static String m66(cost) => "高畫質受限 · 解鎖需 ${cost} GP";
+  static String m72(cost) => "高畫質受限 · 解鎖需 ${cost} GP";
 
-  static String m67(used, total) => "已用 ${used} / ${total}";
+  static String m73(used, total) => "已用 ${used} / ${total}";
 
-  static String m68(count) => "新增 ${count}";
+  static String m74(count) => "新增 ${count}";
 
-  static String m69(gid, reused) => "已本機升級至 #${gid}（全部複用 ${reused} 頁）";
+  static String m75(gid, reused) => "已本機升級至 #${gid}（全部複用 ${reused} 頁）";
 
-  static String m70(count) => "${count} 頁需下載";
+  static String m76(count) => "${count} 頁需下載";
 
-  static String m71(count) => "修訂約 ${count}";
+  static String m77(count) => "修訂約 ${count}";
 
-  static String m72(count) => "複用 ${count} 頁";
+  static String m78(count) => "複用 ${count} 頁";
 
-  static String m73(reused, fetch) => "已啟動增量更新：複用 ${reused} 頁，拉取 ${fetch} 頁";
+  static String m79(reused, fetch) => "已啟動增量更新：複用 ${reused} 頁，拉取 ${fetch} 頁";
 
-  static String m74(count) => "新版共 ${count} 頁";
+  static String m80(count) => "新版共 ${count} 頁";
 
-  static String m75(count) => "已完成 ${count} 個畫廊的下載";
+  static String m81(count) => "已完成 ${count} 個畫廊的下載";
 
-  static String m76(title) => "《${title}》已下載完成";
+  static String m82(title) => "《${title}》已下載完成";
 
-  static String m77(count) => "正在下載 ${count} 個畫廊";
+  static String m83(count) => "正在下載 ${count} 個畫廊";
 
-  static String m78(completed, total) => "已完成 ${completed}/${total} 頁";
+  static String m84(completed, total) => "已完成 ${completed}/${total} 頁";
 
-  static String m79(modelName) => "模式 ${modelName}";
+  static String m85(modelName) => "模式 ${modelName}";
 
-  static String m80(count) => "${count} 頁";
+  static String m86(count) => "${count} 頁";
 
-  static String m81(seconds) => "${seconds} 秒";
+  static String m87(seconds) => "${seconds} 秒";
 
-  static String m82(page, total) => "第 ${page} 頁，共 ${total} 頁";
+  static String m88(page, total) => "第 ${page} 頁，共 ${total} 頁";
 
-  static String m83(cost) => "花 ${cost} GP 重設額度";
+  static String m89(cost) => "花 ${cost} GP 重設額度";
 
-  static String m84(rating) => "${rating} ⭐";
+  static String m90(rating) => "${rating} ⭐";
 
-  static String m85(ok, total) => "${ok}/${total} 可達";
+  static String m91(ok, total) => "${ok}/${total} 可達";
 
-  static String m86(name) => "目前：${name}";
+  static String m92(name) => "目前：${name}";
 
-  static String m87(time) => "· ${time} 同步";
+  static String m93(time) => "· ${time} 同步";
 
-  static String m88(tag) => "加入 ${tag}";
+  static String m94(tag) => "加入 ${tag}";
 
-  static String m89(count) => "共 ${count} 頁";
+  static String m95(count) => "共 ${count} 頁";
 
-  static String m90(avg, count) => "平均 ${avg} · ${count} 人評分";
+  static String m96(avg, count) => "平均 ${avg} · ${count} 人評分";
 
-  static String m91(text) => "搜尋「${text}」";
+  static String m97(text) => "搜尋「${text}」";
 
-  static String m92(count) => "已加入 ${count} 個 · 以逗號分隔";
+  static String m98(count) => "已加入 ${count} 個 · 以逗號分隔";
 
-  static String m93(count, per) => "共 ${count} 頁 · 每頁 ${per} 張";
+  static String m99(count, per) => "共 ${count} 頁 · 每頁 ${per} 張";
 
-  static String m94(count) => "種子 · ${count} 個";
+  static String m100(count) => "種子 · ${count} 個";
 
-  static String m95(tagNamespace) =>
+  static String m101(tagNamespace) =>
       "${Intl.select(tagNamespace, {'reclass': '重新分類', 'language': '語言', 'parody': '原作', 'character': '角色', 'group': '社團', 'artist': '藝術家', 'male': '男性', 'female': '女性', 'mixed': '混雜', 'cosplayer': '扮演者', 'other': '其它', 'temp': '臨時'})}";
 
-  static String m96(version) => "可更新到 ${version}";
+  static String m102(version) => "可更新到 ${version}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
     "KEEP_IT_SAFE": MessageLookupByLibrary.simpleMessage("注意資料安全"),
     "QR_code_block": MessageLookupByLibrary.simpleMessage("封鎖含有QR Code的圖片"),
     "about": MessageLookupByLibrary.simpleMessage("關於"),
+    "account_assets_available": MessageLookupByLibrary.simpleMessage("可用"),
+    "account_assets_cached": MessageLookupByLibrary.simpleMessage("快取"),
+    "account_assets_days_ago": m0,
+    "account_assets_hours_ago": m1,
+    "account_assets_kgp_unit": m2,
+    "account_assets_minutes_ago": m3,
+    "account_assets_partial_error": MessageLookupByLibrary.simpleMessage(
+      "部分更新",
+    ),
+    "account_assets_refresh": MessageLookupByLibrary.simpleMessage("重新整理資產與額度"),
+    "account_assets_refresh_failed": MessageLookupByLibrary.simpleMessage(
+      "重新整理失敗",
+    ),
+    "account_assets_section": MessageLookupByLibrary.simpleMessage("帳戶資產與狀態"),
+    "account_assets_stale_failed": m4,
+    "account_assets_unavailable": MessageLookupByLibrary.simpleMessage("暫未取得"),
+    "account_moderation_power": MessageLookupByLibrary.simpleMessage("管理權重"),
     "add": MessageLookupByLibrary.simpleMessage("新增"),
     "add_quick_search": MessageLookupByLibrary.simpleMessage("添加搜尋"),
     "add_tag_placeholder": MessageLookupByLibrary.simpleMessage(
@@ -323,31 +352,36 @@ class MessageLookup extends MessageLookupByLibrary {
     "collapse": MessageLookupByLibrary.simpleMessage("摺疊"),
     "color_picker_primary": MessageLookupByLibrary.simpleMessage("基本"),
     "color_picker_wheel": MessageLookupByLibrary.simpleMessage("色盤"),
-    "column_count": m0,
-    "column_range": m1,
+    "column_count": m5,
+    "column_range": m6,
     "comment": MessageLookupByLibrary.simpleMessage("評論"),
-    "comment_count": m2,
+    "comment_count": m7,
     "commentator": MessageLookupByLibrary.simpleMessage("評論者"),
     "concurrent_galleries": MessageLookupByLibrary.simpleMessage("同時下載畫廊任務數量"),
-    "continue_reading_page": m3,
+    "continue_reading_page": m8,
     "copied_to_clipboard": MessageLookupByLibrary.simpleMessage("已複製到剪貼簿"),
     "copy": MessageLookupByLibrary.simpleMessage("複製"),
     "copy_link": MessageLookupByLibrary.simpleMessage("複製連結"),
     "copy_title": MessageLookupByLibrary.simpleMessage("複製標題"),
     "credits_balance": MessageLookupByLibrary.simpleMessage("Credits 餘額"),
-    "current_site": m4,
+    "current_site": m9,
     "current_version": MessageLookupByLibrary.simpleMessage("目前版本"),
     "custom_hosts": MessageLookupByLibrary.simpleMessage("自定hosts文件"),
     "custom_width": MessageLookupByLibrary.simpleMessage("自訂寬度"),
     "daily_reward": MessageLookupByLibrary.simpleMessage("每日登入獎勵"),
+    "daily_reward_badge_checking": MessageLookupByLibrary.simpleMessage("檢查中"),
+    "daily_reward_badge_claimed": MessageLookupByLibrary.simpleMessage("已簽"),
+    "daily_reward_badge_pending": MessageLookupByLibrary.simpleMessage("待簽"),
     "daily_reward_banner_title": MessageLookupByLibrary.simpleMessage(
       "今日登入獎勵已到帳",
     ),
-    "daily_reward_claimed": m5,
-    "daily_reward_claimed_with_items": m6,
-    "daily_reward_elsewhere": MessageLookupByLibrary.simpleMessage("今天已在別處領取"),
+    "daily_reward_checking": MessageLookupByLibrary.simpleMessage("正在檢查今日簽到…"),
+    "daily_reward_claimed": m10,
+    "daily_reward_claimed_with_items": m11,
+    "daily_reward_elsewhere": MessageLookupByLibrary.simpleMessage("今天已簽"),
     "daily_reward_off": MessageLookupByLibrary.simpleMessage("已關閉"),
-    "daily_reward_pending": m7,
+    "daily_reward_pending": m12,
+    "daily_reward_pending_tap": m13,
     "dark": MessageLookupByLibrary.simpleMessage("深色模式"),
     "dark_mode_effect": MessageLookupByLibrary.simpleMessage("深色模式效果"),
     "date_or_offset": MessageLookupByLibrary.simpleMessage("日期或偏移量"),
@@ -399,18 +433,18 @@ class MessageLookup extends MessageLookupByLibrary {
     "double_page_model": MessageLookupByLibrary.simpleMessage("雙頁模式"),
     "download": MessageLookupByLibrary.simpleMessage("下載"),
     "download_check_updates": MessageLookupByLibrary.simpleMessage("檢查更新"),
-    "download_checking_updates_progress": m8,
+    "download_checking_updates_progress": m14,
     "download_files_unavailable": MessageLookupByLibrary.simpleMessage(
       "檔案暫時無法使用",
     ),
     "download_filter_updatable": MessageLookupByLibrary.simpleMessage("只看有新版"),
     "download_has_update_badge": MessageLookupByLibrary.simpleMessage("有新版"),
-    "download_incremental_download_progress": m9,
+    "download_incremental_download_progress": m15,
     "download_incremental_failed_status": MessageLookupByLibrary.simpleMessage(
       "更新失敗",
     ),
-    "download_incremental_paused_status": m10,
-    "download_incremental_status": m11,
+    "download_incremental_paused_status": m16,
+    "download_incremental_status": m17,
     "download_incremental_updating": MessageLookupByLibrary.simpleMessage(
       "更新中",
     ),
@@ -422,13 +456,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "download_stop_check": MessageLookupByLibrary.simpleMessage("停止"),
     "download_update_action": MessageLookupByLibrary.simpleMessage("更新"),
     "download_update_all": MessageLookupByLibrary.simpleMessage("全部更新"),
-    "download_updates_checked_with_errors": m12,
-    "download_updates_failed_count": m13,
-    "download_updates_found": m14,
+    "download_updates_checked_with_errors": m18,
+    "download_updates_failed_count": m19,
+    "download_updates_found": m20,
     "download_updates_no_targets": MessageLookupByLibrary.simpleMessage(
       "沒有已完成的下載可以檢查",
     ),
-    "download_updates_none": m15,
+    "download_updates_none": m21,
     "downloaded": MessageLookupByLibrary.simpleMessage("已下載"),
     "downloading": MessageLookupByLibrary.simpleMessage("下載中"),
     "edit": MessageLookupByLibrary.simpleMessage("編輯"),
@@ -453,24 +487,24 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_current": MessageLookupByLibrary.simpleMessage("目前"),
     "fav_deselect_all": MessageLookupByLibrary.simpleMessage("取消全選"),
     "fav_move_to": MessageLookupByLibrary.simpleMessage("移動到…"),
-    "fav_moved_to": m16,
+    "fav_moved_to": m22,
     "fav_note_add": MessageLookupByLibrary.simpleMessage("新增備註"),
     "fav_note_edit": MessageLookupByLibrary.simpleMessage("編輯備註"),
-    "fav_partial_failed": m17,
-    "fav_partial_remove_failed": m18,
+    "fav_partial_failed": m23,
+    "fav_partial_remove_failed": m24,
     "fav_remove_irreversible": MessageLookupByLibrary.simpleMessage("此操作無法復原。"),
-    "fav_remove_note_warn": m19,
-    "fav_remove_title": m20,
-    "fav_removed_count": m21,
+    "fav_remove_note_warn": m25,
+    "fav_remove_title": m26,
+    "fav_removed_count": m27,
     "fav_rule_add_condition": MessageLookupByLibrary.simpleMessage("新增條件"),
-    "fav_rule_already_in_folder": m22,
+    "fav_rule_already_in_folder": m28,
     "fav_rule_category_badge": MessageLookupByLibrary.simpleMessage("分類"),
-    "fav_rule_category_used_count": m23,
+    "fav_rule_category_used_count": m29,
     "fav_rule_change_folder": MessageLookupByLibrary.simpleMessage("變更"),
     "fav_rule_clear_selection": MessageLookupByLibrary.simpleMessage("清除"),
     "fav_rule_conditions": MessageLookupByLibrary.simpleMessage("條件"),
-    "fav_rule_count_items": m24,
-    "fav_rule_create_by_category": m25,
+    "fav_rule_count_items": m30,
+    "fav_rule_create_by_category": m31,
     "fav_rule_create_from_gallery": MessageLookupByLibrary.simpleMessage(
       "用這個畫廊新增規則",
     ),
@@ -502,23 +536,23 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_fetch_tags_failed": MessageLookupByLibrary.simpleMessage(
       "無法取得完整標籤",
     ),
-    "fav_rule_gallery_count": m26,
+    "fav_rule_gallery_count": m32,
     "fav_rule_history_empty_save_ok": MessageLookupByLibrary.simpleMessage(
       "瀏覽歷史裡還沒有畫廊符合這條規則，儲存後照常生效。",
     ),
-    "fav_rule_history_hits_count": m27,
+    "fav_rule_history_hits_count": m33,
     "fav_rule_history_hits_empty": MessageLookupByLibrary.simpleMessage(
       "目前瀏覽歷史中沒有畫廊命中此規則。",
     ),
-    "fav_rule_history_hits_matched": m28,
-    "fav_rule_hit_stats": m29,
-    "fav_rule_hit_stats_with_time": m30,
-    "fav_rule_hit_tag_count": m31,
+    "fav_rule_history_hits_matched": m34,
+    "fav_rule_hit_stats": m35,
+    "fav_rule_hit_stats_with_time": m36,
+    "fav_rule_hit_tag_count": m37,
     "fav_rule_invalid_condition": MessageLookupByLibrary.simpleMessage(
       "存在無效的比對條件或正規表達式",
     ),
     "fav_rule_invalid_regex": MessageLookupByLibrary.simpleMessage("正規表達式格式無效"),
-    "fav_rule_kept_in_folder": m32,
+    "fav_rule_kept_in_folder": m38,
     "fav_rule_last_used_badge": MessageLookupByLibrary.simpleMessage("上次"),
     "fav_rule_list_footer": MessageLookupByLibrary.simpleMessage(
       "長按拖曳排序，左滑刪除。",
@@ -553,8 +587,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_miss_title": MessageLookupByLibrary.simpleMessage("沒有規則命中"),
     "fav_rule_mode_category": MessageLookupByLibrary.simpleMessage("畫廊分類"),
     "fav_rule_mode_tag": MessageLookupByLibrary.simpleMessage("標籤"),
-    "fav_rule_move_to_folder": m33,
-    "fav_rule_moved_folder": m34,
+    "fav_rule_move_to_folder": m39,
+    "fav_rule_moved_folder": m40,
     "fav_rule_my_tags_short": MessageLookupByLibrary.simpleMessage("我的標籤"),
     "fav_rule_name_placeholder": MessageLookupByLibrary.simpleMessage(
       "規則名稱（留空使用條件產生）",
@@ -579,7 +613,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_op_equals": MessageLookupByLibrary.simpleMessage("完全一致"),
     "fav_rule_op_regex": MessageLookupByLibrary.simpleMessage("正則"),
     "fav_rule_order_hint": MessageLookupByLibrary.simpleMessage("由上往下比對，命中即停"),
-    "fav_rule_other_hits_note": m35,
+    "fav_rule_other_hits_note": m41,
     "fav_rule_pick_one_folder_hint": MessageLookupByLibrary.simpleMessage(
       "選一個收藏夾",
     ),
@@ -589,8 +623,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_picker_switched": MessageLookupByLibrary.simpleMessage("已切換樣式"),
     "fav_rule_picker_wheel": MessageLookupByLibrary.simpleMessage("滾輪選擇"),
     "fav_rule_preview": MessageLookupByLibrary.simpleMessage("預覽"),
-    "fav_rule_reason_only": m36,
-    "fav_rule_reason_with_tag": m37,
+    "fav_rule_reason_only": m42,
+    "fav_rule_reason_with_tag": m43,
     "fav_rule_regex_placeholder": MessageLookupByLibrary.simpleMessage(
       "輸入正規表達式，例如 ^foot.*",
     ),
@@ -599,8 +633,8 @@ class MessageLookup extends MessageLookupByLibrary {
       "已新增規則",
     ),
     "fav_rule_save_into_lead": MessageLookupByLibrary.simpleMessage("收進"),
-    "fav_rule_save_to_folder": m38,
-    "fav_rule_saved_to_folder": m39,
+    "fav_rule_save_to_folder": m44,
+    "fav_rule_saved_to_folder": m45,
     "fav_rule_search_this_category": MessageLookupByLibrary.simpleMessage(
       "搜尋此分類",
     ),
@@ -610,11 +644,11 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_select_category": MessageLookupByLibrary.simpleMessage("選擇分類"),
     "fav_rule_status_disabled": MessageLookupByLibrary.simpleMessage("未開啟"),
     "fav_rule_status_enabled": MessageLookupByLibrary.simpleMessage("已開啟"),
-    "fav_rule_status_enabled_count": m40,
+    "fav_rule_status_enabled_count": m46,
     "fav_rule_tag_namespace": MessageLookupByLibrary.simpleMessage("標籤類型"),
     "fav_rule_target_folder": MessageLookupByLibrary.simpleMessage("收藏到"),
     "fav_rule_test_custom_tags": MessageLookupByLibrary.simpleMessage("手動輸入標籤"),
-    "fav_rule_test_fallback_desc": m41,
+    "fav_rule_test_fallback_desc": m47,
     "fav_rule_test_from_history": MessageLookupByLibrary.simpleMessage(
       "從瀏覽歷史選",
     ),
@@ -632,7 +666,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "fav_rule_test_title": MessageLookupByLibrary.simpleMessage("測試規則"),
     "fav_rule_title": MessageLookupByLibrary.simpleMessage("規則收藏"),
-    "fav_rule_total_count": m42,
+    "fav_rule_total_count": m48,
     "fav_rule_trigger": MessageLookupByLibrary.simpleMessage("觸發方式"),
     "fav_rule_trigger_long_press": MessageLookupByLibrary.simpleMessage(
       "長按收藏按鈕",
@@ -645,19 +679,19 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_value_placeholder": MessageLookupByLibrary.simpleMessage(
       "輸入標籤或關鍵字",
     ),
-    "fav_saved_in": m43,
+    "fav_saved_in": m49,
     "fav_scope_all": MessageLookupByLibrary.simpleMessage("全部"),
     "fav_scope_note": MessageLookupByLibrary.simpleMessage("備註"),
     "fav_scope_tag": MessageLookupByLibrary.simpleMessage("標籤"),
     "fav_scope_title": MessageLookupByLibrary.simpleMessage("標題"),
     "fav_search_all_fields": MessageLookupByLibrary.simpleMessage("在全部欄位中搜尋"),
     "fav_search_all_folders": MessageLookupByLibrary.simpleMessage("在全部收藏夾中搜尋"),
-    "fav_search_count": m44,
-    "fav_search_empty": m45,
-    "fav_search_in": m46,
+    "fav_search_count": m50,
+    "fav_search_empty": m51,
+    "fav_search_in": m52,
     "fav_select": MessageLookupByLibrary.simpleMessage("選擇"),
-    "fav_selected_count": m47,
-    "fav_selected_scope": m48,
+    "fav_selected_count": m53,
+    "fav_selected_scope": m54,
     "favcat": MessageLookupByLibrary.simpleMessage("收藏夾"),
     "favorite_note_hint": MessageLookupByLibrary.simpleMessage("備註（選填）"),
     "favorites_order": MessageLookupByLibrary.simpleMessage("收藏夾排序"),
@@ -703,7 +737,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "無法在瀏覽器中開啟連結",
     ),
     "gallery_info_posted": MessageLookupByLibrary.simpleMessage("發布時間"),
-    "gallery_info_rating_votes": m49,
+    "gallery_info_rating_votes": m55,
     "gallery_info_section_details": MessageLookupByLibrary.simpleMessage(
       "畫廊屬性",
     ),
@@ -717,12 +751,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "gallery_lineage_copy_hint": MessageLookupByLibrary.simpleMessage(
       "點按開啟對應畫廊 · 長按複製連結",
     ),
-    "gallery_lineage_count": m50,
+    "gallery_lineage_count": m56,
     "gallery_lineage_current": MessageLookupByLibrary.simpleMessage("目前"),
-    "gallery_lineage_from_parent": m51,
+    "gallery_lineage_from_parent": m57,
     "gallery_lineage_newer": MessageLookupByLibrary.simpleMessage("有新版本"),
     "gallery_metadata": MessageLookupByLibrary.simpleMessage("基礎中繼資料"),
-    "gallery_newer_version_count": m52,
+    "gallery_newer_version_count": m58,
     "gallery_newer_version_single": MessageLookupByLibrary.simpleMessage(
       "有 1 個更新版本",
     ),
@@ -737,7 +771,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "gallery_stats": MessageLookupByLibrary.simpleMessage("畫廊統計"),
     "gallery_stats_all_time": MessageLookupByLibrary.simpleMessage("歷史總榜"),
     "gallery_stats_collapse": MessageLookupByLibrary.simpleMessage("收合"),
-    "gallery_stats_current_version": m53,
+    "gallery_stats_current_version": m59,
     "gallery_stats_daily": MessageLookupByLibrary.simpleMessage("按日"),
     "gallery_stats_daily_avg": MessageLookupByLibrary.simpleMessage("歷史日均"),
     "gallery_stats_empty_body": MessageLookupByLibrary.simpleMessage(
@@ -773,21 +807,21 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "gallery_stats_past_month": MessageLookupByLibrary.simpleMessage("月度榜單"),
     "gallery_stats_past_year": MessageLookupByLibrary.simpleMessage("年度榜單"),
-    "gallery_stats_peak": m54,
-    "gallery_stats_period_avg": m55,
-    "gallery_stats_period_share": m56,
-    "gallery_stats_period_total": m57,
+    "gallery_stats_peak": m60,
+    "gallery_stats_period_avg": m61,
+    "gallery_stats_period_share": m62,
+    "gallery_stats_period_total": m63,
     "gallery_stats_ranking": MessageLookupByLibrary.simpleMessage("榜單排名"),
     "gallery_stats_refresh": MessageLookupByLibrary.simpleMessage("重新整理統計"),
     "gallery_stats_retry": MessageLookupByLibrary.simpleMessage("重新取得"),
-    "gallery_stats_score": m58,
+    "gallery_stats_score": m64,
     "gallery_stats_total_visits": MessageLookupByLibrary.simpleMessage("總瀏覽"),
     "gallery_stats_unranked": MessageLookupByLibrary.simpleMessage("未上榜"),
     "gallery_stats_visits": MessageLookupByLibrary.simpleMessage("瀏覽量"),
     "gallery_stats_yearly": MessageLookupByLibrary.simpleMessage("按年"),
     "gallery_stats_yesterday": MessageLookupByLibrary.simpleMessage("昨日榜單"),
     "gallery_updatable_hint": MessageLookupByLibrary.simpleMessage("可增量更新"),
-    "gallery_updated_on": m59,
+    "gallery_updated_on": m65,
     "glass_effect": MessageLookupByLibrary.simpleMessage("玻璃效果"),
     "glass_material": MessageLookupByLibrary.simpleMessage("玻璃材質"),
     "glass_material_frosted": MessageLookupByLibrary.simpleMessage("毛玻璃"),
@@ -803,7 +837,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "global_setting": MessageLookupByLibrary.simpleMessage("全域設定"),
     "gp_balance": MessageLookupByLibrary.simpleMessage("GP 餘額"),
-    "gp_insufficient": m60,
+    "gp_insufficient": m66,
     "gray_black": MessageLookupByLibrary.simpleMessage("石墨"),
     "group": MessageLookupByLibrary.simpleMessage("分組"),
     "groupName": MessageLookupByLibrary.simpleMessage("分組名稱"),
@@ -839,13 +873,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "image_limits_hd_locked_caption": MessageLookupByLibrary.simpleMessage(
       "高畫質受限，解鎖後可恢復高畫質原圖瀏覽。",
     ),
-    "image_limits_hd_restricted_desc": m61,
+    "image_limits_hd_restricted_desc": m67,
     "image_limits_hd_restricted_desc_no_cost":
         MessageLookupByLibrary.simpleMessage("目前 IP 只能看標清圖（1280x），會隨時間恢復。"),
     "image_limits_hd_restricted_title": MessageLookupByLibrary.simpleMessage(
       "高畫質受限",
     ),
-    "image_limits_ip_unlock_optional": m62,
+    "image_limits_ip_unlock_optional": m68,
     "image_limits_ip_unrestricted": MessageLookupByLibrary.simpleMessage(
       "依 IP 計算 · 目前不受限",
     ),
@@ -856,7 +890,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "image_limits_nothing_to_reset": MessageLookupByLibrary.simpleMessage(
       "額度尚充足，無需重設",
     ),
-    "image_limits_remaining": m63,
+    "image_limits_remaining": m69,
     "image_limits_reset_done": MessageLookupByLibrary.simpleMessage("額度已重設"),
     "image_limits_reset_done_reloading": MessageLookupByLibrary.simpleMessage(
       "額度已重設，正在重新載入本頁",
@@ -872,18 +906,18 @@ class MessageLookup extends MessageLookupByLibrary {
     "image_limits_sync_failed": MessageLookupByLibrary.simpleMessage(
       "同步失敗 · 點按重試",
     ),
-    "image_limits_synced_hours_ago": m64,
+    "image_limits_synced_hours_ago": m70,
     "image_limits_synced_just_now": MessageLookupByLibrary.simpleMessage(
       "剛剛更新",
     ),
-    "image_limits_synced_minutes_ago": m65,
+    "image_limits_synced_minutes_ago": m71,
     "image_limits_syncing": MessageLookupByLibrary.simpleMessage("正在同步…"),
     "image_limits_this_cost": MessageLookupByLibrary.simpleMessage("本次消耗"),
-    "image_limits_unlock_cost": m66,
+    "image_limits_unlock_cost": m72,
     "image_limits_unlock_cost_label": MessageLookupByLibrary.simpleMessage(
       "解鎖費用",
     ),
-    "image_limits_used": m67,
+    "image_limits_used": m73,
     "image_limits_verifying": MessageLookupByLibrary.simpleMessage("正在確認結果…"),
     "image_save_busy": MessageLookupByLibrary.simpleMessage("圖片正在儲存，請稍候。"),
     "image_save_download": MessageLookupByLibrary.simpleMessage("圖片下載失敗，請重試。"),
@@ -903,7 +937,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "import_export": MessageLookupByLibrary.simpleMessage("匯入與匯出"),
     "incremental_update_added": MessageLookupByLibrary.simpleMessage("新增頁面"),
-    "incremental_update_added_pages": m68,
+    "incremental_update_added_pages": m74,
     "incremental_update_all_reused": MessageLookupByLibrary.simpleMessage(
       "全部頁面可直接複用",
     ),
@@ -919,7 +953,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_comparing": MessageLookupByLibrary.simpleMessage(
       "正在比對新版頁面…",
     ),
-    "incremental_update_completed_locally": m69,
+    "incremental_update_completed_locally": m75,
     "incremental_update_entry": MessageLookupByLibrary.simpleMessage(
       "增量更新已下載畫廊",
     ),
@@ -936,13 +970,13 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "incremental_update_mode_new_saf_desc":
         MessageLookupByLibrary.simpleMessage("會新建一個任務完整下載，舊版保持不變。"),
-    "incremental_update_need_download": m70,
+    "incremental_update_need_download": m76,
     "incremental_update_old_version": MessageLookupByLibrary.simpleMessage(
       "舊版本",
     ),
-    "incremental_update_replaced_approx": m71,
+    "incremental_update_replaced_approx": m77,
     "incremental_update_reused": MessageLookupByLibrary.simpleMessage("直接複用"),
-    "incremental_update_reused_pages": m72,
+    "incremental_update_reused_pages": m78,
     "incremental_update_saf_inplace_unsupported":
         MessageLookupByLibrary.simpleMessage(
           "SAF 儲存空間暫不支援本機檔案複用或原位升級，將以新任務方式完整下載。",
@@ -957,7 +991,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_start_saf_full": MessageLookupByLibrary.simpleMessage(
       "完整下載新版",
     ),
-    "incremental_update_started": m73,
+    "incremental_update_started": m79,
     "incremental_update_subtitle": MessageLookupByLibrary.simpleMessage(
       "複用本機沒有變動的頁面",
     ),
@@ -970,7 +1004,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_to_latest": MessageLookupByLibrary.simpleMessage(
       "增量更新到最新版",
     ),
-    "incremental_update_total_pages": m74,
+    "incremental_update_total_pages": m80,
     "incremental_update_view_newer": MessageLookupByLibrary.simpleMessage(
       "先看看新版詳情",
     ),
@@ -979,17 +1013,17 @@ class MessageLookup extends MessageLookupByLibrary {
     "input_error": MessageLookupByLibrary.simpleMessage("輸入格式有誤"),
     "instantly": MessageLookupByLibrary.simpleMessage("立即"),
     "ios_bg_download": MessageLookupByLibrary.simpleMessage("背景下載"),
-    "ios_bg_download_complete_multi": m75,
-    "ios_bg_download_complete_single": m76,
+    "ios_bg_download_complete_multi": m81,
+    "ios_bg_download_complete_single": m82,
     "ios_bg_download_complete_title": MessageLookupByLibrary.simpleMessage(
       "下載完成",
     ),
-    "ios_bg_download_multi_title": m77,
+    "ios_bg_download_multi_title": m83,
     "ios_bg_download_notify": MessageLookupByLibrary.simpleMessage("下載完成通知"),
     "ios_bg_download_notify_subtitle": MessageLookupByLibrary.simpleMessage(
       "背景下載完成後發送本地通知提醒",
     ),
-    "ios_bg_download_progress_pages": m78,
+    "ios_bg_download_progress_pages": m84,
     "ios_bg_download_subtitle": MessageLookupByLibrary.simpleMessage(
       "切換背景繼續下載畫廊，不打斷音樂播放",
     ),
@@ -1042,7 +1076,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "login_web": MessageLookupByLibrary.simpleMessage("透過網頁登入"),
     "max_history": MessageLookupByLibrary.simpleMessage("最大歷史紀錄"),
     "min": MessageLookupByLibrary.simpleMessage("分鐘"),
-    "model": m79,
+    "model": m85,
     "more_actions": MessageLookupByLibrary.simpleMessage("更多"),
     "more_thumbnails": MessageLookupByLibrary.simpleMessage("更多預覽"),
     "multi_download": MessageLookupByLibrary.simpleMessage("同時下載圖片數量"),
@@ -1083,7 +1117,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "p_Rate": MessageLookupByLibrary.simpleMessage("評分"),
     "p_Similar": MessageLookupByLibrary.simpleMessage("相似"),
     "p_Torrent": MessageLookupByLibrary.simpleMessage("種子"),
-    "page_count": m80,
+    "page_count": m86,
     "page_range": MessageLookupByLibrary.simpleMessage("跳轉範圍"),
     "page_range_error": MessageLookupByLibrary.simpleMessage("輸入範圍有誤"),
     "page_view_type": MessageLookupByLibrary.simpleMessage("頁面檢視類型"),
@@ -1119,10 +1153,10 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "reader_fill_landscape": MessageLookupByLibrary.simpleMessage("橫屏鋪滿全螢幕"),
     "reader_fill_portrait": MessageLookupByLibrary.simpleMessage("直屏鋪滿全螢幕"),
-    "reader_interval_seconds": m81,
+    "reader_interval_seconds": m87,
     "reader_next_page": MessageLookupByLibrary.simpleMessage("下一頁"),
     "reader_page_layout": MessageLookupByLibrary.simpleMessage("頁面版式"),
-    "reader_page_of": m82,
+    "reader_page_of": m88,
     "reader_previous_page": MessageLookupByLibrary.simpleMessage("上一頁"),
     "reader_single_page": MessageLookupByLibrary.simpleMessage("單頁"),
     "reader_surface_standard": MessageLookupByLibrary.simpleMessage("標準"),
@@ -1149,7 +1183,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "reset_image_limits_ellipsis": MessageLookupByLibrary.simpleMessage(
       "重設額度…",
     ),
-    "reset_image_limits_for": m83,
+    "reset_image_limits_for": m89,
     "reset_in_browser": MessageLookupByLibrary.simpleMessage("在網頁中重設"),
     "reset_irreversible": MessageLookupByLibrary.simpleMessage(
       "重設後無法復原，目前頁面會直接重新載入。",
@@ -1184,7 +1218,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "s_and": MessageLookupByLibrary.simpleMessage("到"),
     "s_pages": MessageLookupByLibrary.simpleMessage("頁數"),
-    "s_stars": m84,
+    "s_stars": m90,
     "save": MessageLookupByLibrary.simpleMessage("儲存"),
     "save_current_image": MessageLookupByLibrary.simpleMessage("儲存目前圖片"),
     "save_into_album": MessageLookupByLibrary.simpleMessage("儲存到相冊"),
@@ -1245,10 +1279,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_diag_eh_nodes": MessageLookupByLibrary.simpleMessage("E 站節點檢測"),
     "sni_diag_retest": MessageLookupByLibrary.simpleMessage("重測"),
     "sni_diag_section": MessageLookupByLibrary.simpleMessage("連通性診斷"),
-    "sni_diag_summary_ok": m85,
+    "sni_diag_summary_ok": m91,
     "sni_diag_tap_to_test": MessageLookupByLibrary.simpleMessage("點擊檢測"),
     "sni_doh_auto": MessageLookupByLibrary.simpleMessage("自動選擇"),
-    "sni_doh_auto_selected": m86,
+    "sni_doh_auto_selected": m92,
     "sni_doh_polluted": MessageLookupByLibrary.simpleMessage("疑似汙染"),
     "sni_doh_section": MessageLookupByLibrary.simpleMessage("DoH 伺服器"),
     "sni_doh_speed_test": MessageLookupByLibrary.simpleMessage("測速"),
@@ -1259,7 +1293,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_doh_sync_success": MessageLookupByLibrary.simpleMessage(
       "已同步最新 DoH 清單",
     ),
-    "sni_doh_synced_at": m87,
+    "sni_doh_synced_at": m93,
     "sni_doh_syncing": MessageLookupByLibrary.simpleMessage("同步中…"),
     "sni_doh_testing": MessageLookupByLibrary.simpleMessage("測速中…"),
     "sni_mode_compat": MessageLookupByLibrary.simpleMessage("相容模式"),
@@ -1281,7 +1315,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_status_untested": MessageLookupByLibrary.simpleMessage("未測"),
     "sni_switch_to_standard": MessageLookupByLibrary.simpleMessage("切回標準連線"),
     "sp_add_quick_search": MessageLookupByLibrary.simpleMessage("加入快速搜尋"),
-    "sp_add_tag": m88,
+    "sp_add_tag": m94,
     "sp_all": MessageLookupByLibrary.simpleMessage("全部"),
     "sp_all_favcats": MessageLookupByLibrary.simpleMessage("全部收藏"),
     "sp_archive_original": MessageLookupByLibrary.simpleMessage("原圖歸檔"),
@@ -1317,16 +1351,16 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_page_last": MessageLookupByLibrary.simpleMessage("末頁"),
     "sp_page_next": MessageLookupByLibrary.simpleMessage("下一頁"),
     "sp_page_prev": MessageLookupByLibrary.simpleMessage("上一頁"),
-    "sp_page_total": m89,
+    "sp_page_total": m95,
     "sp_pick_image": MessageLookupByLibrary.simpleMessage("點擊選擇圖片"),
     "sp_quick_search_list": MessageLookupByLibrary.simpleMessage("快速搜尋列表"),
     "sp_rate_submit": MessageLookupByLibrary.simpleMessage("送出評分"),
-    "sp_rating_summary": m90,
+    "sp_rating_summary": m96,
     "sp_recent_searches": MessageLookupByLibrary.simpleMessage("最近搜尋"),
     "sp_refresh": MessageLookupByLibrary.simpleMessage("重新整理"),
     "sp_reset": MessageLookupByLibrary.simpleMessage("重設"),
     "sp_retry": MessageLookupByLibrary.simpleMessage("重試"),
-    "sp_search_for": m91,
+    "sp_search_for": m97,
     "sp_search_placeholder": MessageLookupByLibrary.simpleMessage(
       "搜尋標題、標籤或貼上連結",
     ),
@@ -1341,19 +1375,19 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_similar_scan": MessageLookupByLibrary.simpleMessage("相似掃描"),
     "sp_start_search": MessageLookupByLibrary.simpleMessage("開始搜尋"),
     "sp_suggestions": MessageLookupByLibrary.simpleMessage("建議"),
-    "sp_tags_added": m92,
+    "sp_tags_added": m98,
     "sp_tags_example": MessageLookupByLibrary.simpleMessage(
       "例如 female:glasses, full color",
     ),
     "sp_thumbs_jump": MessageLookupByLibrary.simpleMessage("跳到預覽頁"),
-    "sp_thumbs_per_page": m93,
+    "sp_thumbs_per_page": m99,
     "sp_torrent_completed": MessageLookupByLibrary.simpleMessage("完成"),
     "sp_torrent_download": MessageLookupByLibrary.simpleMessage("下載種子"),
     "sp_torrent_empty": MessageLookupByLibrary.simpleMessage("沒有可用的種子"),
     "sp_torrent_magnet": MessageLookupByLibrary.simpleMessage("分享磁力"),
     "sp_torrent_peers": MessageLookupByLibrary.simpleMessage("下載中"),
     "sp_torrent_seeds": MessageLookupByLibrary.simpleMessage("做種"),
-    "sp_torrent_title": m94,
+    "sp_torrent_title": m100,
     "sp_translate": MessageLookupByLibrary.simpleMessage("翻譯"),
     "split_follows_divider": MessageLookupByLibrary.simpleMessage("分欄隨分隔線"),
     "sync_group": MessageLookupByLibrary.simpleMessage("同步分組"),
@@ -1377,7 +1411,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "tab_watched": MessageLookupByLibrary.simpleMessage("關注"),
     "tabbar_setting": MessageLookupByLibrary.simpleMessage("首頁欄位設定"),
     "tablet_layout": MessageLookupByLibrary.simpleMessage("平板布局"),
-    "tagNamespace": m95,
+    "tagNamespace": m101,
     "tag_add_to_mytag": MessageLookupByLibrary.simpleMessage("管理標籤"),
     "tag_dialog_Default_color": MessageLookupByLibrary.simpleMessage("預設顏色"),
     "tag_dialog_Hide": MessageLookupByLibrary.simpleMessage("隱藏"),
@@ -1584,7 +1618,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "undo": MessageLookupByLibrary.simpleMessage("復原"),
     "unlimited": MessageLookupByLibrary.simpleMessage("無限制"),
     "unlock_in_browser": MessageLookupByLibrary.simpleMessage("在網頁中解鎖"),
-    "update_to_version": m96,
+    "update_to_version": m102,
     "upload_avatar": MessageLookupByLibrary.simpleMessage("上傳頭像"),
     "uploader": MessageLookupByLibrary.simpleMessage("上傳者"),
     "user_login": MessageLookupByLibrary.simpleMessage("使用者登入"),

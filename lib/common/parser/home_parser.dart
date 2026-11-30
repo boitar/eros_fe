@@ -6,6 +6,14 @@ import 'package:html/parser.dart' show parse;
 import '../../models/base/eh_models.dart';
 
 final RegExp _kGpAmountPattern = RegExp(r'(\d[\d,]*)\s*gp\b', caseSensitive: false);
+final RegExp _kCurrentModPowerPattern = RegExp(
+  r'current\s+moderation\s+power\s*:?\s*(\d[\d,]*)(?!\s*%)\b',
+  caseSensitive: false,
+);
+final RegExp _kFallbackModPowerPattern = RegExp(
+  r'\bmoderation\s+power\s*:?\s*(\d[\d,]*)(?!\s*%)\b',
+  caseSensitive: false,
+);
 
 int? _parseNonNegativeInt(String raw) {
   final normalized = raw.replaceAll(',', '').trim();
@@ -17,6 +25,34 @@ int? _parseNonNegativeInt(String raw) {
     return null;
   }
   return parsed;
+}
+
+int? _extractModerationPower(Document document) {
+  for (final box in document.querySelectorAll('div.homebox')) {
+    final text = box.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (text.isEmpty) {
+      continue;
+    }
+    final primary = _kCurrentModPowerPattern.firstMatch(text);
+    if (primary != null) {
+      return _parseNonNegativeInt(primary.group(1) ?? '');
+    }
+    if (text.toLowerCase().contains('moderation power')) {
+      final fallback = _kFallbackModPowerPattern.firstMatch(text);
+      if (fallback != null) {
+        return _parseNonNegativeInt(fallback.group(1) ?? '');
+      }
+    }
+  }
+  final bodyText =
+      document.body?.text.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
+  if (bodyText.isNotEmpty) {
+    final primary = _kCurrentModPowerPattern.firstMatch(bodyText);
+    if (primary != null) {
+      return _parseNonNegativeInt(primary.group(1) ?? '');
+    }
+  }
+  return null;
 }
 
 int? _extractOptionalUnlockCost(
@@ -57,6 +93,7 @@ EhHome parserEhHome(String response) {
 
   final String lowerText = homeboxPlainText.toLowerCase();
   final List<Element> limitTextElms = homeboxEml.querySelectorAll('p > strong');
+  final int? moderationPower = _extractModerationPower(document);
   logger.d('limitTextElms len: ${limitTextElms.length}');
   logger.d('limitTextElms: ${limitTextElms.map((e) => e.text).toList()}');
 
@@ -79,6 +116,7 @@ EhHome parserEhHome(String response) {
       hdRestricted: hdRestricted,
       highResolutionLimited: hdRestricted,
       unlockCost: unlockCost,
+      moderationPower: moderationPower,
     );
   }
 
@@ -119,5 +157,6 @@ EhHome parserEhHome(String response) {
     ipBasedLimits: false,
     hdRestricted: false,
     highResolutionLimited: false,
+    moderationPower: moderationPower,
   );
 }

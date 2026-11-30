@@ -340,6 +340,73 @@ void main() {
       }
     });
 
+    test('parserEhHome extracts optional Moderation Power and keeps legacy JSON compatible', () {
+      const htmlWithModPower = '''
+<!DOCTYPE html>
+<html>
+<body>
+  <div class="stuffbox">
+    <h2>Image Limits</h2>
+    <div class="homebox">
+      <p>You are currently at <strong>120</strong> towards a limit of <strong>5,000</strong>.</p>
+      <p>Reset Cost: <strong>240</strong> GP</p>
+    </div>
+    <h2>Moderation Power</h2>
+    <div class="homebox">
+      <div style="font-weight:bold; font-size:10pt;">Current Moderation Power</div>
+      <div style="font-weight:bold; font-size:14pt;">1,024</div>
+      <table><tr><td>Base</td><td>+1</td></tr><tr><td>Awards</td><td>+10</td></tr></table>
+    </div>
+  </div>
+</body>
+</html>
+''';
+      final parsedAccount = parserEhHome(htmlWithModPower);
+      expect(parsedAccount.moderationPower, 1024);
+      expect(parsedAccount.currentLimit, 120);
+
+      const htmlIpWithModPower = '''
+<!DOCTYPE html>
+<html>
+<body>
+  <div class="stuffbox">
+    <div class="homebox">
+      <p>You are currently using IP-based limits. No restrictions are currently in effect.</p>
+      <p>Spend <strong>20,000</strong> GP to unlock.</p>
+    </div>
+    <div class="homebox">
+      <table><tr><td>Current Moderation Power:</td><td><span>24</span></td></tr></table>
+    </div>
+  </div>
+</body>
+</html>
+''';
+      final parsedIp = parserEhHome(htmlIpWithModPower);
+      expect(parsedIp.isIpUnrestricted, isTrue);
+      expect(parsedIp.moderationPower, 24);
+
+      // Missing Moderation Power section yields null cleanly.
+      expect(parserEhHome(_kHomeNormalHtml).moderationPower, isNull);
+
+      // Legacy JSON without moderationPower deserializes cleanly.
+      final legacyHome = EhHome.fromJson(const <String, dynamic>{
+        'currentLimit': 100,
+        'totLimit': 5000,
+        'resetCost': 200,
+        'ipBasedLimits': false,
+        'hdRestricted': false,
+      });
+      expect(legacyHome.moderationPower, isNull);
+      expect(legacyHome.hasQuotaData, isTrue);
+
+      // New JSON with moderationPower round-trips through ImageLimitCacheEntry.
+      final roundTrip = ImageLimitCacheEntry.fromJson(
+        ImageLimitCacheEntry(home: parsedAccount, memberId: '10001').toJson(),
+      );
+      expect(roundTrip.home.moderationPower, 1024);
+      expect(roundTrip.home, parsedAccount);
+    });
+
     test('buildNoCacheNetworkOptions disables both cache reads/writes and error fallback',
         () {
       final opts = buildNoCacheNetworkOptions();
