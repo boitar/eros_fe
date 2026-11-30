@@ -299,6 +299,47 @@ void main() {
     expect(finish['notifyBody'], isNull);
   });
 
+  test('suppresses completion notification when remaining task pauses with failed endReason',
+      () async {
+    await service.syncDownloadState(
+      activeTasks: [
+        _task(gid: 1, title: 'Gallery A', fileCount: 5, completCount: 4),
+        _task(gid: 2, title: 'Gallery B', fileCount: 5, completCount: 1),
+      ],
+      downloadCounts: const {},
+      downloadSpeeds: const {},
+      backgroundDownloadEnabled: true,
+      completionNotifyEnabled: true,
+      userInitiated: true,
+    );
+
+    await service.syncDownloadState(
+      activeTasks: [_task(gid: 2, title: 'Gallery B', fileCount: 5, completCount: 1)],
+      downloadCounts: const {},
+      downloadSpeeds: const {},
+      backgroundDownloadEnabled: true,
+      completionNotifyEnabled: true,
+      justCompletedGid: 1,
+      justCompletedTitle: 'Gallery A',
+      justCompletedFileCount: 5,
+    );
+
+    await service.syncDownloadState(
+      activeTasks: const [],
+      downloadCounts: const {},
+      downloadSpeeds: const {},
+      backgroundDownloadEnabled: true,
+      completionNotifyEnabled: true,
+      endReason: BackgroundSessionEndReason.failed,
+    );
+
+    final finish = bridge.calls.last;
+    expect(finish['method'], 'finishSession');
+    expect(finish['success'], isFalse);
+    expect(finish['notifyTitle'], isNull);
+    expect(finish['notifyBody'], isNull);
+  });
+
   test('concurrent dual completions are accounted in one session and do not leak into next session', () async {
     await service.syncDownloadState(
       activeTasks: [

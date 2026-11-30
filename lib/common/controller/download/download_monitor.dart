@@ -1,15 +1,11 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:collection/collection.dart';
 import 'package:eros_fe/common/controller/download_state.dart';
 import 'package:eros_fe/index.dart';
 
-// 下载状态检查相关常量
-const int kPeriodSeconds = 1;
-const int kMaxCount = 3;
-const int kCheckMaxCount = 10;
-const int kRetryThresholdTime = 3;
+export 'package:eros_fe/common/controller/download_state.dart'
+    show kCheckMaxCount, kMaxCount, kPeriodSeconds, kRetryThresholdTime;
 
 class DownloadMonitor {
   DownloadMonitor(this.dState);
@@ -17,6 +13,7 @@ class DownloadMonitor {
 
   /// 初始化下载任务计时器
   void initDownloadStateChkTimer(int gid, {Function? onTimerCallback}) {
+    dState.chkTimers[gid]?.cancel();
     // 每隔[kPeriodSeconds]时间， 执行一次
     dState.chkTimers[gid] = Timer.periodic(
       const Duration(seconds: kPeriodSeconds),
@@ -58,44 +55,49 @@ class DownloadMonitor {
       dState.downloadSpeeds.remove(gid);
       dState.noSpeed.remove(gid);
       dState.lastCounts.remove(gid);
+      dState.receivedBytes.remove(gid);
       dState.downloadCounts
           .removeWhere((key, value) => key.startsWith('${gid}_'));
-      dState.chkTimers[gid]?.cancel();
+      dState.chkTimers.remove(gid)?.cancel();
     } else {
       for (final Timer? timer in dState.chkTimers.values) {
         timer?.cancel();
       }
+      dState.chkTimers.clear();
       dState.downloadSpeeds.clear();
       dState.noSpeed.clear();
       dState.lastCounts.clear();
+      dState.receivedBytes.clear();
       dState.downloadCounts.clear();
     }
   }
 
-  /// 计算并更新下载速度显示
-  void updateDownloadSpeed(int gid, {int maxCount = 3, int periodSeconds = 1}) {
-    // 计算当前总下载量
-    final int totCurCount = dState.downloadCounts.entries
-        .where((element) => element.key.startsWith('${gid}_'))
-        .map((e) => e.value)
-        .sum;
+  /// 计算并更新下载速度显示（基于单调递增的 receivedBytes 滑窗）
+  void updateDownloadSpeed(
+    int gid, {
+    int maxCount = kMaxCount,
+    int periodSeconds = kPeriodSeconds,
+    int maxHistoryLength = kCheckMaxCount,
+  }) {
+    final int totCurCount = dState.receivedBytes[gid] ?? 0;
 
-    // 记录历史数据
-    dState.lastCounts.putIfAbsent(gid, () => [0]);
-    dState.lastCounts[gid]?.add(totCurCount);
-    final List<int> lastCounts = dState.lastCounts[gid] ?? [0];
+    // 记录历史数据并裁剪上限，避免长任务无限增长
+    final List<int> history = dState.lastCounts.putIfAbsent(gid, () => <int>[0]);
+    history.add(totCurCount);
+    final int keepLength = max(max(maxCount, maxHistoryLength), 2);
+    if (history.length > keepLength) {
+      history.removeRange(0, history.length - keepLength);
+    }
 
-    // 计算用于显示的速度（使用较短时间窗口，更新及时）
-    final List<int> lastCountsTopShow = lastCounts.reversed
-        .toList()
-        .sublist(0, min(lastCounts.length, maxCount));
+    final int effectiveSamples = min(history.length, max(maxCount, 2));
+    final int startIndex = history.length - effectiveSamples;
+    final int oldest = history[startIndex];
+    final int elapsedSeconds = max(effectiveSamples - 1, 1) * max(periodSeconds, 1);
 
-    final speedShow = (max(totCurCount - lastCountsTopShow.reversed.first, 0) /
-            (lastCountsTopShow.length * periodSeconds))
-        .round();
+    final int speedShow = (max(totCurCount - oldest, 0) / elapsedSeconds).round();
 
     logger.t(
-        'speedShow:${renderSize(speedShow)}\n${lastCountsTopShow.join(',')}');
+        'speedShow:${renderSize(speedShow)}\n${history.sublist(startIndex).join(',')}');
 
     // 更新UI显示
     dState.downloadSpeeds[gid] = renderSize(speedShow);
@@ -104,47 +106,40 @@ class DownloadMonitor {
   /// 检查下载是否停滞并触发回调
   void checkDownloadStall(
     int gid, {
-    int checkMaxCount = 10,
-    int periodSeconds = 1,
+    int checkMaxCount = kCheckMaxCount,
+    int periodSeconds = kPeriodSeconds,
+    int retryThresholdTime = kRetryThresholdTime,
     Function? onRetryNeededCallback,
   }) {
-    // 获取当前总下载量
-    final int totCurCount = dState.downloadCounts.entries
-        .where((element) => element.key.startsWith('${gid}_'))
-        .map((e) => e.value)
-        .sum;
+    final int totCurCount = dState.receivedBytes[gid] ?? 0;
 
     // 确保历史数据存在
-    dState.lastCounts.putIfAbsent(gid, () => [0]);
-    final List<int> lastCounts = dState.lastCounts[gid] ?? [0];
+    final List<int> history = dState.lastCounts.putIfAbsent(gid, () => <int>[0]);
 
-    // 计算用于检查停滞的速度（使用较长时间窗口，更稳定）
-    final List<int> lastCountsTopCheck = lastCounts.reversed
-        .toList()
-        .sublist(0, min(lastCounts.length, checkMaxCount));
+    // 统计本周期新增字节数：若刚执行过 updateDownloadSpeed，history.last == totCurCount，
+    // 取上一采样点 history[length - 2]；若未先调用 updateDownloadSpeed，则与 history.last 比较。
+    final int previousCount =
+        history.length >= 2 && history.last == totCurCount
+            ? history[history.length - 2]
+            : history.last;
+    final int tickDelta = max(totCurCount - previousCount, 0);
 
-    logger.t('检查下载停滞: ${lastCountsTopCheck.join(',')}');
-
-    // 计算监测速度
-    final speedCheck =
-        (max(totCurCount - lastCountsTopCheck.reversed.first, 0) /
-                (lastCountsTopCheck.length * periodSeconds))
-            .round();
+    final int effectiveSamples = min(history.length, max(checkMaxCount, 2));
+    final int startIndex = history.length - effectiveSamples;
+    final int windowDelta = max(totCurCount - history[startIndex], 0);
+    final int elapsedSeconds =
+        max(effectiveSamples - 1, 1) * max(periodSeconds, 1);
+    final int speedCheck = (windowDelta / elapsedSeconds).round();
 
     logger.t(
-        'speedCheck:${renderSize(speedCheck)}\n${lastCountsTopCheck.join(',')}');
+        '检查下载停滞: ${history.sublist(startIndex).join(',')}, tickDelta:$tickDelta, speedCheck:${renderSize(speedCheck)}');
 
-    // 处理停滞情况
-    if (speedCheck == 0) {
-      // 增加无速度计数
-      if (dState.noSpeed[gid] != null) {
-        dState.noSpeed[gid] = dState.noSpeed[gid]! + 1;
-      } else {
-        dState.noSpeed[gid] = 1;
-      }
+    // 按连续无新增字节的周期数精确计时，避免先有流量再停滞时因监测窗口延迟触发
+    if (tickDelta == 0) {
+      dState.noSpeed[gid] = (dState.noSpeed[gid] ?? 0) + 1;
 
       // 达到重试阈值时执行重试
-      if ((dState.noSpeed[gid] ?? 0) > kRetryThresholdTime) {
+      if ((dState.noSpeed[gid] ?? 0) >= retryThresholdTime) {
         logger.d('monitor 检测到下载停滞，正在重试 gid:$gid, 时间:${DateTime.now()}');
 
         // 如果提供了回调则调用
@@ -156,7 +151,7 @@ class DownloadMonitor {
         dState.noSpeed[gid] = 0;
       }
     } else {
-      // 有速度时重置无速度计数
+      // 有新增字节时立即重置无速度计数
       dState.noSpeed[gid] = 0;
     }
   }

@@ -29,22 +29,31 @@ void main() {
   String destinationPath(String name) => path.join(tempDirectory.path, name);
 
   Future<ResumableDownloadResult> downloadUrl(Uri url, String name,
-      {CancelToken? cancelToken, ProgressCallback? onReceiveProgress}) {
-    return ResumableFileDownloader(Dio()).download(
+      {Dio? dio,
+      CancelToken? cancelToken,
+      ProgressCallback? onReceiveProgress,
+      void Function(int bytes)? onNetworkBytesReceived}) {
+    return ResumableFileDownloader(dio ?? Dio()).download(
       url: url.toString(),
       destinationPath: destinationPath(name),
       cancelToken: cancelToken,
       onReceiveProgress: onReceiveProgress,
+      onNetworkBytesReceived: onNetworkBytesReceived,
     );
   }
 
   Future<ResumableDownloadResult> download(String route, String name,
-      {CancelToken? cancelToken, ProgressCallback? onReceiveProgress}) {
+      {Dio? dio,
+      CancelToken? cancelToken,
+      ProgressCallback? onReceiveProgress,
+      void Function(int bytes)? onNetworkBytesReceived}) {
     return downloadUrl(
       httpServer.url(route),
       name,
+      dio: dio,
       cancelToken: cancelToken,
       onReceiveProgress: onReceiveProgress,
+      onNetworkBytesReceived: onNetworkBytesReceived,
     );
   }
 
@@ -257,6 +266,164 @@ void main() {
     expect(await partial.length(), lessThan(cancelPayload.length));
     expect(await destination.exists(), isFalse);
   });
+
+  test('reports only newly transferred network bytes when resuming from a .part offset',
+      () async {
+    final url = httpServer.url('/range-delta').toString();
+    final destination = File(destinationPath('range-delta.bin'));
+    const prefixLength = 3000;
+    await File('${destination.path}.part')
+        .writeAsBytes(payload.sublist(0, prefixLength));
+    await File('${destination.path}.part.json').writeAsString(jsonEncode({
+      'url': url,
+      'etag': '"v1"',
+    }));
+    httpServer.onRequest = (request) => httpServer.sendRangeResponse(
+          request,
+          payload,
+          etag: '"v1"',
+        );
+
+    final progressSnapshots = <int>[];
+    final networkDeltas = <int>[];
+    final result = await download(
+      '/range-delta',
+      'range-delta.bin',
+      onReceiveProgress: (received, total) => progressSnapshots.add(received),
+      onNetworkBytesReceived: networkDeltas.add,
+    );
+
+    expect(result.resumed, isTrue);
+    expect(progressSnapshots.first, greaterThan(prefixLength));
+    expect(
+      networkDeltas.fold<int>(0, (sum, value) => sum + value),
+      payload.length - prefixLength,
+    );
+  });
+
+  test('reports zero network bytes when HTTP 416 confirms .part is already complete',
+      () async {
+    final destination = File(destinationPath('already-complete-zero-net.bin'));
+    await File('${destination.path}.part').writeAsBytes(payload);
+    await File('${destination.path}.part.json').writeAsString(jsonEncode({
+      'url': httpServer.url('/already-complete-zero-net').toString(),
+      'etag': '"v1"',
+    }));
+    httpServer.onRequest = (request) => httpServer.sendRangeResponse(
+          request,
+          payload,
+          etag: '"v1"',
+        );
+
+    final progressSnapshots = <int>[];
+    final networkDeltas = <int>[];
+    final result = await download(
+      '/already-complete-zero-net',
+      'already-complete-zero-net.bin',
+      onReceiveProgress: (received, total) => progressSnapshots.add(received),
+      onNetworkBytesReceived: networkDeltas.add,
+    );
+
+    expect(result.resumed, isTrue);
+    expect(progressSnapshots, [payload.length]);
+    expect(networkDeltas, isEmpty);
+  });
+
+  test('times out mid-stream stalls using Dio receiveTimeout', () async {
+    final stalledServer = _StalledStreamHttpServer(
+      bodyLength: payload.length,
+      prefix: payload.sublist(0, 256),
+    );
+    await stalledServer.start();
+    try {
+      final dio = Dio(
+        BaseOptions(receiveTimeout: const Duration(milliseconds: 150)),
+      );
+      await expectLater(
+        downloadUrl(stalledServer.url, 'stalled.bin', dio: dio),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.type,
+            'type',
+            DioExceptionType.receiveTimeout,
+          ),
+        ),
+      ).timeout(const Duration(seconds: 3));
+    } finally {
+      await stalledServer.close();
+    }
+  });
+
+  test('cancelling a stalled response stream aborts promptly without waiting for timeout',
+      () async {
+    final stalledServer = _StalledStreamHttpServer(
+      bodyLength: payload.length,
+      prefix: payload.sublist(0, 256),
+    );
+    await stalledServer.start();
+    try {
+      final dio = Dio(
+        BaseOptions(receiveTimeout: const Duration(seconds: 30)),
+      );
+      final cancelToken = CancelToken();
+      final firstChunk = Completer<void>();
+
+      final future = downloadUrl(
+        stalledServer.url,
+        'stalled-cancel.bin',
+        dio: dio,
+        cancelToken: cancelToken,
+        onNetworkBytesReceived: (_) {
+          if (!firstChunk.isCompleted) {
+            firstChunk.complete();
+          }
+        },
+      );
+
+      await firstChunk.future.timeout(const Duration(seconds: 2));
+      cancelToken.cancel('user paused');
+
+      await expectLater(
+        future,
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.type,
+            'type',
+            DioExceptionType.cancel,
+          ),
+        ),
+      ).timeout(const Duration(seconds: 2));
+    } finally {
+      await stalledServer.close();
+    }
+  });
+
+  test('non-2xx error response with stalled body throws immediately without hanging',
+      () async {
+    final stalledErrorServer = _StalledStreamHttpServer(
+      statusLine: 'HTTP/1.1 503 Service Unavailable',
+      bodyLength: 4096,
+      prefix: utf8.encode('partial error body'),
+    );
+    await stalledErrorServer.start();
+    try {
+      final dio = Dio(
+        BaseOptions(receiveTimeout: const Duration(seconds: 30)),
+      );
+      await expectLater(
+        downloadUrl(stalledErrorServer.url, 'stalled-503.bin', dio: dio),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.response?.statusCode,
+            'statusCode',
+            503,
+          ),
+        ),
+      ).timeout(const Duration(seconds: 2));
+    } finally {
+      await stalledErrorServer.close();
+    }
+  });
 }
 
 class _TestHttpServer {
@@ -422,6 +589,64 @@ class _TruncatedHttpServer {
   }
 
   Future<void> close() async {
+    await _subscription.cancel();
+    await _server.close();
+  }
+}
+
+class _StalledStreamHttpServer {
+  _StalledStreamHttpServer({
+    this.statusLine = 'HTTP/1.1 200 OK',
+    required this.bodyLength,
+    required this.prefix,
+  });
+
+  final String statusLine;
+  final int bodyLength;
+  final List<int> prefix;
+  late ServerSocket _server;
+  late StreamSubscription<Socket> _subscription;
+  final List<Socket> _openSockets = <Socket>[];
+
+  Uri get url => Uri(
+        scheme: 'http',
+        host: InternetAddress.loopbackIPv4.host,
+        port: _server.port,
+        path: '/stalled',
+      );
+
+  Future<void> start() async {
+    _server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    _subscription = _server.listen((socket) async {
+      _openSockets.add(socket);
+      try {
+        final requestBytes = <int>[];
+        await for (final chunk in socket) {
+          requestBytes.addAll(chunk);
+          if (utf8
+              .decode(requestBytes, allowMalformed: true)
+              .contains('\r\n\r\n')) {
+            break;
+          }
+        }
+        socket.add(utf8.encode(
+          '$statusLine\r\n'
+          'Content-Length: $bodyLength\r\n'
+          'ETag: "v1"\r\n'
+          '\r\n',
+        ));
+        socket.add(prefix);
+        await socket.flush();
+        // Keep socket open without sending remaining bytes to simulate dead H@H node.
+      } catch (_) {}
+    });
+  }
+
+  Future<void> close() async {
+    for (final socket in _openSockets) {
+      socket.destroy();
+    }
+    _openSockets.clear();
     await _subscription.cancel();
     await _server.close();
   }

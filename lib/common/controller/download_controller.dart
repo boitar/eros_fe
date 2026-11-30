@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' hide HttpException;
 import 'dart:math';
 
 import 'package:collection/collection.dart';
@@ -25,6 +25,7 @@ import 'package:eros_fe/pages/gallery/controller/gallery_page_controller.dart';
 import 'package:eros_fe/pages/tab/controller/download_view_controller.dart';
 import 'package:eros_fe/store/db/entity/gallery_image_task.dart';
 import 'package:eros_fe/store/db/entity/gallery_task.dart';
+import 'package:eros_fe/store/db/isar_helper.dart';
 import 'package:executor/executor.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
@@ -35,8 +36,7 @@ import 'package:shared_storage/shared_storage.dart' as ss;
 import 'package:synchronized/synchronized.dart';
 
 import 'cache_controller.dart';
-import 'download_state.dart'
-    hide kPeriodSeconds, kMaxCount, kCheckMaxCount, kRetryThresholdTime;
+import 'download_state.dart';
 
 Future<String> get defDownloadPath async => GetPlatform.isAndroid
     ? await getAndroidDefaultDownloadPath()
@@ -58,7 +58,31 @@ Future<String> getAndroidDefaultDownloadPath() async {
 typedef TaskStatus = dtm.TaskStatus;
 
 class DownloadController extends GetxController {
+  DownloadController({
+    IsarHelper? taskStore,
+    this.imageProcessorBuilder,
+    this.iosBackgroundDownloadServiceOverride,
+    this.storageAdapterOverride,
+    this.autoRecoveryDelay = defaultAutoRecoveryDelay,
+    this.removeDrainTimeout = defaultRemoveDrainTimeout,
+    this.skipAsyncInit = false,
+  }) : _taskStore = taskStore ?? isarHelper;
+
+  static const Duration defaultAutoRecoveryDelay = Duration(seconds: 2);
+  static const Duration defaultRemoveDrainTimeout = Duration(seconds: 2);
+
   final DownloadState dState = DownloadState();
+  final IsarHelper _taskStore;
+  final ImageDownloadProcessor Function(
+    DownloadState state,
+    CacheController cacheController,
+    Future<void> Function(int gid, String showKey) onPersistShowKey,
+  )? imageProcessorBuilder;
+  final IosBackgroundDownloadService? iosBackgroundDownloadServiceOverride;
+  final StorageAdapter? storageAdapterOverride;
+  final Duration autoRecoveryDelay;
+  final Duration removeDrainTimeout;
+  final bool skipAsyncInit;
 
   // 首屏初始化只等待数据库快照；文件完整性修复在后台执行。
   Future<void>? _downloadInitialization;
@@ -83,12 +107,26 @@ class DownloadController extends GetxController {
   final Set<int> _reservedGids = <int>{};
   final Set<String> _reservedIoDirs = <String>{};
   final Set<String> _unretiredOldDirs = <String>{};
+  final Set<String> _deferredDeleteDirs = <String>{};
   final Set<int> _backgroundSuspendedGids = <int>{};
   final Map<int, Set<Future<void>>> _inFlightImageFutures =
       <int, Set<Future<void>>>{};
+  final Map<int, Timer> _recoveryTimers = <int, Timer>{};
+  final Map<int, int> _galleryEpochs = <int, int>{};
+  bool _isDisposed = false;
   bool _isBackgroundSuspending = false;
   int _backgroundSuspendEpoch = 0;
   Future<void>? _backgroundSuspendInFlight;
+
+  int _bumpGalleryEpoch(int gid) {
+    final next = (_galleryEpochs[gid] ?? 0) + 1;
+    _galleryEpochs[gid] = next;
+    return next;
+  }
+
+  void _bumpAllGalleryEpochs() {
+    _galleryEpochs.keys.toList().forEach(_bumpGalleryEpoch);
+  }
 
   Future<String> _resolveRealDirKey(String dirPath) async {
     if (dirPath.isEmpty || dirPath.isContentUri) {
@@ -114,6 +152,11 @@ class DownloadController extends GetxController {
     }
     return owned;
   }
+
+  Set<String> _collectAllocationBlockedIoDirs() => <String>{
+        ..._collectOwnedIoDirs(),
+        ..._deferredDeleteDirs,
+      };
 
   Future<T> _withOrderedCompletionLocks<T>(
     List<int> gids,
@@ -152,15 +195,28 @@ class DownloadController extends GetxController {
     dState.executor = Executor(concurrency: ehSettingService.multiDownload);
 
     // 初始化委托类
-    storageAdapter = StorageAdapter();
+    storageAdapter =
+        storageAdapterOverride ?? StorageAdapter(taskStore: _taskStore);
     pathManager = DownloadPathManager(ehSettingService);
     taskManager = dtm.DownloadTaskManager(
       dState,
       storageAdapter: storageAdapter,
+      taskStore: _taskStore,
       taskLocks: _taskLocks,
     );
     downloadMonitor = dm.DownloadMonitor(dState);
-    imageProcessor = ImageDownloadProcessor(dState, cacheController);
+    Future<void> persistShowKey(int gid, String showKey) async {
+      await taskManager.updateGalleryShowKey(gid, showKey);
+    }
+
+    final processorBuilder = imageProcessorBuilder;
+    imageProcessor = processorBuilder != null
+        ? processorBuilder(dState, cacheController, persistShowKey)
+        : ImageDownloadProcessor(
+            dState,
+            cacheController,
+            onPersistShowKey: persistShowKey,
+          );
 
     // 初始化画廊槽位管理器
     gallerySlotManager = GallerySlotManager(
@@ -169,17 +225,36 @@ class DownloadController extends GetxController {
       onUpdateStatus: galleryTaskUpdateStatus,
     );
 
-    iosBackgroundDownloadService = IosBackgroundDownloadService()
-      ..attach(onExpired: handleIosBackgroundExpired);
+    iosBackgroundDownloadService =
+        (iosBackgroundDownloadServiceOverride ?? IosBackgroundDownloadService())
+          ..attach(onExpired: handleIosBackgroundExpired);
 
-    _downloadInitialization = asyncInit();
+    if (!skipAsyncInit) {
+      _downloadInitialization = asyncInit();
+    } else {
+      _downloadInitialization = Future<void>.value();
+    }
   }
 
   @override
   void onClose() {
+    _isDisposed = true;
+    _bumpAllGalleryEpochs();
+    _cancelRecoveryTimer();
     _cancelDownloadStateChkTimer();
     unawaited(iosBackgroundDownloadService.dispose());
     super.onClose();
+  }
+
+  void _cancelRecoveryTimer([int? gid]) {
+    if (gid != null) {
+      _recoveryTimers.remove(gid)?.cancel();
+    } else {
+      for (final timer in _recoveryTimers.values) {
+        timer.cancel();
+      }
+      _recoveryTimers.clear();
+    }
   }
 
   Future<Set<String>> _reconcilePendingIncrementalUpdates() async {
@@ -191,8 +266,8 @@ class DownloadController extends GetxController {
       final baseIoDir = pathManager.resolveLocalIoDirPath(basePersisted);
       final unretired = await reconcilePendingIncrementalUpdates(
         baseDownloadIoDir: baseIoDir,
-        findTaskByGid: (int gid) => isarHelper.findGalleryTaskByGidIsolate(gid),
-        findAllTasks: () => isarHelper.findAllGalleryTasksIsolate(),
+        findTaskByGid: (int gid) => _taskStore.findGalleryTaskByGidIsolate(gid),
+        findAllTasks: () => _taskStore.findAllGalleryTasksIsolate(),
         withEntryLock:
             (int newGid, int? oldGid, Future<void> Function() action) =>
                 _withOrderedCompletionLocks<void>(
@@ -297,7 +372,7 @@ class DownloadController extends GetxController {
       // 先查询任务是否已存在
       final GalleryTask? oriTask =
           dState.galleryTaskMap[resolvedGid] ??
-          await isarHelper.findGalleryTaskByGidIsolate(resolvedGid);
+          await _taskStore.findGalleryTaskByGidIsolate(resolvedGid);
       if (oriTask != null) {
         showToast('Download task existed');
         logger.i('$resolvedGid 任务已存在');
@@ -310,19 +385,23 @@ class DownloadController extends GetxController {
       );
       String dirPath;
       try {
-        final ownedDirs = await _transferGateLock.synchronized(
-          _collectOwnedIoDirs,
-        );
-        final (persistedPath, ioPath) =
-            await pathManager.allocateExclusiveGalleryDownloadPath(
+        final (persistedPath, ioPath) = await _transferGateLock.synchronized(
+          () async {
+            final ownedDirs = _collectAllocationBlockedIoDirs();
+            final allocated =
+                await pathManager.allocateExclusiveGalleryDownloadPath(
               baseDirName: galleryDirName,
               ownedIoDirs: ownedDirs,
             );
+            final key = allocated.$2.isContentUri
+                ? allocated.$2
+                : path.canonicalize(allocated.$2);
+            reservedDirKey = key;
+            _reservedIoDirs.add(key);
+            return allocated;
+          },
+        );
         dirPath = persistedPath;
-        reservedDirKey = ioPath.isContentUri ? ioPath : path.canonicalize(ioPath);
-        await _transferGateLock.synchronized(() {
-          _reservedIoDirs.add(reservedDirKey!);
-        });
       } catch (err, stack) {
         logger.e('创建目录失败', error: err, stackTrace: stack);
         showToast('create Directory error, $err');
@@ -350,7 +429,7 @@ class DownloadController extends GetxController {
       );
 
       logger.d('add NewTask ${galleryTask.toString()}');
-      await isarHelper.putGalleryTaskIsolate(galleryTask,
+      await _taskStore.putGalleryTaskIsolate(galleryTask,
           replaceOnConflict: false);
       dState.galleryTaskMap[galleryTask.gid] = galleryTask;
       downloadViewAnimateListAdd();
@@ -419,7 +498,7 @@ class DownloadController extends GetxController {
         () async {
           final existingTarget =
               dState.galleryTaskMap[newGid] ??
-              await isarHelper.findGalleryTaskByGidIsolate(newGid);
+              await _taskStore.findGalleryTaskByGidIsolate(newGid);
           if (existingTarget != null) {
             showToast('Download task existed');
             return null;
@@ -428,7 +507,7 @@ class DownloadController extends GetxController {
           // Re-verify the source task inside the lock before doing any I/O.
           final currentOldTask =
               dState.galleryTaskMap[oldGid] ??
-              await isarHelper.findGalleryTaskByGidIsolate(oldGid);
+              await _taskStore.findGalleryTaskByGidIsolate(oldGid);
           if (currentOldTask == null ||
               currentOldTask.status != TaskStatus.complete.value ||
               currentOldTask.token != oldTask.token ||
@@ -470,11 +549,13 @@ class DownloadController extends GetxController {
               ? canonicalUrl
               : '/g/$newGid/${plan.newToken}/';
           final newFileCount = plan.totalNewPages;
-          final oldImageTasks = await isarHelper.findImageTaskAllByGidIsolate(
+          final oldImageTasks = await _taskStore.findImageTaskAllByGidIsolate(
             oldGid,
           );
 
           if (mode == GalleryIncrementalUpdateMode.inPlace) {
+            _bumpGalleryEpoch(oldGid);
+            _cancelRecoveryTimer(oldGid);
             await taskManager.cancelGalleryWork(
               oldGid,
               cancelTimerCallback: _cancelDownloadStateChkTimer,
@@ -484,19 +565,20 @@ class DownloadController extends GetxController {
           final baseDirName = path.join(
             '$newGid - ${path.split(newTitle).join('_').replaceAll(RegExp(r'[/:*"<>|,?]'), '_')}',
           );
-          final ownedDirs = await _transferGateLock.synchronized(
-            _collectOwnedIoDirs,
-          );
           final (persistedDirPath, targetIoDirPath) =
-              await pathManager.allocateExclusiveGalleryDownloadPath(
-                baseDirName: baseDirName,
-                ownedIoDirs: ownedDirs,
-              );
-          reservedDirKey = targetIoDirPath.isContentUri
-              ? targetIoDirPath
-              : path.canonicalize(targetIoDirPath);
-          await _transferGateLock.synchronized(() {
-            _reservedIoDirs.add(reservedDirKey!);
+              await _transferGateLock.synchronized(() async {
+            final ownedDirs = _collectAllocationBlockedIoDirs();
+            final allocated =
+                await pathManager.allocateExclusiveGalleryDownloadPath(
+              baseDirName: baseDirName,
+              ownedIoDirs: ownedDirs,
+            );
+            final key = allocated.$2.isContentUri
+                ? allocated.$2
+                : path.canonicalize(allocated.$2);
+            reservedDirKey = key;
+            _reservedIoDirs.add(key);
+            return allocated;
           });
           if (targetIoDirPath.isContentUri) {
             createdTargetSafUri = targetIoDirPath;
@@ -571,7 +653,7 @@ class DownloadController extends GetxController {
 
           // Single atomic Isar transaction: insert newTask + reused image tasks,
           // and (for inPlace) delete oldTask + old image tasks together.
-          await isarHelper.commitIncrementalUpdateIsolate(
+          await _taskStore.commitIncrementalUpdateIsolate(
             newTask: newTask,
             newImageTasks: reusedTasks,
             removeOldGid:
@@ -595,10 +677,14 @@ class DownloadController extends GetxController {
           };
 
           if (mode == GalleryIncrementalUpdateMode.inPlace) {
+            _cancelRecoveryTimer(oldGid);
             dState.galleryTaskMap.remove(oldGid);
             dState.claimedImageFiles.remove(oldGid);
             dState.unavailableGalleryFiles.remove(oldGid);
             dState.errInfoMap.remove(oldGid);
+            dState.quickRestartCounts.remove(oldGid);
+            imageProcessor.clearGalleryImageSourceIds(oldGid);
+            imageProcessor.clearGalleryReDownloadCounts(oldGid);
             dState.incrementalProgressMap.remove(oldGid);
             dState.updateCreatedTaskGids.remove(oldGid);
           }
@@ -804,6 +890,10 @@ class DownloadController extends GetxController {
     }
 
     if (task?.status == TaskStatus.complete.value) {
+      _bumpGalleryEpoch(gid);
+      _cancelRecoveryTimer(gid);
+      dState.quickRestartCounts.remove(gid);
+      _clearErrInfo(gid, updateView: false);
       dState.incrementalProgressMap.remove(gid);
       dState.updateCreatedTaskGids.remove(gid);
       // 原子记录完成事件，避免并发完成时在等待槽位回调期间错失通知记账
@@ -812,8 +902,9 @@ class DownloadController extends GetxController {
         title: task!.title,
         fileCount: task.fileCount,
       );
-      // 清理该画廊的所有重试计数
+      // 清理该画廊的所有重试计数与换源记忆
       imageProcessor.clearGalleryReDownloadCounts(gid);
+      imageProcessor.clearGalleryImageSourceIds(gid);
 
       // 通知槽位管理器状态变化
       logger.d('通知槽位管理器画廊任务完成: gid=$gid');
@@ -832,8 +923,20 @@ class DownloadController extends GetxController {
   }
 
   /// 暂停任务
-  Future<GalleryTask?> galleryTaskPaused(int gid, {bool silent = false}) async {
+  Future<GalleryTask?> galleryTaskPaused(
+    int gid, {
+    bool silent = false,
+    BackgroundSessionEndReason endReason = BackgroundSessionEndReason.userPaused,
+    String? errInfo,
+  }) async {
     logger.d('画廊任务暂停: gid=$gid, silent=$silent');
+    _bumpGalleryEpoch(gid);
+    _cancelRecoveryTimer(gid);
+    imageProcessor.clearGalleryImageSourceIds(gid);
+    if (!silent) {
+      dState.quickRestartCounts.remove(gid);
+      imageProcessor.clearGalleryReDownloadCounts(gid);
+    }
     if (!_isBackgroundSuspending) {
       _removeBackgroundSuspendedGid(gid);
     }
@@ -842,6 +945,9 @@ class DownloadController extends GetxController {
       silent: silent,
       cancelTimerCallback: _cancelDownloadStateChkTimer,
     );
+    if (errInfo != null) {
+      dState.errInfoMap[gid] = errInfo;
+    }
     if (!silent) {
       _updateDownloadView(['DownloadGalleryItem_$gid']);
     }
@@ -853,7 +959,7 @@ class DownloadController extends GetxController {
       logger.d('槽位管理器处理完成: gid=$gid');
       if (!silent) {
         _syncBackgroundDownloadSession(
-          endReason: BackgroundSessionEndReason.userPaused,
+          endReason: endReason,
         );
       }
     }
@@ -865,6 +971,16 @@ class DownloadController extends GetxController {
   Future<void> galleryTaskResume(int gid, {bool userInitiated = true}) async {
     if (_backgroundSuspendInFlight != null) {
       await _backgroundSuspendInFlight;
+    }
+    _bumpGalleryEpoch(gid);
+    _cancelRecoveryTimer(gid);
+    if (userInitiated) {
+      dState.quickRestartCounts.remove(gid);
+      imageProcessor.clearGalleryReDownloadCounts(gid);
+      imageProcessor.clearGalleryImageSourceIds(gid);
+      if (!dState.unavailableGalleryFiles.contains(gid)) {
+        _clearErrInfo(gid, updateView: false);
+      }
     }
     _removeBackgroundSuspendedGid(gid);
     await _waitForInFlightImages(gid);
@@ -897,6 +1013,12 @@ class DownloadController extends GetxController {
     if (_backgroundSuspendInFlight != null) {
       await _backgroundSuspendInFlight;
     }
+    _bumpGalleryEpoch(gid);
+    _cancelRecoveryTimer(gid);
+    dState.quickRestartCounts.remove(gid);
+    imageProcessor.clearGalleryReDownloadCounts(gid);
+    imageProcessor.clearGalleryImageSourceIds(gid);
+    _clearErrInfo(gid, updateView: false);
     _removeBackgroundSuspendedGid(gid);
     await _completionLockFor(gid).synchronized(() async {
       loggerSimple.d('重启任务开始: gid=$gid');
@@ -985,7 +1107,7 @@ class DownloadController extends GetxController {
   /// 根据gid获取任务
   Future<List<GalleryImageTask>> getImageTasks(int gid) async {
     final List<GalleryImageTask> tasks =
-        await isarHelper.findImageTaskAllByGidIsolate(gid);
+        await _taskStore.findImageTaskAllByGidIsolate(gid);
     return tasks;
   }
 
@@ -994,17 +1116,74 @@ class DownloadController extends GetxController {
     required int gid,
     bool shouldDeleteContent = true,
   }) async {
+    // 1) 立即作废当前轮次并取消在途请求与定时器，确保旧 worker 尽快退出并释放文件句柄
+    _bumpGalleryEpoch(gid);
+    _cancelRecoveryTimer(gid);
+    _cancelDownloadStateChkTimer(gid);
+    dState.taskCancelTokens[gid]?.cancel();
+    final cancelToken = dState.cancelTokenMap[gid];
+    if (cancelToken != null && !cancelToken.isCancelled) {
+      cancelToken.cancel();
+    }
+
+    // 2) 在进入 _completionLockFor(gid) 之前等待在途 worker 退出并关闭 .part 句柄，
+    //    避免死锁（worker 退出路径可能需要 completionLock）并防止目录删除因句柄占用失败。
+    var inFlightDrained = true;
+    await _waitForInFlightImages(gid).timeout(
+      removeDrainTimeout,
+      onTimeout: () {
+        inFlightDrained = false;
+      },
+    );
+    final stragglerFutures = inFlightDrained
+        ? const <Future<void>>[]
+        : (_inFlightImageFutures[gid]?.toList() ?? const <Future<void>>[]);
+
+    String? deferredDeleteDirPath;
+    String? canonicalPending;
+    String? resolvedPending;
     await _completionLockFor(gid).synchronized(() async {
+      _bumpGalleryEpoch(gid);
+      _cancelRecoveryTimer(gid);
+      dState.quickRestartCounts.remove(gid);
+      _clearErrInfo(gid, updateView: false);
       dState.incrementalProgressMap.remove(gid);
       dState.updateCreatedTaskGids.remove(gid);
       _removeBackgroundSuspendedGid(gid);
       _cancelDownloadStateChkTimer(gid);
-      // 清理该画廊的所有重试计数
+      // 清理该画廊的所有重试计数与换源记忆
       imageProcessor.clearGalleryReDownloadCounts(gid);
+      imageProcessor.clearGalleryImageSourceIds(gid);
+
+      if (shouldDeleteContent && stragglerFutures.isNotEmpty) {
+        // 仍有在途 worker 尚未退出：先在移除任务记录前登记保护标记，
+        // 阻止并发恢复误导入与新目录分配复用该目录，待全部 worker 退出关闭句柄后再删除。
+        final existingTask = dState.galleryTaskMap[gid] ??
+            await _taskStore.findGalleryTaskByGidIsolate(gid);
+        final candidateDir = existingTask?.realDirPath;
+        if (candidateDir != null && candidateDir.isNotEmpty) {
+          deferredDeleteDirPath = candidateDir;
+          canonicalPending = candidateDir.isContentUri
+              ? candidateDir
+              : path.canonicalize(candidateDir);
+          resolvedPending = await _resolveRealDirKey(candidateDir);
+          await _transferGateLock.synchronized(() {
+            _unretiredOldDirs.add(canonicalPending!);
+            _unretiredOldDirs.add(resolvedPending!);
+            _deferredDeleteDirs.add(canonicalPending!);
+            _deferredDeleteDirs.add(resolvedPending!);
+          });
+          logger.w(
+            '移除画廊时仍有在途 worker 未在 ${removeDrainTimeout.inMilliseconds}ms 内退出，'
+            '已登记恢复与分配保护并将推迟目录删除至 worker 退出后完成: gid=$gid',
+          );
+        }
+      }
 
       await taskManager.removeDownloadGalleryTask(
         gid: gid,
-        shouldDeleteContent: shouldDeleteContent,
+        shouldDeleteContent:
+            shouldDeleteContent && deferredDeleteDirPath == null,
       );
       // 释放可能占用的槽位，避免等待队列中的任务无 worker 且后台保活无法结束
       await gallerySlotManager.onGalleryStatusChanged(gid, TaskStatus.paused);
@@ -1012,7 +1191,78 @@ class DownloadController extends GetxController {
         endReason: BackgroundSessionEndReason.userRemoved,
       );
     });
+
+    final pendingDir = deferredDeleteDirPath;
+    if (pendingDir != null &&
+        pendingDir.isNotEmpty &&
+        canonicalPending != null &&
+        resolvedPending != null) {
+      unawaited(
+        Future.wait<void>(stragglerFutures)
+            .catchError((Object _) => const <void>[])
+            .whenComplete(
+              () => _deleteDeferredRemovedDir(
+                pendingDir,
+                canonicalPending!,
+                resolvedPending!,
+              ),
+            ),
+      );
+    }
   }
+
+  Future<void> _deleteDeferredRemovedDir(
+    String dirPath,
+    String canonicalTarget,
+    String resolvedTarget,
+  ) async {
+    await _transferGateLock.synchronized(() async {
+      try {
+        final owned = _collectOwnedIoDirs();
+        if (owned.contains(canonicalTarget) || owned.contains(resolvedTarget)) {
+          return;
+        }
+        if (dirPath.isContentUri) {
+          final uri = Uri.parse(dirPath);
+          final deleted = (await ss.delete(uri)) ?? false;
+          final stillExists = !deleted && (await ss.exists(uri) ?? true);
+          if (!stillExists) {
+            _unretiredOldDirs.remove(canonicalTarget);
+            _unretiredOldDirs.remove(resolvedTarget);
+            _deferredDeleteDirs.remove(canonicalTarget);
+            _deferredDeleteDirs.remove(resolvedTarget);
+          } else {
+            logger.w('延迟清理 SAF 目录未成功，保留保护标记: dir=$dirPath');
+          }
+        } else {
+          final dir = Directory(dirPath);
+          if (await dir.exists()) {
+            await dir.delete(recursive: true);
+          }
+          if (!await dir.exists()) {
+            _unretiredOldDirs.remove(canonicalTarget);
+            _unretiredOldDirs.remove(resolvedTarget);
+            _deferredDeleteDirs.remove(canonicalTarget);
+            _deferredDeleteDirs.remove(resolvedTarget);
+          }
+        }
+      } on Object catch (e, stack) {
+        logger.w(
+          '延迟清理已移除画廊目录失败，保留保护标记: dir=$dirPath',
+          error: e,
+          stackTrace: stack,
+        );
+      }
+    });
+  }
+
+  @visibleForTesting
+  Set<String> get deferredDeleteDirsForTest =>
+      Set<String>.unmodifiable(_deferredDeleteDirs);
+
+  @visibleForTesting
+  Set<String> get unretiredOldDirsForTest =>
+      Set<String>.unmodifiable(_unretiredOldDirs);
 
   Future<void> resetConcurrency() {
     return _concurrencyResetLock.synchronized(() async {
@@ -1049,7 +1299,9 @@ class DownloadController extends GetxController {
       }
       dState.cancelTokenMap.clear();
 
-      // 取消所有计时器
+      // 取消所有补下定时器与监测计时器，并使旧轮次收口全部失效
+      _bumpAllGalleryEpochs();
+      _cancelRecoveryTimer();
       _cancelDownloadStateChkTimer();
 
       // 等待旧 executor 中的任务结束，再创建新的 executor，避免两套
@@ -1078,15 +1330,19 @@ class DownloadController extends GetxController {
       // 清除下载缓存信息，确保重新开始不受旧状态影响
       dState.curComplete.clear();
       dState.lastCounts.clear();
+      dState.receivedBytes.clear();
+      dState.downloadCounts.clear();
       dState.noSpeed.clear();
       dState.downloadSpeeds.clear();
       dState.preComplete.clear();
       dState.reDownloadCounts.clear(); // 清理所有重试计数
+      dState.imageSourceIds.clear();
+      dState.quickRestartCounts.clear();
 
       // 保存数据库中的状态更改，并等待写入完成后再恢复任务。
       for (final gid in runningTaskGids) {
         if (dState.galleryTaskMap.containsKey(gid)) {
-          await isarHelper.putGalleryTaskIsolate(dState.galleryTaskMap[gid]!);
+          await _taskStore.putGalleryTaskIsolate(dState.galleryTaskMap[gid]!);
         }
       }
 
@@ -1108,6 +1364,21 @@ class DownloadController extends GetxController {
         dState.downloadMap[gid]?.add(image);
       }
     }
+  }
+
+  @visibleForTesting
+  void addGalleryTaskForTest(
+    GalleryTask galleryTask, {
+    int? groupCount,
+    List<GalleryImage>? images,
+    bool userInitiated = false,
+  }) {
+    _addGalleryTask(
+      galleryTask,
+      groupCount: groupCount,
+      images: images,
+      userInitiated: userInitiated,
+    );
   }
 
   // 添加任务队列
@@ -1193,7 +1464,8 @@ class DownloadController extends GetxController {
   }
 
   int _initDownloadMapByGid(int gid, {List<GalleryImage>? images}) {
-    dState.downloadMap[gid] = images ?? [];
+    dState.downloadMap[gid] =
+        images != null ? List<GalleryImage>.of(images) : <GalleryImage>[];
     return dState.downloadMap[gid]?.length ?? 0;
   }
 
@@ -1216,17 +1488,20 @@ class DownloadController extends GetxController {
           // 更新下载速度显示
           downloadMonitor.updateDownloadSpeed(
             gid,
-            maxCount: dm.kMaxCount,
-            periodSeconds: dm.kPeriodSeconds,
+            maxCount: kMaxCount,
+            periodSeconds: kPeriodSeconds,
           );
 
           // 检查下载停滞状态
           downloadMonitor.checkDownloadStall(
             gid,
-            checkMaxCount: dm.kCheckMaxCount,
-            periodSeconds: dm.kPeriodSeconds,
+            checkMaxCount: kCheckMaxCount,
+            periodSeconds: kPeriodSeconds,
+            retryThresholdTime: kRetryThresholdTime,
             onRetryNeededCallback: (int gid) {
-              if (_isBackgroundSuspending) {
+              if (_isBackgroundSuspending ||
+                  dState.galleryTaskMap[gid]?.status !=
+                      TaskStatus.running.value) {
                 return;
               }
               final suspendEpoch = _backgroundSuspendEpoch;
@@ -1235,13 +1510,17 @@ class DownloadController extends GetxController {
               // 执行重试
               Future<void>(() async {
                 if (_isBackgroundSuspending ||
-                    suspendEpoch != _backgroundSuspendEpoch) {
+                    suspendEpoch != _backgroundSuspendEpoch ||
+                    dState.galleryTaskMap[gid]?.status !=
+                        TaskStatus.running.value) {
                   return;
                 }
                 await galleryTaskPaused(gid, silent: true);
                 await Future.delayed(const Duration(microseconds: 1000));
                 if (_isBackgroundSuspending ||
-                    suspendEpoch != _backgroundSuspendEpoch) {
+                    suspendEpoch != _backgroundSuspendEpoch ||
+                    dState.galleryTaskMap[gid]?.status !=
+                        TaskStatus.running.value) {
                   return;
                 }
                 await galleryTaskResume(gid, userInitiated: false);
@@ -1366,7 +1645,7 @@ class DownloadController extends GetxController {
   }
 
   Future<void> rebuildGalleryTasks() async {
-    final tasks = await isarHelper.findAllGalleryTasksIsolate();
+    final tasks = await _taskStore.findAllGalleryTasksIsolate();
 
     for (final originalTask in tasks) {
       await taskManager.reconcileGalleryTask(
@@ -1412,17 +1691,8 @@ class DownloadController extends GetxController {
   }) {
     logger.t('update showKey $gid $showKey');
     dState.showKeyMap[gid] = showKey;
-    if (!(dState.showKeyCompleteMap[gid]?.isCompleted ?? false)) {
-      dState.showKeyCompleteMap[gid]?.complete(true);
-    }
     if (updateDB) {
-      // 如果直接操作数据库更新，不更新 map 数据，会导致后续状态更新时，直接将 map 中的 task 写入数据库，导致 showKey 丢失
-      // 所以这里需要更新 map 数据 ， 数据库的更新由后续状态更新时，自动更新
-      // TODO(3003n): 优化状态更新时，任务表的更新逻辑
-      final task = dState.galleryTaskMap[gid];
-      if (task != null) {
-        dState.galleryTaskMap[gid] = task.copyWith(showKey: showKey);
-      }
+      unawaited(taskManager.updateGalleryShowKey(gid, showKey));
     }
   }
 
@@ -1452,7 +1722,7 @@ class DownloadController extends GetxController {
     _initDownloadStateChkTimer(galleryTask.gid);
 
     final List<GalleryImageTask> imageTasksOri =
-        await isarHelper.findImageTaskAllByGidIsolate(galleryTask.gid);
+        await _taskStore.findImageTaskAllByGidIsolate(galleryTask.gid);
     logger.d('获取已有图片任务: gid=${galleryTask.gid}, 任务数=${imageTasksOri.length}');
 
     final completeCount = imageTasksOri
@@ -1500,6 +1770,7 @@ class DownloadController extends GetxController {
       cancelToken.cancel();
       return;
     }
+    final int roundEpoch = _bumpGalleryEpoch(galleryTask.gid);
     dState.cancelTokenMap[galleryTask.gid] = cancelToken;
     _updateDownloadView(['DownloadGalleryItem_${galleryTask.gid}']);
 
@@ -1527,6 +1798,10 @@ class DownloadController extends GetxController {
     final int maxCompleteSer =
         completeSerList.isNotEmpty ? completeSerList.reduce(max) : 0;
     logger.d('最大已完成序号: gid=${galleryTask.gid}, maxCompleteSer=$maxCompleteSer');
+
+    final bool isRecoveryRound =
+        (dState.quickRestartCounts[galleryTask.gid] ?? 0) > 0;
+    final List<Future<void>> roundFutures = <Future<void>>[];
 
     // 循环进行下载图片
     logger.d('开始循环下载: gid=${galleryTask.gid}, 文件总数=${galleryTask.fileCount}');
@@ -1568,6 +1843,10 @@ class DownloadController extends GetxController {
       }
 
       final imageFuture = dState.executor.scheduleTask<void>(() async {
+        if (_shouldStopImageTask(galleryTask.gid, cancelToken) ||
+            !identical(dState.cancelTokenMap[galleryTask.gid], cancelToken)) {
+          return;
+        }
         logger.d('开始处理图片任务: gid=${galleryTask.gid}, ser=$itemSer');
         final GalleryImage? preImage =
             await imageProcessor.checkAndGetImageList(
@@ -1596,7 +1875,8 @@ class DownloadController extends GetxController {
             showKey: dState.showKeyMap[galleryTask.gid],
             downloadOrigImage: galleryTask.downloadOrigImage ?? false,
             cancelToken: cancelToken,
-            reDownload: itemSer > 1 && itemSer < maxCompleteSer + 2,
+            reDownload: isRecoveryRound ||
+                (itemSer > 1 && itemSer < maxCompleteSer + 2),
             onDownloadCompleteWithFileName: (String fileName) =>
                 _onDownloadComplete(
               fileName,
@@ -1608,7 +1888,7 @@ class DownloadController extends GetxController {
           logger.t('下载图片完成: gid=${galleryTask.gid}, ser=$itemSer');
         } else {
           throw StateError(
-              'Unable to obtain image information for $galleryTask.gid.$itemSer');
+              'Unable to obtain image information for ${galleryTask.gid}.$itemSer');
         }
       });
       final trackedFuture =
@@ -1621,6 +1901,7 @@ class DownloadController extends GetxController {
           taskCancelToken: cancelToken,
         );
       });
+      roundFutures.add(trackedFuture);
       final inFlightSet = _inFlightImageFutures.putIfAbsent(
         galleryTask.gid,
         () => <Future<void>>{},
@@ -1634,6 +1915,22 @@ class DownloadController extends GetxController {
       }));
     }
     logger.d('所有图片任务已加入队列: gid=${galleryTask.gid}');
+
+    if (!_shouldStopImageTask(galleryTask.gid, cancelToken)) {
+      if (roundFutures.isNotEmpty) {
+        unawaited(
+          Future.wait<void>(roundFutures).then((_) async {
+            await _onGalleryRoundFinished(
+              galleryTask.gid,
+              taskCancelToken: cancelToken,
+              roundEpoch: roundEpoch,
+            );
+          }),
+        );
+      } else if (galleryTask.fileCount > 0) {
+        unawaited(galleryTaskComplete(galleryTask.gid));
+      }
+    }
   }
 
   bool _shouldStopImageTask(int gid, [CancelToken? cancelToken]) {
@@ -1689,7 +1986,8 @@ class DownloadController extends GetxController {
             taskCancelToken.isCancelled)) {
       return;
     }
-    if (error is DioException && CancelToken.isCancel(error)) {
+    if (error is CancelException ||
+        (error is DioException && CancelToken.isCancel(error))) {
       return;
     }
     if (_isBackgroundSuspending) {
@@ -1711,7 +2009,9 @@ class DownloadController extends GetxController {
 
     final dioStatusCode =
         error is DioException ? error.response?.statusCode : null;
-    final is509 = error is EhError && error.type == EhErrorType.image509;
+    final is509 = (error is EhError && error.type == EhErrorType.image509) ||
+        error is Image509Exception ||
+        (error is HttpException && error.code == 509);
     if (is509 || dioStatusCode == 509) {
       show509Toast();
       await _galleryTaskPausedAll();
@@ -1727,6 +2027,21 @@ class DownloadController extends GetxController {
       return;
     }
 
+    // 单图网络/节点错误在 4 次重试耗尽后进行单图隔离，不打断本轮其余页面；
+    // 待本轮在途图片全部结束后，由 _onGalleryRoundFinished 统一自动补下或暂停收口。
+    if (itemSer > 0 &&
+        ImageDownloadProcessor.isIsolatableImageDownloadError(error)) {
+      logger.w(
+        '单张图片重试耗尽，隔离该页继续下载其余页面: gid=$gid, ser=$itemSer, error=$error',
+      );
+      return;
+    }
+
+    _bumpGalleryEpoch(gid);
+    _cancelRecoveryTimer(gid);
+    dState.quickRestartCounts.remove(gid);
+    imageProcessor.clearGalleryReDownloadCounts(gid);
+    imageProcessor.clearGalleryImageSourceIds(gid);
     await taskManager.cancelGalleryWork(
       gid,
       cancelTimerCallback: _cancelDownloadStateChkTimer,
@@ -1738,6 +2053,127 @@ class DownloadController extends GetxController {
       _syncBackgroundDownloadSession(
         endReason: BackgroundSessionEndReason.failed,
       );
+    }
+  }
+
+  /// 本轮所有在途图片任务结束后的收口：
+  /// 若仍缺页，间隔 2s 自动无感补下（最多 3 轮）；仍缺页则暂停并展示本地化错误提示。
+  Future<void> _onGalleryRoundFinished(
+    int gid, {
+    required CancelToken taskCancelToken,
+    required int roundEpoch,
+  }) async {
+    await _completionLockFor(gid).synchronized(() async {
+      bool isRoundStillActive() {
+        if (_isDisposed || _isBackgroundSuspending) {
+          return false;
+        }
+        if (_galleryEpochs[gid] != roundEpoch) {
+          return false;
+        }
+        final currentToken = dState.cancelTokenMap[gid];
+        if (!identical(currentToken, taskCancelToken) ||
+            taskCancelToken.isCancelled ||
+            dState.taskCancelTokens[gid]?.isCancelled == true) {
+          return false;
+        }
+        final task = dState.galleryTaskMap[gid];
+        return task != null && task.status == TaskStatus.running.value;
+      }
+
+      if (!isRoundStillActive()) {
+        return;
+      }
+
+      final imageTasks = await _taskStore.findImageTaskAllByGidIsolate(gid);
+
+      // 异步读取 DB 返回后必须再次校验轮次 generation、token 与任务状态，
+      // 防止读取期间发生暂停/恢复/重启/后台过期后旧收口误排定重复补下。
+      if (!isRoundStillActive()) {
+        return;
+      }
+
+      final currentTask = dState.galleryTaskMap[gid]!;
+      final completeCount = imageTasks
+          .where((element) => element.status == TaskStatus.complete.value)
+          .length;
+      final missingCount = max(0, currentTask.fileCount - completeCount);
+
+      if (missingCount == 0) {
+        if (currentTask.fileCount > 0) {
+          await _completeGalleryTask(gid);
+        }
+        return;
+      }
+
+      final currentRound = dState.quickRestartCounts[gid] ?? 0;
+      if (currentRound < kMaxQuickRestartCount) {
+        final nextRound = currentRound + 1;
+        dState.quickRestartCounts[gid] = nextRound;
+        logger.w(
+          '画廊本轮下载结束仍缺 $missingCount 张，${autoRecoveryDelay.inMilliseconds}ms后自动无感补下: '
+          'gid=$gid, round=$nextRound/$kMaxQuickRestartCount',
+        );
+        _cancelDownloadStateChkTimer(gid);
+        imageProcessor.clearGalleryImageSourceIds(gid);
+        imageProcessor.clearGalleryReDownloadCounts(gid);
+        dState.cancelTokenMap.remove(gid);
+        if (!taskCancelToken.isCancelled) {
+          taskCancelToken.cancel();
+        }
+        _updateDownloadView(['DownloadGalleryItem_$gid']);
+        _syncBackgroundDownloadSession();
+        _scheduleAutoRecovery(gid, expectedEpoch: roundEpoch);
+        return;
+      }
+
+      final errMsg = _formatMissingPagesError(missingCount);
+      logger.w(
+        '画廊连续 $kMaxQuickRestartCount 轮自动补下后仍缺 $missingCount 张，暂停任务: '
+        'gid=$gid, err=$errMsg',
+      );
+      await galleryTaskPaused(
+        gid,
+        endReason: BackgroundSessionEndReason.failed,
+        errInfo: errMsg,
+      );
+    });
+  }
+
+  void _scheduleAutoRecovery(int gid, {required int expectedEpoch}) {
+    _cancelRecoveryTimer(gid);
+    final suspendEpoch = _backgroundSuspendEpoch;
+    _recoveryTimers[gid] = Timer(autoRecoveryDelay, () {
+      _recoveryTimers.remove(gid);
+      if (_isDisposed ||
+          _isBackgroundSuspending ||
+          suspendEpoch != _backgroundSuspendEpoch ||
+          _galleryEpochs[gid] != expectedEpoch ||
+          dState.cancelTokenMap.containsKey(gid)) {
+        return;
+      }
+      final latestTask = dState.galleryTaskMap[gid];
+      if (latestTask == null ||
+          latestTask.status != TaskStatus.running.value ||
+          dState.unavailableGalleryFiles.contains(gid) ||
+          dState.taskCancelTokens[gid]?.isCancelled == true ||
+          !gallerySlotManager.isGalleryActive(gid)) {
+        return;
+      }
+      _startGalleryDownload(latestTask);
+    });
+  }
+
+  String _formatMissingPagesError(int missingCount) {
+    try {
+      final ctx = Get.context;
+      final l10n = ctx != null ? L10n.maybeOf(ctx) : null;
+      if (l10n != null) {
+        return l10n.download_missing_pages_node_failed(missingCount);
+      }
+      return L10n.current.download_missing_pages_node_failed(missingCount);
+    } on Object {
+      return '$missingCount pages missing, node connection failed';
     }
   }
 
@@ -1771,12 +2207,12 @@ class DownloadController extends GetxController {
 
       // 下载完成 更新数据库明细
       final List<GalleryImageTask> listComplete = kDebugMode
-          ? await isarHelper.onDownloadComplete(
+          ? await _taskStore.onDownloadComplete(
               gid,
               itemSer,
               TaskStatus.complete.value,
             )
-          : await isarHelper.onDownloadCompleteIsolate(
+          : await _taskStore.onDownloadCompleteIsolate(
               gid,
               itemSer,
               TaskStatus.complete.value,
@@ -1846,7 +2282,7 @@ class DownloadController extends GetxController {
     // final GalleryImageTask? oriImageTask =
     //     await isarHelper.findImageTaskAllByGidSerIsolate(gid, image.ser);
     final GalleryImageTask? oriImageTask =
-        await isarHelper.findImageTaskAllByGidSer(gid, image.ser);
+        await _taskStore.findImageTaskAllByGidSer(gid, image.ser);
 
     final GalleryImageTask newImageTask = GalleryImageTask(
       gid: gid,
@@ -1873,9 +2309,9 @@ class DownloadController extends GetxController {
         'putImageTask => statue:${imageTask.status} name:${imageTask.filePath}');
 
     if (kDebugMode) {
-      await isarHelper.putImageTask(imageTask);
+      await _taskStore.putImageTask(imageTask);
     } else {
-      await isarHelper.putImageTaskIsolate(imageTask);
+      await _taskStore.putImageTaskIsolate(imageTask);
     }
   }
 
@@ -1883,7 +2319,7 @@ class DownloadController extends GetxController {
       {List<GalleryImage>? images}) async {
     // 插入所有任务明细
     final sourceImages = images ?? dState.downloadMap[gid];
-    final existingTasks = await isarHelper.findImageTaskAllByGidIsolate(gid);
+    final existingTasks = await _taskStore.findImageTaskAllByGidIsolate(gid);
     final existingBySer = <int, GalleryImageTask>{
       for (final task in existingTasks) task.ser: task,
     };
@@ -1904,7 +2340,7 @@ class DownloadController extends GetxController {
 
     if (galleryImageTasks != null) {
       logger.d('插入所有任务明细 $gid ${galleryImageTasks.length}');
-      await isarHelper.putAllImageTaskIsolate(galleryImageTasks);
+      await _taskStore.putAllImageTaskIsolate(galleryImageTasks);
     }
 
     return galleryImageTasks?.length ?? 0;
@@ -2011,7 +2447,9 @@ class DownloadController extends GetxController {
       } else {
         _backgroundSuspendedGids.clear();
       }
-      // 1) 同步冻结本轮所有计时器和在途网络请求，立即阻止旧 worker 或停滞重试继续写入状态。
+      // 1) 同步冻结本轮所有补下定时器、计时器和在途网络请求，立即阻止旧 worker 或停滞重试继续写入状态。
+      _bumpAllGalleryEpochs();
+      _cancelRecoveryTimer();
       _cancelDownloadStateChkTimer();
       for (final gid in activeGids) {
         dState.taskCancelTokens[gid]?.cancel();

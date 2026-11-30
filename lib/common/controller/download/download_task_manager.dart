@@ -95,9 +95,12 @@ class DownloadTaskManager {
   void _resetDownloadStatistics(int gid) {
     dState.downloadCounts
         .removeWhere((key, value) => key.startsWith('${gid}_'));
+    dState.receivedBytes.remove(gid);
     dState.lastCounts.remove(gid);
     dState.downloadSpeeds.remove(gid);
     dState.noSpeed.remove(gid);
+    dState.imageSourceIds
+        .removeWhere((key, value) => key.startsWith('${gid}_'));
   }
 
   /// 取消当前画廊的活动请求，但保留图片任务和临时文件。
@@ -139,6 +142,9 @@ class DownloadTaskManager {
       }
       _cancelTask(gid);
       _resetDownloadStatistics(gid);
+      dState.quickRestartCounts.remove(gid);
+      dState.reDownloadCounts
+          .removeWhere((key, value) => key.startsWith('${gid}_'));
 
       final galleryTask = current.status == TaskStatus.complete.value
           ? current
@@ -207,6 +213,10 @@ class DownloadTaskManager {
       logger.d('开始重启任务: gid=$gid');
       _cancelTask(gid);
       _resetDownloadStatistics(gid);
+      dState.quickRestartCounts.remove(gid);
+      dState.errInfoMap.remove(gid);
+      dState.reDownloadCounts
+          .removeWhere((key, value) => key.startsWith('${gid}_'));
 
       final GalleryTask? galleryTask = dState.galleryTaskMap[gid] ??
           await taskStore.findGalleryTaskByGidIsolate(gid);
@@ -332,9 +342,33 @@ class DownloadTaskManager {
       if (shouldComplete) {
         _cancelTask(gid);
         _resetDownloadStatistics(gid);
+        dState.quickRestartCounts.remove(gid);
+        dState.reDownloadCounts
+            .removeWhere((key, value) => key.startsWith('${gid}_'));
         await storageAdapter.writeTaskInfoFile(nextTask);
       }
       return nextTask;
+    });
+  }
+
+  /// 在任务锁保护下同步更新画廊 showKey 并持久化到数据库
+  Future<GalleryTask?> updateGalleryShowKey(int gid, String showKey) async {
+    if (showKey.isEmpty) {
+      return dState.galleryTaskMap[gid];
+    }
+    return _lockFor(gid).synchronized(() async {
+      final current = dState.galleryTaskMap[gid] ??
+          await taskStore.findGalleryTaskByGidIsolate(gid);
+      if (current == null) {
+        return null;
+      }
+      if (current.showKey == showKey) {
+        return current;
+      }
+      final updated = current.copyWith(showKey: showKey);
+      dState.galleryTaskMap[gid] = updated;
+      await taskStore.putGalleryTaskIsolate(updated);
+      return updated;
     });
   }
 
@@ -587,6 +621,11 @@ class DownloadTaskManager {
     // 取消任务
     _cancelTask(task.gid);
     _resetDownloadStatistics(task.gid);
+    dState.quickRestartCounts.remove(gid);
+    dState.reDownloadCounts
+        .removeWhere((key, value) => key.startsWith('${gid}_'));
+    dState.errInfoMap.remove(gid);
+    dState.showKeyMap.remove(gid);
 
     dState.galleryTaskMap.remove(gid);
     dState.claimedImageFiles.remove(gid);
