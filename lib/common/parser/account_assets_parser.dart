@@ -18,6 +18,8 @@ class ExchangeGpAssets {
 
   bool get hasAny => gpBalance != null || creditsBalance != null;
 
+  bool get isComplete => gpBalance != null && creditsBalance != null;
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -63,12 +65,16 @@ final RegExp _kHathAvailableAfterPattern = RegExp(
   caseSensitive: false,
 );
 
+final RegExp _kValidGroupedNonNegativeInt = RegExp(
+  r'^(?:\d+|\d{1,3}(?:,\d{3})+)$',
+);
+
 int? _parseNonNegativeInt(String raw) {
-  final cleaned = raw.replaceAll(',', '').trim();
-  if (cleaned.isEmpty) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty || !_kValidGroupedNonNegativeInt.hasMatch(trimmed)) {
     return null;
   }
-  final parsed = int.tryParse(cleaned);
+  final parsed = int.tryParse(trimmed.replaceAll(',', ''));
   if (parsed == null || parsed < 0) {
     return null;
   }
@@ -88,12 +94,12 @@ bool _isUnauthenticatedOrChallengeHtml(String html) {
   return false;
 }
 
-/// Parses `https://e-hentai.org/exchange.php?t=gp` HTML and extracts
+/// Parses `https://e-hentai.org/exchange.php?t=gp` HTML and extracts both
 /// `Available: ([\d,]+) Credits` and `Available: ([\d,]+) kGP`
 /// (with `gpBalance = kGP * 1000`).
 ///
 /// Returns `null` when [html] is empty, unauthenticated, a Cloudflare
-/// challenge, or contains neither Credits nor GP balances.
+/// challenge, or missing/malformed in either expected balance field.
 ExchangeGpAssets? parseExchangeGpAssets(String html) {
   if (_isUnauthenticatedOrChallengeHtml(html)) {
     return null;
@@ -127,7 +133,7 @@ ExchangeGpAssets? parseExchangeGpAssets(String html) {
     }
   }
 
-  if (gp == null && credits == null) {
+  if (gp == null || credits == null) {
     return null;
   }
   return ExchangeGpAssets(gpBalance: gp, creditsBalance: credits);

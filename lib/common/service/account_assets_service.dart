@@ -7,7 +7,7 @@ import 'package:eros_fe/common/service/image_limit_service.dart';
 import 'package:eros_fe/models/user.dart';
 import 'package:eros_fe/network/request.dart';
 import 'package:eros_fe/store/hive/hive.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
@@ -22,6 +22,8 @@ class EhAccountAssets {
     this.creditsBalance,
     this.hathBalance,
     this.syncedAt,
+    this.exchangeSyncedAt,
+    this.hathSyncedAt,
   });
 
   factory EhAccountAssets.fromJson(Map<String, dynamic> json) {
@@ -29,16 +31,22 @@ class EhAccountAssets {
     final creditsRaw = json['creditsBalance'];
     final hathRaw = json['hathBalance'];
     final syncedRaw = json['syncedAtMs'];
+    final exchangeSyncedRaw = json['exchangeSyncedAtMs'];
+    final hathSyncedRaw = json['hathSyncedAtMs'];
 
     final gp = _strictNonNegativeInt(gpRaw);
     final credits = _strictNonNegativeInt(creditsRaw);
     final hath = _strictNonNegativeInt(hathRaw);
     final syncedMs = _strictNonNegativeInt(syncedRaw);
+    final exchangeSyncedMs = _strictNonNegativeInt(exchangeSyncedRaw);
+    final hathSyncedMs = _strictNonNegativeInt(hathSyncedRaw);
 
     if ((gpRaw != null && gp == null) ||
         (creditsRaw != null && credits == null) ||
         (hathRaw != null && hath == null) ||
-        (syncedRaw != null && syncedMs == null)) {
+        (syncedRaw != null && syncedMs == null) ||
+        (exchangeSyncedRaw != null && exchangeSyncedMs == null) ||
+        (hathSyncedRaw != null && hathSyncedMs == null)) {
       return const EhAccountAssets();
     }
 
@@ -48,6 +56,12 @@ class EhAccountAssets {
       hathBalance: hath,
       syncedAt: syncedMs != null && syncedMs > 0
           ? DateTime.fromMillisecondsSinceEpoch(syncedMs)
+          : null,
+      exchangeSyncedAt: exchangeSyncedMs != null && exchangeSyncedMs > 0
+          ? DateTime.fromMillisecondsSinceEpoch(exchangeSyncedMs)
+          : null,
+      hathSyncedAt: hathSyncedMs != null && hathSyncedMs > 0
+          ? DateTime.fromMillisecondsSinceEpoch(hathSyncedMs)
           : null,
     );
   }
@@ -78,6 +92,12 @@ class EhAccountAssets {
   /// Timestamp of the last successful sync for any asset source.
   final DateTime? syncedAt;
 
+  /// Timestamp of the last successful `/exchange.php?t=gp` sync.
+  final DateTime? exchangeSyncedAt;
+
+  /// Timestamp of the last successful `/hathperks.php` sync.
+  final DateTime? hathSyncedAt;
+
   int? get kGpBalance => gpBalance == null ? null : gpBalance! ~/ 1000;
 
   bool get hasAnyBalance =>
@@ -92,6 +112,10 @@ class EhAccountAssets {
     bool clearHath = false,
     DateTime? syncedAt,
     bool clearSyncedAt = false,
+    DateTime? exchangeSyncedAt,
+    bool clearExchangeSyncedAt = false,
+    DateTime? hathSyncedAt,
+    bool clearHathSyncedAt = false,
   }) => EhAccountAssets(
     gpBalance: clearGp ? null : (gpBalance ?? this.gpBalance),
     creditsBalance: clearCredits
@@ -99,6 +123,12 @@ class EhAccountAssets {
         : (creditsBalance ?? this.creditsBalance),
     hathBalance: clearHath ? null : (hathBalance ?? this.hathBalance),
     syncedAt: clearSyncedAt ? null : (syncedAt ?? this.syncedAt),
+    exchangeSyncedAt: clearExchangeSyncedAt
+        ? null
+        : (exchangeSyncedAt ?? this.exchangeSyncedAt),
+    hathSyncedAt: clearHathSyncedAt
+        ? null
+        : (hathSyncedAt ?? this.hathSyncedAt),
   );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -106,6 +136,10 @@ class EhAccountAssets {
     if (creditsBalance != null) 'creditsBalance': creditsBalance,
     if (hathBalance != null) 'hathBalance': hathBalance,
     if (syncedAt != null) 'syncedAtMs': syncedAt!.millisecondsSinceEpoch,
+    if (exchangeSyncedAt != null)
+      'exchangeSyncedAtMs': exchangeSyncedAt!.millisecondsSinceEpoch,
+    if (hathSyncedAt != null)
+      'hathSyncedAtMs': hathSyncedAt!.millisecondsSinceEpoch,
   };
 
   @override
@@ -115,11 +149,19 @@ class EhAccountAssets {
           gpBalance == other.gpBalance &&
           creditsBalance == other.creditsBalance &&
           hathBalance == other.hathBalance &&
-          syncedAt == other.syncedAt;
+          syncedAt == other.syncedAt &&
+          exchangeSyncedAt == other.exchangeSyncedAt &&
+          hathSyncedAt == other.hathSyncedAt;
 
   @override
-  int get hashCode =>
-      Object.hash(gpBalance, creditsBalance, hathBalance, syncedAt);
+  int get hashCode => Object.hash(
+    gpBalance,
+    creditsBalance,
+    hathBalance,
+    syncedAt,
+    exchangeSyncedAt,
+    hathSyncedAt,
+  );
 }
 
 @immutable
@@ -211,13 +253,20 @@ class HiveAccountAssetsStorage implements AccountAssetsStorage {
   }
 }
 
+class _PendingAssetsBrowserLaunch {
+  _PendingAssetsBrowserLaunch({required this.sessionEpoch});
+
+  final int sessionEpoch;
+  bool resumedBeforeFinish = false;
+}
+
 /// On-demand, concurrent, soft-throttled manager for E-Hentai account balances
 /// (GP, Credits from `/exchange.php?t=gp`, and Hath from `/hathperks.php`).
 ///
 /// Never initiates requests during app startup, gallery browsing, or Settings
 /// home; only runs when explicitly triggered by `AccountSessionPage` or
 /// `ImageLimitSheet`.
-class AccountAssetsService extends GetxService {
+class AccountAssetsService extends GetxService with WidgetsBindingObserver {
   AccountAssetsService({
     AccountExchangeRawFetcher? exchangeFetcher,
     AccountHathPerksRawFetcher? hathFetcher,
@@ -280,8 +329,58 @@ class AccountAssetsService extends GetxService {
   int _activeHathId = 0;
 
   Worker? _userWorker;
+  bool _observingLifecycle = false;
+
+  /// Preserved on the long-lived service so dismissing `ImageLimitSheet`
+  /// before returning from the external browser still refreshes GP / Credits.
+  bool pendingBrowserReturnRefresh = false;
+  int _browserLaunchSeq = 0;
+  final Map<int, _PendingAssetsBrowserLaunch> _pendingBrowserLaunches =
+      <int, _PendingAssetsBrowserLaunch>{};
 
   DateTime get now => _clock();
+
+  /// Registers an external browser launch tied to the current account epoch
+  /// and returns its monotonic token.
+  int beginBrowserReturnRefresh() {
+    _syncMemberEpochIfNeeded();
+    final token = ++_browserLaunchSeq;
+    _pendingBrowserLaunches[token] = _PendingAssetsBrowserLaunch(
+      sessionEpoch: _sessionEpoch,
+    );
+    return token;
+  }
+
+  /// Completes a browser launch identified by [token]. Stale tokens from a
+  /// previous account/session are ignored.
+  void finishBrowserReturnRefresh(int token, {required bool launched}) {
+    final entry = _pendingBrowserLaunches.remove(token);
+    if (entry == null || entry.sessionEpoch != _sessionEpoch) {
+      return;
+    }
+    if (!launched || !_syncMemberEpochIfNeeded()) {
+      return;
+    }
+    if (entry.sessionEpoch != _sessionEpoch) {
+      return;
+    }
+    if (entry.resumedBeforeFinish) {
+      unawaited(fetchExchangeOnly(refresh: true));
+      return;
+    }
+    pendingBrowserReturnRefresh = true;
+  }
+
+  /// Consumes and clears [pendingBrowserReturnRefresh], returning `true` if a
+  /// browser-return refresh was pending for the current account.
+  bool consumePendingBrowserReturnRefresh() {
+    if (!_syncMemberEpochIfNeeded() || !pendingBrowserReturnRefresh) {
+      pendingBrowserReturnRefresh = false;
+      return false;
+    }
+    pendingBrowserReturnRefresh = false;
+    return true;
+  }
 
   bool get isPartialFailure =>
       (exchangeFailed.value && !hathFailed.value) ||
@@ -341,13 +440,45 @@ class AccountAssetsService extends GetxService {
     _lastKnownMemberId = _currentMemberId();
     _restoreFromStorage();
     _attachUserWatcher();
+    try {
+      WidgetsBinding.instance.addObserver(this);
+      _observingLifecycle = true;
+    } on Object {
+      // Pure Dart unit tests without an initialized Flutter binding skip this.
+    }
   }
 
   @override
   void onClose() {
+    if (_observingLifecycle) {
+      _observingLifecycle = false;
+      try {
+        WidgetsBinding.instance.removeObserver(this);
+      } on Object {
+        // Ignore teardown races if binding is no longer available.
+      }
+    }
     _userWorker?.dispose();
     _userWorker = null;
     super.onClose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      return;
+    }
+    if (!_syncMemberEpochIfNeeded()) {
+      return;
+    }
+    for (final entry in _pendingBrowserLaunches.values) {
+      if (entry.sessionEpoch == _sessionEpoch) {
+        entry.resumedBeforeFinish = true;
+      }
+    }
+    if (consumePendingBrowserReturnRefresh()) {
+      unawaited(fetchExchangeOnly(refresh: true));
+    }
   }
 
   void _attachUserWatcher() {
@@ -370,14 +501,14 @@ class AccountAssetsService extends GetxService {
       return;
     }
     assets.value = cached.assets;
-    final syncedAt = cached.assets.syncedAt;
-    if (cached.assets.gpBalance != null ||
-        cached.assets.creditsBalance != null) {
-      _exchangeSyncedAt = syncedAt;
+    final hasExchange =
+        cached.assets.gpBalance != null && cached.assets.creditsBalance != null;
+    if (hasExchange) {
+      _exchangeSyncedAt = cached.assets.exchangeSyncedAt;
       exchangeFromCache.value = false;
     }
     if (cached.assets.hathBalance != null) {
-      _hathSyncedAt = syncedAt;
+      _hathSyncedAt = cached.assets.hathSyncedAt;
       hathFromCache.value = false;
     }
     _syncBalancesToImageLimit(cached.assets);
@@ -403,6 +534,8 @@ class AccountAssetsService extends GetxService {
     _inFlightHath = null;
     _activeExchangeId = 0;
     _activeHathId = 0;
+    pendingBrowserReturnRefresh = false;
+    _pendingBrowserLaunches.clear();
     assets.value = null;
     isLoadingExchange.value = false;
     isLoadingHath.value = false;
@@ -480,7 +613,7 @@ class AccountAssetsService extends GetxService {
     if (syncedAt == null || current == null) {
       return false;
     }
-    if (current.gpBalance == null && current.creditsBalance == null) {
+    if (current.gpBalance == null || current.creditsBalance == null) {
       return false;
     }
     if (exchangeFailed.value) {
@@ -547,8 +680,8 @@ class AccountAssetsService extends GetxService {
         return false;
       }
       final parsed = parseExchangeGpAssets(html);
-      if (parsed == null || !parsed.hasAny) {
-        throw StateError('Unable to parse exchange.php GP/Credits assets');
+      if (parsed == null || !parsed.isComplete) {
+        throw StateError('Unable to parse complete exchange.php GP/Credits assets');
       }
       final fetchedAt = _clock();
       final prev = assets.value ?? const EhAccountAssets();
@@ -556,6 +689,7 @@ class AccountAssetsService extends GetxService {
         gpBalance: parsed.gpBalance,
         creditsBalance: parsed.creditsBalance,
         syncedAt: fetchedAt,
+        exchangeSyncedAt: fetchedAt,
       );
       _exchangeSyncedAt = fetchedAt;
       exchangeFailed.value = false;
@@ -637,6 +771,7 @@ class AccountAssetsService extends GetxService {
       final next = prev.copyWith(
         hathBalance: hath,
         syncedAt: fetchedAt,
+        hathSyncedAt: fetchedAt,
       );
       _hathSyncedAt = fetchedAt;
       hathFailed.value = false;

@@ -8799,10 +8799,10 @@ class L10n {
     );
   }
 
-  /// `Check in`
+  /// `Not checked in`
   String get daily_reward_badge_pending {
     return Intl.message(
-      'Check in',
+      'Not checked in',
       name: 'daily_reward_badge_pending',
       desc: '',
       args: [],

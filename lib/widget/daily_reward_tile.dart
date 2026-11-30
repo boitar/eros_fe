@@ -246,25 +246,35 @@ class _DailyRewardTileState extends State<DailyRewardTile> {
             ),
             Padding(
               padding: const EdgeInsetsDirectional.only(end: 10),
-              child: GestureDetector(
-                key: const ValueKey<String>('daily-reward-switch-hit-area'),
-                excludeFromSemantics: true,
-                behavior: HitTestBehavior.opaque,
+              child: Semantics(
+                container: true,
+                label: l10n.daily_reward,
+                toggled: enabled,
                 onTap: () {
                   setting.autoClaimDawn = !enabled;
                 },
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minWidth: 44,
-                    minHeight: 44,
-                  ),
-                  child: Center(
-                    child: CupertinoSwitch(
-                      key: const ValueKey<String>('daily-reward-switch'),
-                      value: enabled,
-                      onChanged: (bool val) {
-                        setting.autoClaimDawn = val;
-                      },
+                child: GestureDetector(
+                  key: const ValueKey<String>('daily-reward-switch-hit-area'),
+                  excludeFromSemantics: true,
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    setting.autoClaimDawn = !enabled;
+                  },
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minWidth: 44,
+                      minHeight: 44,
+                    ),
+                    child: Center(
+                      child: ExcludeSemantics(
+                        child: CupertinoSwitch(
+                          key: const ValueKey<String>('daily-reward-switch'),
+                          value: enabled,
+                          onChanged: (bool val) {
+                            setting.autoClaimDawn = val;
+                          },
+                        ),
+                      ),
                     ),
                   ),
                 ),

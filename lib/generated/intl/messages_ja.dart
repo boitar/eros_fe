@@ -383,8 +383,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "custom_width": MessageLookupByLibrary.simpleMessage("カスタム幅"),
     "daily_reward": MessageLookupByLibrary.simpleMessage("デイリーログイン報酬"),
     "daily_reward_badge_checking": MessageLookupByLibrary.simpleMessage("確認中"),
-    "daily_reward_badge_claimed": MessageLookupByLibrary.simpleMessage("デイリー済"),
-    "daily_reward_badge_pending": MessageLookupByLibrary.simpleMessage("デイリー未"),
+    "daily_reward_badge_claimed": MessageLookupByLibrary.simpleMessage("受取済"),
+    "daily_reward_badge_pending": MessageLookupByLibrary.simpleMessage("未受取"),
     "daily_reward_banner_title": MessageLookupByLibrary.simpleMessage(
       "本日のログイン報酬を受け取りました",
     ),

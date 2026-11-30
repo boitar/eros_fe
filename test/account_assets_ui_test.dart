@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
 import 'package:eros_fe/common/controller/tag_trans_controller.dart';
 import 'package:eros_fe/common/controller/user_controller.dart';
@@ -284,6 +286,7 @@ void main() {
         clock: () => now,
         memberIdProvider: () => '10001',
       )..onInit();
+      addTearDown(assetsSvc.onClose);
 
       final limitSvc = ImageLimitService(
         fetcher: ({bool refresh = false}) async =>
@@ -454,6 +457,7 @@ void main() {
         memberIdProvider: () => '10001',
         imageLimitService: limitSvc,
       )..onInit();
+      addTearDown(assetsSvc.onClose);
 
       await tester.pumpWidget(
         _wrapApp(
@@ -480,6 +484,122 @@ void main() {
       expect(find.text('148,000 GP'), findsOneWidget);
       expect(find.text('32,480'), findsOneWidget);
       expect(find.text('—'), findsNothing);
+    });
+
+    testWidgets('browser-return asset refresh still fires after sheet unmount, handles early resume, and cancels on account switch', (tester) async {
+      int exCalls = 0;
+      String activeMember = '10001';
+      final now = DateTime.utc(2026, 11, 30, 10, 0);
+      Completer<bool>? pendingLaunch;
+
+      final limitSvc = ImageLimitService(
+        fetcher: ({bool refresh = false}) async => const EhHome(
+          currentLimit: 4350,
+          totLimit: 5000,
+          resetCost: 8700,
+        ),
+        storage: _MemoryQuotaStorage(),
+        clock: () => now,
+        memberIdProvider: () => activeMember,
+      )..onInit();
+      addTearDown(limitSvc.onClose);
+      await limitSvc.fetch();
+
+      final assetsSvc = AccountAssetsService(
+        exchangeFetcher: () async {
+          exCalls++;
+          return exCalls == 1
+              ? _kExchangeSampleHtml
+              : '''
+<!DOCTYPE html>
+<html><body><div class="stuffbox">
+  <div>Available: 40,000 Credits</div>
+  <div>Available: 200 kGP</div>
+</div></body></html>
+''';
+        },
+        hathFetcher: () async => _kHathSampleHtml,
+        storage: _MemoryAssetsStorage(),
+        clock: () => now,
+        memberIdProvider: () => activeMember,
+        imageLimitService: limitSvc,
+      )..onInit();
+      addTearDown(assetsSvc.onClose);
+
+      await tester.pumpWidget(
+        _wrapApp(
+          Center(
+            child: Builder(
+              builder: (context) => CupertinoButton(
+                child: const Text('open'),
+                onPressed: () => showImageLimitSheet(
+                  context,
+                  service: limitSvc,
+                  assetsService: assetsSvc,
+                  urlLauncher: (_) {
+                    final launch = pendingLaunch;
+                    if (launch != null) {
+                      return launch.future;
+                    }
+                    return Future<bool>.value(true);
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // 1) Open sheet, launch browser, dismiss sheet BEFORE resume -> resume still refreshes assets!
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(exCalls, 1);
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('image-limit-browser-reset-button')),
+      );
+      await tester.pumpAndSettle();
+
+      // Dismiss sheet completely before AppLifecycleState.resumed fires.
+      Navigator.of(
+        tester.element(find.byKey(const ValueKey<String>('image-limit-sheet'))),
+      ).pop();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey<String>('image-limit-sheet')), findsNothing);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(exCalls, 2);
+      expect(assetsSvc.assets.value?.gpBalance, 200000);
+      expect(limitSvc.gpBalance.value, 200000);
+
+      // 2) Early resume arriving BEFORE urlLauncher Future completes still refreshes on success.
+      pendingLaunch = Completer<bool>();
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('image-limit-browser-reset-button')),
+      );
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(exCalls, 2);
+      pendingLaunch.complete(true);
+      await tester.pumpAndSettle();
+      expect(exCalls, 3);
+      pendingLaunch = null;
+
+      // 3) Pending browser-return refresh is cleared on account switch and does NOT fire for new member.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('image-limit-browser-reset-button')),
+      );
+      await tester.pumpAndSettle();
+      activeMember = '20002';
+      await assetsSvc.handleAccountChanged('20002');
+      await limitSvc.handleAccountChanged('20002');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(exCalls, 3);
     });
   });
 
@@ -562,10 +682,10 @@ void main() {
       const cases = <(Locale, String, String)>[
         (Locale('zh', 'CN'), '已签', '待签'),
         (Locale('zh', 'TW'), '已簽', '待簽'),
-        (Locale('en'), 'Checked in', 'Check in'),
-        (Locale('ja'), 'デイリー済', 'デイリー未'),
+        (Locale('en'), 'Checked in', 'Not checked in'),
+        (Locale('ja'), '受取済', '未受取'),
         (Locale('ko', 'KR'), '출석함', '미출석'),
-        (Locale('ru'), 'Отмечено', 'Отметиться'),
+        (Locale('ru'), 'Получено', 'Не получено'),
       ];
 
       for (final (locale, claimedLabel, pendingLabel) in cases) {
@@ -629,70 +749,95 @@ void main() {
         bannerQueue: queue,
       )..onInit();
 
-      await tester.pumpWidget(
-        _wrapApp(
-          DailyRewardTile(service: dawnSvc, settingService: settings),
-        ),
-      );
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          _wrapApp(
+            DailyRewardTile(service: dawnSvc, settingService: settings),
+          ),
+        );
 
-      // Uses vector EhSvgIcon (sunrise), never Unicode symbols.
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey<String>('daily-reward-tile')),
-          matching: find.byType(EhSvgIcon),
-        ),
-        findsOneWidget,
-      );
+        // Uses vector EhSvgIcon (sunrise), never Unicode symbols.
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('daily-reward-tile')),
+            matching: find.byType(EhSvgIcon),
+          ),
+          findsOneWidget,
+        );
 
-      // Minimum row height >= 52pt and switch hit area >= 44×44pt.
-      final tileRect = tester.getRect(
-        find.byKey(const ValueKey<String>('daily-reward-tile')),
-      );
-      expect(tileRect.height, greaterThanOrEqualTo(52));
+        // Minimum row height >= 52pt and switch hit area >= 44×44pt.
+        final tileRect = tester.getRect(
+          find.byKey(const ValueKey<String>('daily-reward-tile')),
+        );
+        expect(tileRect.height, greaterThanOrEqualTo(52));
 
-      final switchHitRect = tester.getRect(
-        find.byKey(const ValueKey<String>('daily-reward-switch-hit-area')),
-      );
-      expect(switchHitRect.width, greaterThanOrEqualTo(44));
-      expect(switchHitRect.height, greaterThanOrEqualTo(44));
+        final switchHitFinder = find.byKey(
+          const ValueKey<String>('daily-reward-switch-hit-area'),
+        );
+        final switchHitRect = tester.getRect(switchHitFinder);
+        expect(switchHitRect.width, greaterThanOrEqualTo(44));
+        expect(switchHitRect.height, greaterThanOrEqualTo(44));
 
-      final rowActionRect = tester.getRect(
-        find.byKey(const ValueKey<String>('daily-reward-row-action')),
-      );
-      expect(rowActionRect.right, lessThanOrEqualTo(switchHitRect.left));
+        // Switch exposes explicit localized label & toggled state for screen readers.
+        expect(
+          tester.getSemantics(switchHitFinder),
+          matchesSemantics(
+            label: '每日登录奖励',
+            hasToggledState: true,
+            isToggled: true,
+            hasTapAction: true,
+          ),
+        );
 
-      // Tapping switch hit area toggles autoClaimDawn WITHOUT triggering manual check.
-      await tester.tap(
-        find.byKey(const ValueKey<String>('daily-reward-switch-hit-area')),
-      );
-      await tester.pump();
-      expect(settings.autoClaimDawn, isFalse);
-      expect(checkCalls, 0);
+        final rowActionRect = tester.getRect(
+          find.byKey(const ValueKey<String>('daily-reward-row-action')),
+        );
+        expect(rowActionRect.right, lessThanOrEqualTo(switchHitRect.left));
 
-      // Re-enable switch -> back to pending (not triggering because StubSettings isn't wired to Dawn worker when enabledProvider is passed).
-      await tester.tap(
-        find.byKey(const ValueKey<String>('daily-reward-switch')),
-      );
-      await tester.pump();
-      expect(settings.autoClaimDawn, isTrue);
-      expect(checkCalls, 0);
+        // Tapping switch hit area toggles autoClaimDawn WITHOUT triggering manual check.
+        await tester.tap(switchHitFinder);
+        await tester.pump();
+        expect(settings.autoClaimDawn, isFalse);
+        expect(checkCalls, 0);
 
-      // Tapping left row body in pending state triggers checkAndClaim(force: true) & enqueues banner!
-      await tester.tap(
-        find.byKey(const ValueKey<String>('daily-reward-row-action')),
-      );
-      await tester.pumpAndSettle();
-      expect(checkCalls, 1);
-      expect(dawnSvc.currentDayStatus(), DawnDayStatus.claimed);
-      expect(queue.active.value, isNotNull);
-      expect(find.textContaining('+30 EXP · +372 Credits'), findsOneWidget);
+        expect(
+          tester.getSemantics(switchHitFinder),
+          matchesSemantics(
+            label: '每日登录奖励',
+            hasToggledState: true,
+            isToggled: false,
+            hasTapAction: true,
+          ),
+        );
 
-      // Tapping left row body again while already claimed does NOT re-request.
-      await tester.tap(
-        find.byKey(const ValueKey<String>('daily-reward-row-action')),
-      );
-      await tester.pumpAndSettle();
-      expect(checkCalls, 1);
+        // Re-enable switch -> back to pending (not triggering because StubSettings isn't wired to Dawn worker when enabledProvider is passed).
+        await tester.tap(
+          find.byKey(const ValueKey<String>('daily-reward-switch')),
+        );
+        await tester.pump();
+        expect(settings.autoClaimDawn, isTrue);
+        expect(checkCalls, 0);
+
+        // Tapping left row body in pending state triggers checkAndClaim(force: true) & enqueues banner!
+        await tester.tap(
+          find.byKey(const ValueKey<String>('daily-reward-row-action')),
+        );
+        await tester.pumpAndSettle();
+        expect(checkCalls, 1);
+        expect(dawnSvc.currentDayStatus(), DawnDayStatus.claimed);
+        expect(queue.active.value, isNotNull);
+        expect(find.textContaining('+30 EXP · +372 Credits'), findsOneWidget);
+
+        // Tapping left row body again while already claimed does NOT re-request.
+        await tester.tap(
+          find.byKey(const ValueKey<String>('daily-reward-row-action')),
+        );
+        await tester.pumpAndSettle();
+        expect(checkCalls, 1);
+      } finally {
+        semantics.dispose();
+      }
     });
   });
 
@@ -739,6 +884,7 @@ void main() {
         memberIdProvider: () => '10001',
         imageLimitService: limitSvc,
       )..onInit();
+      addTearDown(assetsSvc.onClose);
 
       final dawnSvc = DawnRewardService(
         newsFetcher: () async => _kDawnClaimHtml,
@@ -931,6 +1077,7 @@ void main() {
         memberIdProvider: () => '10001',
         imageLimitService: limitSvc,
       )..onInit();
+      addTearDown(assetsSvc.onClose);
 
       await tester.pumpWidget(
         _wrapApp(

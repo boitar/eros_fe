@@ -439,7 +439,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Checked in",
     ),
     "daily_reward_badge_pending": MessageLookupByLibrary.simpleMessage(
-      "Check in",
+      "Not checked in",
     ),
     "daily_reward_banner_title": MessageLookupByLibrary.simpleMessage(
       "Daily Login Reward Claimed",

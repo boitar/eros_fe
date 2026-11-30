@@ -1004,7 +1004,7 @@
   "daily_reward_off": "Off",
   "daily_reward_banner_title": "Daily Login Reward Claimed",
   "daily_reward_badge_claimed": "Checked in",
-  "daily_reward_badge_pending": "Check in",
+  "daily_reward_badge_pending": "Not checked in",
   "daily_reward_badge_checking": "Checking…",
   "daily_reward_checking": "Checking today's check-in…",
   "daily_reward_pending_tap": "Auto-claims after {time} · Tap to check now",

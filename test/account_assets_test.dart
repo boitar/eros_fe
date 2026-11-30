@@ -202,10 +202,46 @@ void main() {
       expect(zero!.creditsBalance, 0);
       expect(zero.gpBalance, 0);
 
-      // Rejects login pages, Cloudflare challenges, and empty/malformed HTML.
+      // Rejects login pages, Cloudflare challenges, partial/negative values, and empty/malformed HTML.
       expect(parseExchangeGpAssets(_kLoginRequiredHtml), isNull);
       expect(
         parseExchangeGpAssets('<html><body>Just a moment...</body></html>'),
+        isNull,
+      );
+      expect(
+        parseExchangeGpAssets(
+          '<html><body><div>Available: 32,480 Credits</div><div>Available: -50 kGP</div></body></html>',
+        ),
+        isNull,
+      );
+      expect(
+        parseExchangeGpAssets(
+          '<html><body><div>Available: ??? Credits</div><div>Available: 148 kGP</div></body></html>',
+        ),
+        isNull,
+      );
+      expect(
+        parseExchangeGpAssets(
+          '<html><body><div>Available: 32,480 Credits</div></body></html>',
+        ),
+        isNull,
+      );
+      expect(
+        parseExchangeGpAssets(
+          '<html><body><div>Available: 32,480 Credits</div><div>Available: 1,,2 kGP</div></body></html>',
+        ),
+        isNull,
+      );
+      expect(
+        parseExchangeGpAssets(
+          '<html><body><div>Available: 12,34 Credits</div><div>Available: 148 kGP</div></body></html>',
+        ),
+        isNull,
+      );
+      expect(
+        parseExchangeGpAssets(
+          '<html><body><div>Available: 32,480 Credits</div><div>Available: 1,234, kGP</div></body></html>',
+        ),
         isNull,
       );
       expect(parseExchangeGpAssets(''), isNull);
@@ -228,8 +264,20 @@ void main() {
         42,
       );
 
-      // Perk cost rows alone must NEVER be mistaken for user balance.
+      // Perk cost rows alone and malformed digit groupings must NEVER be accepted.
       expect(parseHathPerksBalance(_kHathPerksTableOnlyHtml), isNull);
+      expect(
+        parseHathPerksBalance(
+          '<html><body><div class="stuffbox"><p>You currently have 1,,2 Hath.</p></div></body></html>',
+        ),
+        isNull,
+      );
+      expect(
+        parseHathPerksBalance(
+          '<html><body><div class="stuffbox"><p>You currently have 12,34 Hath.</p></div></body></html>',
+        ),
+        isNull,
+      );
       expect(parseHathPerksBalance(_kLoginRequiredHtml), isNull);
       expect(
         parseHathPerksBalance('<html><body>cf-browser-verification</body></html>'),
@@ -527,6 +575,140 @@ void main() {
       expect(imageLimitSvc.gpBalance.value, 0);
       expect(imageLimitSvc.creditsBalance.value, 0);
       expect(imageLimitSvc.phase.value, ImageLimitResetPhase.insufficient);
+    });
+
+    test('persists exchange and Hath freshness separately across restart so exchange-only refresh never throttles stale Hath', () async {
+      DateTime now = DateTime.utc(2026, 11, 30, 10, 0, 0);
+      String? persistedJson;
+      final storage = _MemoryAssetsStorage();
+
+      final firstService = AccountAssetsService(
+        exchangeFetcher: () async => _kExchangeNormalHtml,
+        hathFetcher: () async => _kHathPerksNormalHtml,
+        storage: storage,
+        clock: () => now,
+        memberIdProvider: () => 'member_1',
+      )..onInit();
+      addTearDown(firstService.onClose);
+
+      // T0: initial fetchAll populates both exchange and Hath at 10:00.
+      await firstService.fetchAll();
+      expect(storage.entry?.assets.exchangeSyncedAt, now);
+      expect(storage.entry?.assets.hathSyncedAt, now);
+
+      // T0 + 10m: exchange-only refresh updates exchangeSyncedAt to 10:10
+      // while leaving hathSyncedAt at 10:00.
+      now = now.add(const Duration(minutes: 10));
+      await firstService.fetchExchangeOnly();
+      expect(storage.entry?.assets.exchangeSyncedAt, now);
+      expect(
+        storage.entry?.assets.hathSyncedAt,
+        DateTime.utc(2026, 11, 30, 10, 0, 0),
+      );
+
+      // Simulate full JSON persistence round-trip across app restart.
+      persistedJson = storage.entry!.toJson().toString();
+      expect(persistedJson, isNotEmpty);
+      final restartedStorage = _MemoryAssetsStorage()
+        ..entry = AccountAssetsCacheEntry.fromJson(storage.entry!.toJson());
+
+      int exCallsAfterRestart = 0;
+      int hathCallsAfterRestart = 0;
+      now = now.add(const Duration(seconds: 30)); // 10:10:30 (exchange 30s old, Hath 10m30s old)
+      final restartedService = AccountAssetsService(
+        exchangeFetcher: () async {
+          exCallsAfterRestart++;
+          return _kExchangeLargeHtml;
+        },
+        hathFetcher: () async {
+          hathCallsAfterRestart++;
+          return _kHathPerksLargeHtml;
+        },
+        storage: restartedStorage,
+        clock: () => now,
+        memberIdProvider: () => 'member_1',
+      )..onInit();
+      addTearDown(restartedService.onClose);
+
+      await restartedService.fetchAll();
+      expect(exCallsAfterRestart, 0);
+      expect(hathCallsAfterRestart, 1);
+      expect(restartedService.assets.value?.gpBalance, 148000);
+      expect(restartedService.assets.value?.hathBalance, 1842);
+
+      // Legacy cache with only shared syncedAt (missing source-specific timestamps)
+      // displays cached balances immediately but refreshes both sources rather than throttling.
+      final legacyStorage = _MemoryAssetsStorage()
+        ..entry = AccountAssetsCacheEntry(
+          memberId: 'member_1',
+          assets: EhAccountAssets(
+            gpBalance: 148000,
+            creditsBalance: 32480,
+            hathBalance: 124,
+            syncedAt: now.subtract(const Duration(seconds: 10)),
+          ),
+        );
+      int legacyExCalls = 0;
+      int legacyHathCalls = 0;
+      final legacyService = AccountAssetsService(
+        exchangeFetcher: () async {
+          legacyExCalls++;
+          return _kExchangeLargeHtml;
+        },
+        hathFetcher: () async {
+          legacyHathCalls++;
+          return _kHathPerksLargeHtml;
+        },
+        storage: legacyStorage,
+        clock: () => now,
+        memberIdProvider: () => 'member_1',
+      )..onInit();
+      addTearDown(legacyService.onClose);
+
+      expect(legacyService.assets.value?.gpBalance, 148000);
+      expect(legacyService.assets.value?.hathBalance, 124);
+      await legacyService.fetchAll();
+      expect(legacyExCalls, 1);
+      expect(legacyHathCalls, 1);
+      expect(legacyService.assets.value?.gpBalance, 12480000);
+      expect(legacyService.assets.value?.hathBalance, 1842);
+    });
+
+    test('partial or negative exchange HTML fails cleanly instead of presenting stale GP as current', () async {
+      DateTime now = DateTime.utc(2026, 11, 30, 10, 0, 0);
+      String exchangeHtml = _kExchangeNormalHtml;
+      final storage = _MemoryAssetsStorage();
+
+      final service = AccountAssetsService(
+        exchangeFetcher: () async => exchangeHtml,
+        hathFetcher: () async => _kHathPerksNormalHtml,
+        storage: storage,
+        clock: () => now,
+        memberIdProvider: () => 'member_1',
+      )..onInit();
+      addTearDown(service.onClose);
+
+      await service.fetchAll();
+      final initialSyncedAt = service.assets.value!.exchangeSyncedAt;
+      expect(service.assets.value?.gpBalance, 148000);
+      expect(service.assets.value?.creditsBalance, 32480);
+
+      // Next refresh returns valid Credits alongside negative/malformed kGP.
+      exchangeHtml = '''
+<!DOCTYPE html>
+<html><body><div class="stuffbox">
+  <div>Available: 99,999 Credits</div>
+  <div>Available: -12 kGP</div>
+</div></body></html>
+''';
+      now = now.add(const Duration(minutes: 5));
+      await service.fetchExchangeOnly(refresh: true);
+
+      expect(service.exchangeFailed.value, isTrue);
+      expect(service.exchangeFromCache.value, isTrue);
+      expect(service.assets.value?.gpBalance, 148000);
+      expect(service.assets.value?.creditsBalance, 32480);
+      expect(service.assets.value?.exchangeSyncedAt, initialSyncedAt);
     });
   });
 }

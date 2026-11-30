@@ -212,7 +212,7 @@ class DailyRewardBadge extends StatelessWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(
               minHeight: 22,
-              maxWidth: 132,
+              maxWidth: 156,
             ),
             child: DecoratedBox(
               key: const ValueKey<String>('daily-reward-badge'),

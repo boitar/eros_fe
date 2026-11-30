@@ -443,10 +443,10 @@ class MessageLookup extends MessageLookupByLibrary {
       "Проверка…",
     ),
     "daily_reward_badge_claimed": MessageLookupByLibrary.simpleMessage(
-      "Отмечено",
+      "Получено",
     ),
     "daily_reward_badge_pending": MessageLookupByLibrary.simpleMessage(
-      "Отметиться",
+      "Не получено",
     ),
     "daily_reward_banner_title": MessageLookupByLibrary.simpleMessage(
       "Ежедневная награда получена",

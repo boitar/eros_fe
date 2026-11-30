@@ -56,6 +56,8 @@ Future<void> showImageLimitSheet(
                 ? AccountAssetsService.ensure()
                 : null));
   if (resolvedAssetsSvc != null) {
+    final didAssetsBrowserReturn =
+        resolvedAssetsSvc.consumePendingBrowserReturnRefresh();
     final cachedAssets = resolvedAssetsSvc.assets.value;
     if (cachedAssets != null) {
       svc.applyAccountBalances(
@@ -65,7 +67,9 @@ Future<void> showImageLimitSheet(
     }
     if (isLoggedIn) {
       unawaited(
-        resolvedAssetsSvc.fetchExchangeOnly(refresh: didBrowserReturn),
+        resolvedAssetsSvc.fetchExchangeOnly(
+          refresh: didBrowserReturn || didAssetsBrowserReturn,
+        ),
       );
     }
   }
@@ -110,34 +114,9 @@ class _ImageLimitSheetBody extends StatefulWidget {
   State<_ImageLimitSheetBody> createState() => _ImageLimitSheetBodyState();
 }
 
-class _ImageLimitSheetBodyState extends State<_ImageLimitSheetBody>
-    with WidgetsBindingObserver {
+class _ImageLimitSheetBodyState extends State<_ImageLimitSheetBody> {
   bool _reloadedAfterDone = false;
   bool _browserLaunchFailed = false;
-  bool _refreshAssetsOnResume = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _refreshAssetsOnResume) {
-      _refreshAssetsOnResume = false;
-      final assetsSvc = widget.assetsService;
-      if (assetsSvc != null) {
-        unawaited(assetsSvc.fetchExchangeOnly(refresh: true));
-      }
-    }
-  }
 
   String? _formatSyncedAt(BuildContext context, DateTime? syncedAt) {
     if (syncedAt == null) {
@@ -184,18 +163,22 @@ class _ImageLimitSheetBodyState extends State<_ImageLimitSheetBody>
       setState(() => _browserLaunchFailed = false);
     }
     final launchToken = widget.service.beginBrowserResetLaunch();
-    _refreshAssetsOnResume = true;
+    final assetsLaunchToken =
+        widget.assetsService?.beginBrowserReturnRefresh();
     bool launched = false;
     try {
       launched = await widget.urlLauncher(kEhHomePageUrl);
     } on Object {
       launched = false;
     }
-    // Complete on the long-lived service even if this sheet State unmounted or
+    // Complete on the long-lived services even if this sheet State unmounted or
     // the app already resumed while the launcher Future was pending.
     widget.service.finishBrowserResetLaunch(launchToken, launched: launched);
-    if (!launched) {
-      _refreshAssetsOnResume = false;
+    if (assetsLaunchToken != null) {
+      widget.assetsService?.finishBrowserReturnRefresh(
+        assetsLaunchToken,
+        launched: launched,
+      );
     }
     if (!launched && mounted) {
       setState(() => _browserLaunchFailed = true);
