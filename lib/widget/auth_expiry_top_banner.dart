@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
+import 'package:eros_fe/common/controller/update_controller.dart';
 import 'package:eros_fe/common/controller/user_controller.dart';
 import 'package:eros_fe/common/service/auth_session_service.dart';
 import 'package:eros_fe/common/service/dawn_reward_service.dart';
@@ -11,6 +12,7 @@ import 'package:eros_fe/pages/login/widget/login_material_chrome.dart';
 import 'package:eros_fe/pages/setting/account_session_page.dart';
 import 'package:eros_fe/pages/tab/controller/setting_controller.dart';
 import 'package:eros_fe/widget/top_banner_queue.dart';
+import 'package:eros_fe/widget/update_release_sheet.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:get/get.dart';
 
@@ -18,20 +20,27 @@ import 'package:get/get.dart';
 ///
 /// 通过共享 [TopBannerQueue] 串行调度：
 /// - 登录态临期 / 超期提醒（冷启动与回到前台检查，停留 7 秒，支持上滑或点 `×` 24h 冷却）；
-/// - 每日登录奖励（Dawn of a New Day）到账提醒（停留 4 秒，无 `×`，上滑或点按即收起）。
+/// - 每日登录奖励（Dawn of a New Day）到账提醒（停留 4 秒，无 `×`，上滑或点按即收起）；
+/// - 新版本更新轻浮条（冷启动静默检查 `boitar/eros_fe`，停留 6 秒，点击开 `UpdateReleaseSheet`，上滑/自动隐藏 24h 静默）。
 class AuthExpiryTopBannerHost extends StatefulWidget {
   const AuthExpiryTopBannerHost({
     super.key,
     required this.child,
     this.launchDelay = const Duration(milliseconds: 900),
+    this.updateCheckDelay = const Duration(milliseconds: 1400),
     this.autoHideDuration = const Duration(seconds: 7),
+    this.enableAutoUpdateCheck = true,
     this.queue,
+    this.updateController,
   });
 
   final Widget child;
   final Duration launchDelay;
+  final Duration updateCheckDelay;
   final Duration autoHideDuration;
+  final bool enableAutoUpdateCheck;
   final TopBannerQueue? queue;
+  final UpdateController? updateController;
 
   @override
   State<AuthExpiryTopBannerHost> createState() =>
@@ -41,6 +50,7 @@ class AuthExpiryTopBannerHost extends StatefulWidget {
 class _AuthExpiryTopBannerHostState extends State<AuthExpiryTopBannerHost>
     with WidgetsBindingObserver {
   Timer? _launchTimer;
+  Timer? _updateTimer;
 
   TopBannerQueue get _queue => widget.queue ?? TopBannerQueue.ensure();
 
@@ -49,6 +59,12 @@ class _AuthExpiryTopBannerHostState extends State<AuthExpiryTopBannerHost>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _scheduleCheck(widget.launchDelay);
+    if (widget.enableAutoUpdateCheck) {
+      _updateTimer = Timer(
+        widget.updateCheckDelay,
+        () => unawaited(_checkAndEnqueueAppUpdate()),
+      );
+    }
   }
 
   @override
@@ -110,6 +126,62 @@ class _AuthExpiryTopBannerHostState extends State<AuthExpiryTopBannerHost>
     }
   }
 
+  Future<void> _checkAndEnqueueAppUpdate() async {
+    if (!mounted) {
+      return;
+    }
+    final updateCtrl = widget.updateController ??
+        (Get.isRegistered<UpdateController>()
+            ? Get.find<UpdateController>()
+            : null);
+    if (updateCtrl == null) {
+      return;
+    }
+    final state = await updateCtrl.checkUpdate(silent: true);
+    if (!mounted ||
+        state != UpdateCheckState.updateAvailable ||
+        !updateCtrl.shouldShowTopBanner()) {
+      return;
+    }
+    final release = updateCtrl.latestRelease.value;
+    if (release == null) {
+      return;
+    }
+    final tag = release.tagName;
+    _queue.enqueueAppUpdate(
+      release,
+      shouldDisplay: () =>
+          mounted &&
+          updateCtrl.hasUnignoredUpdate &&
+          updateCtrl.latestRelease.value?.tagName == tag &&
+          updateCtrl.shouldShowTopBanner(),
+      onShown: () => updateCtrl.markBannerShownInSession(tag),
+      onDismissed: ({required bool userDismissed, required bool openedDetails}) {
+        if (!openedDetails) {
+          // Scheme A: both swipe-up dismissal and auto-hide silence the same
+          // release tag for 24h without permanently ignoring the version.
+          updateCtrl.silenceBannerForCooldown(tag);
+        }
+      },
+      onOpenDetails: () {
+        // If the user tapped the banner mid-exit during auto-hide, undo any
+        // 24-hour silence that auto-hide just wrote for this same tag.
+        updateCtrl.clearBannerCooldownForTag(tag);
+        updateCtrl.markBannerShownInSession(tag);
+        if (!mounted) {
+          return;
+        }
+        unawaited(
+          showUpdateReleaseSheet(
+            context,
+            release: release,
+            controller: updateCtrl,
+          ),
+        );
+      },
+    );
+  }
+
   void _openAccountCenter(TopBannerDismissFn dismiss) {
     unawaited(dismiss(userDismissed: false));
     if (usesDesktopSettingPanes && Get.isRegistered<LayoutServices>()) {
@@ -137,6 +209,7 @@ class _AuthExpiryTopBannerHostState extends State<AuthExpiryTopBannerHost>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _launchTimer?.cancel();
+    _updateTimer?.cancel();
     super.dispose();
   }
 

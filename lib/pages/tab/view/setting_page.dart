@@ -3,6 +3,7 @@ import 'package:eros_fe/adaptive/native_single_bar_edge.dart';
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
 import 'package:eros_fe/adaptive/tab_navigation.dart';
 import 'package:eros_fe/common/controller/user_controller.dart';
+import 'package:eros_fe/common/model/app_version_info.dart';
 import 'package:eros_fe/common/service/auth_session_service.dart';
 import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/common/service/layout_service.dart';
@@ -18,6 +19,7 @@ import 'package:eros_fe/pages/setting/layout_setting_page.dart';
 import 'package:eros_fe/pages/setting/read_setting_page.dart';
 import 'package:eros_fe/pages/tab/controller/setting_controller.dart';
 import 'package:eros_fe/utils/liquid_glass.dart';
+import 'package:eros_fe/widget/app_update_badge.dart';
 import 'package:eros_fe/widget/canvas_grain.dart';
 import 'package:eros_fe/widget/daily_reward_badge.dart';
 import 'package:eros_fe/widget/desktop_browse_style.dart';
@@ -202,7 +204,12 @@ class SettingTab extends GetView<SettingViewController> {
                                   icon: CupertinoIcons.info_circle,
                                   title: l10n.about,
                                   route: EHRoutes.about,
-                                  staticValue: Global.packageInfo.version,
+                                  valueWidget: const AppSettingVersionStatus(),
+                                  observeUpdateStatus: true,
+                                  semanticValue: () =>
+                                      AppSettingVersionStatus.semanticValue(
+                                        context,
+                                      ),
                                 ),
                               ],
                             ),
@@ -353,6 +360,9 @@ class _SettingLink extends StatelessWidget {
     required this.route,
     this.value,
     this.staticValue,
+    this.valueWidget,
+    this.semanticValue,
+    this.observeUpdateStatus = false,
   });
 
   final IconData icon;
@@ -362,8 +372,19 @@ class _SettingLink extends StatelessWidget {
   /// Read inside an [Obx], so the row follows the setting.
   final String? Function()? value;
 
-  /// A value that never changes, such as the app version: no [Obx] needed.
+  /// A value that never changes, such as a static label: no [Obx] needed.
   final String? staticValue;
+
+  /// Custom reactive value widget (e.g. version + update badge) placed in
+  /// `additionalInfo` on Apple platforms and `subtitle` on Android.
+  final Widget? valueWidget;
+
+  /// Screen-reader value summary paired with [valueWidget].
+  final String? Function()? semanticValue;
+
+  /// Whether this row should reactively rebuild semantics when
+  /// [UpdateController] state changes.
+  final bool observeUpdateStatus;
 
   @override
   Widget build(BuildContext context) {
@@ -372,11 +393,13 @@ class _SettingLink extends StatelessWidget {
         ? MergeSemantics(
             child: Semantics(
               button: true,
+              value: semanticValue?.call() ?? current,
               child: AndroidSettingTile(
+                key: ValueKey<String>('setting-link-$route'),
                 icon: icon,
                 title: Text(title),
-                subtitle:
-                    current == null || current.isEmpty ? null : Text(current),
+                subtitle: valueWidget ??
+                    (current == null || current.isEmpty ? null : Text(current)),
                 onTap: () => controller.open(route),
               ),
             ),
@@ -391,6 +414,7 @@ class _SettingLink extends StatelessWidget {
               child: Semantics(
                 button: true,
                 selected: selected,
+                value: semanticValue?.call(),
                 child: EhCupertinoListTile(
                   key: ValueKey<String>('setting-link-$route'),
                   backgroundColor: selected
@@ -412,9 +436,10 @@ class _SettingLink extends StatelessWidget {
                           ),
                         )
                       : Text(title),
-                  additionalInfo: current == null || current.isEmpty
-                      ? null
-                      : Text(current),
+                  additionalInfo: valueWidget ??
+                      (current == null || current.isEmpty
+                          ? null
+                          : Text(current)),
                   trailing: panes ? null : const CupertinoListTileChevron(),
                   onTap: () => controller.open(route),
                 ),
@@ -423,6 +448,9 @@ class _SettingLink extends StatelessWidget {
           });
     final value = this.value;
     if (value == null) {
+      if (observeUpdateStatus) {
+        return AppSettingVersionStatus.observe(() => row(staticValue));
+      }
       return row(staticValue);
     }
     return Obx(() => row(value()));
@@ -618,6 +646,9 @@ class _SplitCategoryItem {
     required this.title,
     required this.route,
     this.currentValue,
+    this.trailingWidget,
+    this.semanticValueBuilder,
+    this.observeUpdateStatus = false,
     this.tabular = false,
   });
 
@@ -625,6 +656,9 @@ class _SplitCategoryItem {
   final String title;
   final String route;
   final String? currentValue;
+  final Widget? trailingWidget;
+  final String Function()? semanticValueBuilder;
+  final bool observeUpdateStatus;
   final bool tabular;
 }
 
@@ -730,7 +764,11 @@ class _SplitMasterSettingsViewState extends State<_SplitMasterSettingsView> {
                 icon: CupertinoIcons.info_circle,
                 title: l10n.about,
                 route: EHRoutes.about,
-                currentValue: Global.packageInfo.version,
+                currentValue: AppVersionInfo.current().displayVersion,
+                trailingWidget: const AppSettingVersionStatus(compact: true),
+                semanticValueBuilder: () =>
+                    AppSettingVersionStatus.semanticValue(context),
+                observeUpdateStatus: true,
                 tabular: true,
               ),
             ],
@@ -1299,7 +1337,15 @@ class _SplitSettingCapsuleRowState extends State<_SplitSettingCapsuleRow>
             ),
           ),
         ),
-        if (value != null && value.isNotEmpty)
+        if (widget.item.trailingWidget != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 8, right: 2),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 164),
+              child: widget.item.trailingWidget!,
+            ),
+          )
+        else if (value != null && value.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(left: 8, right: 2),
             child: Text(
@@ -1318,93 +1364,104 @@ class _SplitSettingCapsuleRowState extends State<_SplitSettingCapsuleRow>
       ],
     );
 
-    return MergeSemantics(
-      child: Semantics(
-        button: true,
-        selected: widget.selected,
-        label: widget.item.title,
-        value: value,
-        onTap: widget.onTap,
-        child: FocusableActionDetector(
-          mouseCursor: MouseCursor.defer,
-          onShowFocusHighlight: (v) => setState(() => _focus = v),
-          shortcuts: const <ShortcutActivator, Intent>{
-            SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
-            SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
-          },
-          actions: <Type, Action<Intent>>{
-            ActivateIntent: CallbackAction<ActivateIntent>(
-              onInvoke: (_) {
-                widget.onTap();
-                return null;
-              },
-            ),
-          },
-          child: MouseRegion(
-            cursor: DesktopBrowseStyle.interactionCursor,
-            onEnter: (_) => setState(() => _hover = true),
-            onExit: (_) {
-              if (_hover) {
-                setState(() => _hover = false);
-              }
-              _handlePressCancel();
+    Widget buildRow(String? resolvedSemanticValue) {
+      return MergeSemantics(
+        child: Semantics(
+          button: true,
+          selected: widget.selected,
+          label: widget.item.title,
+          value: resolvedSemanticValue,
+          onTap: widget.onTap,
+          child: FocusableActionDetector(
+            mouseCursor: MouseCursor.defer,
+            onShowFocusHighlight: (v) => setState(() => _focus = v),
+            shortcuts: const <ShortcutActivator, Intent>{
+              SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+              SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
             },
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapDown: (_) => _handlePressDown(),
-              onTapUp: (_) => _handlePressUp(),
-              onTapCancel: _handlePressCancel,
-              onTap: widget.onTap,
-              child: TweenAnimationBuilder<Color?>(
-                tween: ColorTween(end: baseBackground),
-                duration: DesktopBrowseStyle.hoverDuration(
-                  context,
-                  entering: _hover,
-                ),
-                curve: _hover
-                    ? DesktopBrowseStyle.hoverEnterCurve
-                    : DesktopBrowseStyle.hoverExitCurve,
-                child: rowContent,
-                builder: (context, animatedBase, innerChild) => AnimatedBuilder(
-                  animation: _pressController,
-                  child: innerChild,
-                  builder: (context, child) {
-                    final double t = Curves.easeOutCubic.transform(
-                      _pressController.value,
-                    );
-                    final Color resolvedBase = animatedBase ?? baseBackground;
-                    final Color fill = t > 0
-                        ? (Color.lerp(resolvedBase, pressTarget, t) ??
-                              pressTarget)
-                        : resolvedBase;
-                    return Transform.scale(
-                      scale: disableAnimations ? 1.0 : 1.0 - 0.01 * t,
-                      child: AnimatedContainer(
-                        duration: Duration.zero,
-                        constraints: const BoxConstraints(minHeight: 44),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: fill,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: focusBorderColor,
-                            width: 1.5,
-                          ),
-                        ),
-                        child: child,
+            actions: <Type, Action<Intent>>{
+              ActivateIntent: CallbackAction<ActivateIntent>(
+                onInvoke: (_) {
+                  widget.onTap();
+                  return null;
+                },
+              ),
+            },
+            child: MouseRegion(
+              cursor: DesktopBrowseStyle.interactionCursor,
+              onEnter: (_) => setState(() => _hover = true),
+              onExit: (_) {
+                if (_hover) {
+                  setState(() => _hover = false);
+                }
+                _handlePressCancel();
+              },
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (_) => _handlePressDown(),
+                onTapUp: (_) => _handlePressUp(),
+                onTapCancel: _handlePressCancel,
+                onTap: widget.onTap,
+                child: TweenAnimationBuilder<Color?>(
+                  tween: ColorTween(end: baseBackground),
+                  duration: DesktopBrowseStyle.hoverDuration(
+                    context,
+                    entering: _hover,
+                  ),
+                  curve: _hover
+                      ? DesktopBrowseStyle.hoverEnterCurve
+                      : DesktopBrowseStyle.hoverExitCurve,
+                  child: rowContent,
+                  builder: (context, animatedBase, innerChild) =>
+                      AnimatedBuilder(
+                        animation: _pressController,
+                        child: innerChild,
+                        builder: (context, child) {
+                          final double t = Curves.easeOutCubic.transform(
+                            _pressController.value,
+                          );
+                          final Color resolvedBase =
+                              animatedBase ?? baseBackground;
+                          final Color fill = t > 0
+                              ? (Color.lerp(resolvedBase, pressTarget, t) ??
+                                    pressTarget)
+                              : resolvedBase;
+                          return Transform.scale(
+                            scale: disableAnimations ? 1.0 : 1.0 - 0.01 * t,
+                            child: AnimatedContainer(
+                              duration: Duration.zero,
+                              constraints: const BoxConstraints(minHeight: 44),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: fill,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: focusBorderColor,
+                                  width: 1.5,
+                                ),
+                              ),
+                              child: child,
+                            ),
+                          );
+                        },
                       ),
-                    );
-                  },
                 ),
               ),
             ),
           ),
         ),
-      ),
-    );
+      );
+    }
+
+    if (widget.item.observeUpdateStatus) {
+      return AppSettingVersionStatus.observe(
+        () => buildRow(widget.item.semanticValueBuilder?.call() ?? value),
+      );
+    }
+    return buildRow(widget.item.semanticValueBuilder?.call() ?? value);
   }
 }
 

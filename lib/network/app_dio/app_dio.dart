@@ -5,21 +5,19 @@ import 'package:collection/collection.dart';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
-import 'package:dio_cache_interceptor/dio_cache_interceptor.dart';
-import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:eros_fe/common/global.dart';
 import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/common/service/sni_bypass_service.dart';
 import 'package:eros_fe/const/const.dart';
 import 'package:eros_fe/debug/offline_acceptance.dart';
 import 'package:eros_fe/network/app_dio/proxy.dart';
+import 'package:eros_fe/network/app_dio/redirect_aware_native_adapter.dart';
 import 'package:eros_fe/network/dio_interceptor/eh_cookie_interceptor/eh_cookie_interceptor.dart';
 import 'package:eros_fe/network/dio_interceptor/rate_limit/rate_limit_interceptor.dart';
 import 'package:eros_fe/network/dio_interceptor/rate_limit/token_bucket_interceptor.dart';
 import 'package:eros_fe/network/sni_bypass/sni_bypass_models.dart';
 import 'package:eros_fe/utils/logger.dart';
 import 'package:get/get.dart' hide Response;
-import 'package:native_dio_adapter/native_dio_adapter.dart';
 import 'package:pretty_dio_logger/pretty_dio_logger.dart';
 
 import '../api.dart';
@@ -79,7 +77,7 @@ class AppDio with DioMixin implements Dio {
         Get.find<EhSettingService>().nativeHttpClientAdapter;
 
     httpClientAdapter = useNativeAdapter
-        ? NativeAdapter()
+        ? RedirectAwareNativeAdapter()
         : AppHttpAdapter(
             proxy: dioConfig?.proxy ?? '',
             localSniProxy: useLocalSniProxy ? dioConfig?.localProxy : null,
@@ -91,11 +89,11 @@ class AppDio with DioMixin implements Dio {
     //   skipCertificate: dioConfig?.domainFronting,
     // );
 
-    interceptors.add(DioCacheInterceptor(options: Api.cacheOption));
+    interceptors.add(CookieSafeCacheInterceptor(options: Api.cacheOption));
 
     // Cookie管理
     if (dioConfig?.cookiesPath?.isNotEmpty ?? false) {
-      interceptors.add(CookieManager(
+      interceptors.add(RedirectSafeCookieManager(
           PersistCookieJar(storage: FileStorage(dioConfig!.cookiesPath))));
     }
 

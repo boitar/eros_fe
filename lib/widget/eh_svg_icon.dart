@@ -2066,6 +2066,34 @@ abstract final class EhSvgRegistry {
       EhSvgPath('M5.1 8.7l2 2'),
       EhSvgPath('M18.9 8.7l-2 2'),
     ]);
+    const labFlask = EhSvgSpec([
+      EhSvgLine(9, 3, 15, 3),
+      EhSvgPath('M10 3v5.5L5.2 17a2.5 2.5 0 0 0 2.2 3.7h9.2a2.5 2.5 0 0 0 2.2-3.7L14 8.5V3'),
+      EhSvgLine(8, 14.5, 16, 14.5),
+    ]);
+    const bellSlash = EhSvgSpec([
+      EhSvgLine(3, 3, 21, 21),
+      EhSvgPath('M18 13v-2a6 6 0 0 0-8.6-5.4'),
+      EhSvgPath('M6.2 9.4A6 6 0 0 0 6 11v4l-2 2h12'),
+      EhSvgPath('M10.3 20a2 2 0 0 0 3.4 0'),
+    ]);
+    const wifiSlash = EhSvgSpec([
+      EhSvgLine(3, 3, 21, 21),
+      EhSvgPath('M8.5 16.5a5 5 0 0 1 6.6-.4'),
+      EhSvgPath('M5 12.8a10 10 0 0 1 5.1-2.5'),
+      EhSvgPath('M15.4 10.6a10 10 0 0 1 3.6 2.2'),
+      EhSvgCircle(12, 19.5, 1.1, filled: true),
+    ]);
+    const externalLink = EhSvgSpec([
+      EhSvgPolyline([14, 5, 19, 5, 19, 10]),
+      EhSvgLine(10, 14, 19, 5),
+      EhSvgPath('M19 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5'),
+    ]);
+    const gitCommit = EhSvgSpec([
+      EhSvgCircle(12, 12, 3.5),
+      EhSvgLine(3, 12, 8.5, 12),
+      EhSvgLine(15.5, 12, 21, 12),
+    ]);
 
     // ---- Register CupertinoIcons ----
     reg(CupertinoIcons.square_grid_2x2, grid2x2);
@@ -2182,6 +2210,12 @@ abstract final class EhSvgRegistry {
     reg(CupertinoIcons.star_fill, starFilled);
     reg(CupertinoIcons.link, link);
     reg(CupertinoIcons.bell, bell);
+    reg(CupertinoIcons.bell_slash, bellSlash);
+    reg(CupertinoIcons.lab_flask, labFlask);
+    reg(CupertinoIcons.wifi_slash, wifiSlash);
+    reg(CupertinoIcons.arrow_up_right_square, externalLink);
+    reg(CupertinoIcons.doc_text, fileLines);
+    reg(CupertinoIcons.chevron_left_slash_chevron_right, gitCommit);
     reg(CupertinoIcons.calendar, calendar);
     reg(CupertinoIcons.tickets, tickets);
     reg(CupertinoIcons.textformat, textFormat);

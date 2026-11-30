@@ -230,13 +230,30 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m102(tagNamespace) =>
       "${Intl.select(tagNamespace, {'reclass': 'reclass', 'language': 'language', 'parody': 'parody', 'character': 'character', 'group': 'group', 'artist': 'artist', 'male': 'male', 'female': 'female', 'mixed': 'mixed', 'cosplayer': 'cosplayer', 'other': 'other', 'temp': 'temp'})}";
 
-  static String m103(version) => "アップデート利用可能！【${version}】";
+  static String m103(version) => "新しいバージョン ${version}";
+
+  static String m104(version) => "${version} をスキップ済み";
+
+  static String m105(date) => "${date} 公開";
+
+  static String m106(date) => "${date} 公開 · 更新内容を見る";
+
+  static String m107(version) => "アップデート利用可能！【${version}】";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
     "KEEP_IT_SAFE": MessageLookupByLibrary.simpleMessage("安全を確認してください"),
     "QR_code_block": MessageLookupByLibrary.simpleMessage("QRコードを含む画像をブロック"),
     "about": MessageLookupByLibrary.simpleMessage("アプリについて"),
+    "about_github_releases": MessageLookupByLibrary.simpleMessage(
+      "GitHub Releases",
+    ),
+    "about_section_project": MessageLookupByLibrary.simpleMessage(
+      "プロジェクトとライセンス",
+    ),
+    "about_section_update": MessageLookupByLibrary.simpleMessage(
+      "ソフトウェアアップデート",
+    ),
     "account_assets_available": MessageLookupByLibrary.simpleMessage("利用可能"),
     "account_assets_cached": MessageLookupByLibrary.simpleMessage("キャッシュ"),
     "account_assets_days_ago": m0,
@@ -378,6 +395,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "copy": MessageLookupByLibrary.simpleMessage("コピー"),
     "copy_link": MessageLookupByLibrary.simpleMessage("リンクをコピー"),
     "copy_title": MessageLookupByLibrary.simpleMessage("タイトルをコピー"),
+    "copy_version_info": MessageLookupByLibrary.simpleMessage("コピー"),
     "credits_balance": MessageLookupByLibrary.simpleMessage("Credits 残高"),
     "current_site": m9,
     "current_version": MessageLookupByLibrary.simpleMessage("バージョン番号"),
@@ -1730,12 +1748,81 @@ class MessageLookup extends MessageLookupByLibrary {
     "undo": MessageLookupByLibrary.simpleMessage("元に戻す"),
     "unlimited": MessageLookupByLibrary.simpleMessage("無制限"),
     "unlock_in_browser": MessageLookupByLibrary.simpleMessage("ブラウザで解除"),
-    "update_to_version": m103,
+    "update_available_badge": MessageLookupByLibrary.simpleMessage("更新あり"),
+    "update_available_title": m103,
+    "update_banner_subtitle": MessageLookupByLibrary.simpleMessage(
+      "タップで更新内容を表示・上スワイプで閉じる",
+    ),
+    "update_check_failed": MessageLookupByLibrary.simpleMessage("アップデートの確認に失敗"),
+    "update_check_idle_subtitle": MessageLookupByLibrary.simpleMessage(
+      "タップして最新リリースを確認",
+    ),
+    "update_checking": MessageLookupByLibrary.simpleMessage("アップデートを確認中…"),
+    "update_checking_subtitle": MessageLookupByLibrary.simpleMessage(
+      "GitHub Releases に接続中",
+    ),
+    "update_download_github": MessageLookupByLibrary.simpleMessage(
+      "GitHub Release からダウンロード",
+    ),
+    "update_ignore_this_version": MessageLookupByLibrary.simpleMessage(
+      "このバージョンをスキップ",
+    ),
+    "update_ignored_subtitle": MessageLookupByLibrary.simpleMessage(
+      "通知ミュート中 · タップで確認・復元",
+    ),
+    "update_ignored_version": m104,
+    "update_later": MessageLookupByLibrary.simpleMessage("あとで"),
+    "update_no_release_notes": MessageLookupByLibrary.simpleMessage(
+      "詳細なリリースノートはありません。GitHub Release で確認できます。",
+    ),
+    "update_published_on": m105,
+    "update_receive_nightly": MessageLookupByLibrary.simpleMessage(
+      "テスト版（Nightly）を受け取る",
+    ),
+    "update_receive_nightly_off_desc": MessageLookupByLibrary.simpleMessage(
+      "正式版リリースのみを確認します",
+    ),
+    "update_receive_nightly_on_default_desc":
+        MessageLookupByLibrary.simpleMessage(
+          "Nightly ビルドでは既定でオン・Nightly と正式版を確認",
+        ),
+    "update_receive_nightly_on_desc": MessageLookupByLibrary.simpleMessage(
+      "最新の Nightly プレリリースと正式版を確認します",
+    ),
+    "update_recheck": MessageLookupByLibrary.simpleMessage("再確認"),
+    "update_release_notes": MessageLookupByLibrary.simpleMessage("リリースノート"),
+    "update_released_subtitle": m106,
+    "update_retry": MessageLookupByLibrary.simpleMessage("再試行"),
+    "update_sheet_ignored_title": MessageLookupByLibrary.simpleMessage(
+      "スキップ済みのアップデート",
+    ),
+    "update_sheet_title": MessageLookupByLibrary.simpleMessage("新しいアップデート"),
+    "update_tap_to_retry": MessageLookupByLibrary.simpleMessage(
+      "GitHub に接続できません · タップで再試行",
+    ),
+    "update_to_version": m107,
+    "update_unignore_version": MessageLookupByLibrary.simpleMessage("スキップ解除"),
+    "update_up_to_date": MessageLookupByLibrary.simpleMessage("最新バージョンです"),
+    "update_up_to_date_nightly_subtitle": MessageLookupByLibrary.simpleMessage(
+      "Nightly・正式版を確認 · タップで再確認",
+    ),
+    "update_up_to_date_stable_subtitle": MessageLookupByLibrary.simpleMessage(
+      "正式版のみ確認 · タップで再確認",
+    ),
+    "update_view_details": MessageLookupByLibrary.simpleMessage("詳細を見る"),
+    "update_view_short": MessageLookupByLibrary.simpleMessage("見る"),
     "upload_avatar": MessageLookupByLibrary.simpleMessage("アバターをアップロード"),
     "uploader": MessageLookupByLibrary.simpleMessage("アップローダー"),
     "user_login": MessageLookupByLibrary.simpleMessage("ユーザーログイン"),
     "user_name": MessageLookupByLibrary.simpleMessage("ユーザー名"),
     "version": MessageLookupByLibrary.simpleMessage("バージョン"),
+    "version_channel_dev": MessageLookupByLibrary.simpleMessage("開発版"),
+    "version_channel_nightly": MessageLookupByLibrary.simpleMessage("Nightly"),
+    "version_channel_stable": MessageLookupByLibrary.simpleMessage("正式版"),
+    "version_copied_short": MessageLookupByLibrary.simpleMessage("コピー済"),
+    "version_info_copied": MessageLookupByLibrary.simpleMessage(
+      "バージョン情報をコピーしました",
+    ),
     "vibrate_feedback": MessageLookupByLibrary.simpleMessage("バイブレーション"),
     "view_in_browser": MessageLookupByLibrary.simpleMessage("ブラウザで確認"),
     "volume_key_turn_page": MessageLookupByLibrary.simpleMessage(

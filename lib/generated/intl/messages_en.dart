@@ -234,7 +234,15 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m102(tagNamespace) =>
       "${Intl.select(tagNamespace, {'reclass': 'reclass', 'language': 'language', 'parody': 'parody', 'character': 'character', 'group': 'group', 'artist': 'artist', 'male': 'male', 'female': 'female', 'mixed': 'mixed', 'cosplayer': 'cosplayer', 'other': 'other', 'temp': 'temp'})}";
 
-  static String m103(version) => "Update to ${version}";
+  static String m103(version) => "Update available: ${version}";
+
+  static String m104(version) => "Ignored ${version}";
+
+  static String m105(date) => "Published ${date}";
+
+  static String m106(date) => "${date} · View release notes";
+
+  static String m107(version) => "Update to ${version}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -243,6 +251,15 @@ class MessageLookup extends MessageLookupByLibrary {
       "Block images containing QR codes",
     ),
     "about": MessageLookupByLibrary.simpleMessage("About"),
+    "about_github_releases": MessageLookupByLibrary.simpleMessage(
+      "GitHub Releases",
+    ),
+    "about_section_project": MessageLookupByLibrary.simpleMessage(
+      "Project & Licenses",
+    ),
+    "about_section_update": MessageLookupByLibrary.simpleMessage(
+      "Software Update",
+    ),
     "account_assets_available": MessageLookupByLibrary.simpleMessage(
       "Available",
     ),
@@ -428,6 +445,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "copy": MessageLookupByLibrary.simpleMessage("Copy"),
     "copy_link": MessageLookupByLibrary.simpleMessage("Copy Link"),
     "copy_title": MessageLookupByLibrary.simpleMessage("Copy Title"),
+    "copy_version_info": MessageLookupByLibrary.simpleMessage("Copy"),
     "credits_balance": MessageLookupByLibrary.simpleMessage("Credits Balance"),
     "current_site": m9,
     "current_version": MessageLookupByLibrary.simpleMessage("Current Version"),
@@ -2091,12 +2109,89 @@ class MessageLookup extends MessageLookupByLibrary {
     "unlock_in_browser": MessageLookupByLibrary.simpleMessage(
       "Unlock in Browser",
     ),
-    "update_to_version": m103,
+    "update_available_badge": MessageLookupByLibrary.simpleMessage("Update"),
+    "update_available_title": m103,
+    "update_banner_subtitle": MessageLookupByLibrary.simpleMessage(
+      "Tap to view release notes · Swipe up to dismiss",
+    ),
+    "update_check_failed": MessageLookupByLibrary.simpleMessage(
+      "Update check failed",
+    ),
+    "update_check_idle_subtitle": MessageLookupByLibrary.simpleMessage(
+      "Tap to check boitar/eros_fe releases",
+    ),
+    "update_checking": MessageLookupByLibrary.simpleMessage(
+      "Checking for updates…",
+    ),
+    "update_checking_subtitle": MessageLookupByLibrary.simpleMessage(
+      "Connecting to GitHub Releases",
+    ),
+    "update_download_github": MessageLookupByLibrary.simpleMessage(
+      "Download on GitHub Release",
+    ),
+    "update_ignore_this_version": MessageLookupByLibrary.simpleMessage(
+      "Ignore This Version",
+    ),
+    "update_ignored_subtitle": MessageLookupByLibrary.simpleMessage(
+      "Muted · Tap to view or restore",
+    ),
+    "update_ignored_version": m104,
+    "update_later": MessageLookupByLibrary.simpleMessage("Later"),
+    "update_no_release_notes": MessageLookupByLibrary.simpleMessage(
+      "No release notes provided. Open GitHub Release to inspect details.",
+    ),
+    "update_published_on": m105,
+    "update_receive_nightly": MessageLookupByLibrary.simpleMessage(
+      "Receive Nightly Updates",
+    ),
+    "update_receive_nightly_off_desc": MessageLookupByLibrary.simpleMessage(
+      "Checks stable releases only",
+    ),
+    "update_receive_nightly_on_default_desc":
+        MessageLookupByLibrary.simpleMessage(
+          "Enabled by default on Nightly builds · Checks Nightly & stable",
+        ),
+    "update_receive_nightly_on_desc": MessageLookupByLibrary.simpleMessage(
+      "Checks latest Nightly pre-releases and stable releases",
+    ),
+    "update_recheck": MessageLookupByLibrary.simpleMessage("Recheck"),
+    "update_release_notes": MessageLookupByLibrary.simpleMessage(
+      "Release Notes",
+    ),
+    "update_released_subtitle": m106,
+    "update_retry": MessageLookupByLibrary.simpleMessage("Retry"),
+    "update_sheet_ignored_title": MessageLookupByLibrary.simpleMessage(
+      "Ignored Update",
+    ),
+    "update_sheet_title": MessageLookupByLibrary.simpleMessage(
+      "Update Available",
+    ),
+    "update_tap_to_retry": MessageLookupByLibrary.simpleMessage(
+      "Could not reach GitHub · Tap to retry",
+    ),
+    "update_to_version": m107,
+    "update_unignore_version": MessageLookupByLibrary.simpleMessage("Unignore"),
+    "update_up_to_date": MessageLookupByLibrary.simpleMessage("Up to date"),
+    "update_up_to_date_nightly_subtitle": MessageLookupByLibrary.simpleMessage(
+      "Nightly & stable · Tap to recheck",
+    ),
+    "update_up_to_date_stable_subtitle": MessageLookupByLibrary.simpleMessage(
+      "Stable releases only · Tap to recheck",
+    ),
+    "update_view_details": MessageLookupByLibrary.simpleMessage("View Details"),
+    "update_view_short": MessageLookupByLibrary.simpleMessage("View"),
     "upload_avatar": MessageLookupByLibrary.simpleMessage("Upload Avatar"),
     "uploader": MessageLookupByLibrary.simpleMessage("Uploader"),
     "user_login": MessageLookupByLibrary.simpleMessage("User Sign"),
     "user_name": MessageLookupByLibrary.simpleMessage("Username"),
     "version": MessageLookupByLibrary.simpleMessage("Version"),
+    "version_channel_dev": MessageLookupByLibrary.simpleMessage("Dev"),
+    "version_channel_nightly": MessageLookupByLibrary.simpleMessage("Nightly"),
+    "version_channel_stable": MessageLookupByLibrary.simpleMessage("Stable"),
+    "version_copied_short": MessageLookupByLibrary.simpleMessage("Copied"),
+    "version_info_copied": MessageLookupByLibrary.simpleMessage(
+      "Version info copied",
+    ),
     "vibrate_feedback": MessageLookupByLibrary.simpleMessage(
       "Vibrate feedback",
     ),

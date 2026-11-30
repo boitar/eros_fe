@@ -1423,14 +1423,52 @@ Future<FavAdd> galleryGetFavorite(
   }
 }
 
+/// Creates an isolated [Dio] client for GitHub API calls without E-Hentai
+/// cookie managers or session interceptors, preventing credential leakage.
+Dio createGithubApiDio({DioHttpConfig? dioConfig}) {
+  final cfg = dioConfig ?? globalDioConfig;
+  final dio = Dio(
+    BaseOptions(
+      connectTimeout: Duration(milliseconds: cfg.connectTimeout),
+      sendTimeout: Duration(milliseconds: cfg.sendTimeout),
+      receiveTimeout: Duration(milliseconds: cfg.receiveTimeout),
+      headers: const <String, String>{
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': 'Eros-FE',
+      },
+    ),
+  );
+  dio.httpClientAdapter = AppHttpAdapter(proxy: cfg.proxy ?? '');
+  return dio;
+}
+
 Future<Map> getGithubApi(String url) async {
-  DioHttpClient dioHttpClient = DioHttpClient(dioConfig: globalDioConfig);
-  DioHttpResponse httpResponse =
-      await dioHttpClient.get(url, options: getCacheOptions(refresh: true));
-  if (httpResponse.ok && httpResponse.data is Map) {
-    return httpResponse.data as Map;
-  } else {
-    throw httpResponse.error ?? HttpException('getTranslateTagDBInfo error');
+  final dio = createGithubApiDio();
+  try {
+    final response = await dio.get<dynamic>(url);
+    if (response.statusCode == 200 && response.data is Map) {
+      return response.data as Map;
+    }
+    throw HttpException(
+      'GitHub API returned status ${response.statusCode ?? 'unknown'}',
+    );
+  } finally {
+    dio.close(force: false);
+  }
+}
+
+Future<List<dynamic>> getGithubApiList(String url) async {
+  final dio = createGithubApiDio();
+  try {
+    final response = await dio.get<dynamic>(url);
+    if (response.statusCode == 200 && response.data is List) {
+      return response.data as List<dynamic>;
+    }
+    throw HttpException(
+      'GitHub API returned status ${response.statusCode ?? 'unknown'}',
+    );
+  } finally {
+    dio.close(force: false);
   }
 }
 

@@ -231,7 +231,15 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m102(tagNamespace) =>
       "${Intl.select(tagNamespace, {'reclass': 'reclass', 'language': 'language', 'parody': 'parody', 'character': 'character', 'group': 'group', 'artist': 'artist', 'male': 'male', 'female': 'female', 'mixed': 'mixed', 'cosplayer': 'cosplayer', 'other': 'other', 'temp': 'temp'})}";
 
-  static String m103(version) => "Update to ${version}";
+  static String m103(version) => "새 버전 ${version}";
+
+  static String m104(version) => "${version} 무시됨";
+
+  static String m105(date) => "${date} 게시";
+
+  static String m106(date) => "${date} · 변경 내역 보기";
+
+  static String m107(version) => "Update to ${version}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -240,6 +248,13 @@ class MessageLookup extends MessageLookupByLibrary {
       "Block images containing QR codes",
     ),
     "about": MessageLookupByLibrary.simpleMessage("정보"),
+    "about_github_releases": MessageLookupByLibrary.simpleMessage(
+      "GitHub Releases",
+    ),
+    "about_section_project": MessageLookupByLibrary.simpleMessage(
+      "프로젝트 및 라이선스",
+    ),
+    "about_section_update": MessageLookupByLibrary.simpleMessage("소프트웨어 업데이트"),
     "account_assets_available": MessageLookupByLibrary.simpleMessage("사용 가능"),
     "account_assets_cached": MessageLookupByLibrary.simpleMessage("캐시됨"),
     "account_assets_days_ago": m0,
@@ -393,6 +408,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "copy": MessageLookupByLibrary.simpleMessage("복사"),
     "copy_link": MessageLookupByLibrary.simpleMessage("링크 복사"),
     "copy_title": MessageLookupByLibrary.simpleMessage("제목 복사"),
+    "copy_version_info": MessageLookupByLibrary.simpleMessage("복사"),
     "credits_balance": MessageLookupByLibrary.simpleMessage("Credits 잔액"),
     "current_site": m9,
     "current_version": MessageLookupByLibrary.simpleMessage("현재 버전"),
@@ -1837,12 +1853,81 @@ class MessageLookup extends MessageLookupByLibrary {
     "undo": MessageLookupByLibrary.simpleMessage("실행 취소"),
     "unlimited": MessageLookupByLibrary.simpleMessage("제한 없음"),
     "unlock_in_browser": MessageLookupByLibrary.simpleMessage("브라우저에서 잠금 해제"),
-    "update_to_version": m103,
+    "update_available_badge": MessageLookupByLibrary.simpleMessage("업데이트"),
+    "update_available_title": m103,
+    "update_banner_subtitle": MessageLookupByLibrary.simpleMessage(
+      "탭하여 변경 내역 보기 · 위로 밀어 닫기",
+    ),
+    "update_check_failed": MessageLookupByLibrary.simpleMessage("업데이트 확인 실패"),
+    "update_check_idle_subtitle": MessageLookupByLibrary.simpleMessage(
+      "탭하여 최신 릴리스 확인",
+    ),
+    "update_checking": MessageLookupByLibrary.simpleMessage("업데이트 확인 중…"),
+    "update_checking_subtitle": MessageLookupByLibrary.simpleMessage(
+      "GitHub Releases에 연결 중",
+    ),
+    "update_download_github": MessageLookupByLibrary.simpleMessage(
+      "GitHub Release에서 다운로드",
+    ),
+    "update_ignore_this_version": MessageLookupByLibrary.simpleMessage(
+      "이 버전 무시",
+    ),
+    "update_ignored_subtitle": MessageLookupByLibrary.simpleMessage(
+      "알림 꺼짐 · 탭하여 확인 또는 복원",
+    ),
+    "update_ignored_version": m104,
+    "update_later": MessageLookupByLibrary.simpleMessage("나중에"),
+    "update_no_release_notes": MessageLookupByLibrary.simpleMessage(
+      "상세 릴리스 노트가 없습니다. GitHub Release에서 확인하세요.",
+    ),
+    "update_published_on": m105,
+    "update_receive_nightly": MessageLookupByLibrary.simpleMessage(
+      "테스트 버전(Nightly) 업데이트 받기",
+    ),
+    "update_receive_nightly_off_desc": MessageLookupByLibrary.simpleMessage(
+      "정식 릴리스만 확인합니다",
+    ),
+    "update_receive_nightly_on_default_desc":
+        MessageLookupByLibrary.simpleMessage(
+          "Nightly 빌드 기본 활성화 · Nightly 및 정식판 확인",
+        ),
+    "update_receive_nightly_on_desc": MessageLookupByLibrary.simpleMessage(
+      "최신 Nightly 프리릴리스와 정식 버전을 확인합니다",
+    ),
+    "update_recheck": MessageLookupByLibrary.simpleMessage("다시 확인"),
+    "update_release_notes": MessageLookupByLibrary.simpleMessage("릴리스 노트"),
+    "update_released_subtitle": m106,
+    "update_retry": MessageLookupByLibrary.simpleMessage("재시도"),
+    "update_sheet_ignored_title": MessageLookupByLibrary.simpleMessage(
+      "무시된 업데이트",
+    ),
+    "update_sheet_title": MessageLookupByLibrary.simpleMessage("새 업데이트"),
+    "update_tap_to_retry": MessageLookupByLibrary.simpleMessage(
+      "GitHub에 연결할 수 없음 · 탭하여 재시도",
+    ),
+    "update_to_version": m107,
+    "update_unignore_version": MessageLookupByLibrary.simpleMessage("무시 해제"),
+    "update_up_to_date": MessageLookupByLibrary.simpleMessage("최신 버전입니다"),
+    "update_up_to_date_nightly_subtitle": MessageLookupByLibrary.simpleMessage(
+      "Nightly 및 정식판 확인 · 탭하여 다시 확인",
+    ),
+    "update_up_to_date_stable_subtitle": MessageLookupByLibrary.simpleMessage(
+      "정식 릴리스만 확인 · 탭하여 다시 확인",
+    ),
+    "update_view_details": MessageLookupByLibrary.simpleMessage("자세히 보기"),
+    "update_view_short": MessageLookupByLibrary.simpleMessage("보기"),
     "upload_avatar": MessageLookupByLibrary.simpleMessage("아바타 업로드"),
     "uploader": MessageLookupByLibrary.simpleMessage("업로더"),
     "user_login": MessageLookupByLibrary.simpleMessage("로그인"),
     "user_name": MessageLookupByLibrary.simpleMessage("사용자 이름"),
     "version": MessageLookupByLibrary.simpleMessage("Version"),
+    "version_channel_dev": MessageLookupByLibrary.simpleMessage("개발판"),
+    "version_channel_nightly": MessageLookupByLibrary.simpleMessage("Nightly"),
+    "version_channel_stable": MessageLookupByLibrary.simpleMessage("정식판"),
+    "version_copied_short": MessageLookupByLibrary.simpleMessage("복사됨"),
+    "version_info_copied": MessageLookupByLibrary.simpleMessage(
+      "버전 정보를 복사했습니다",
+    ),
     "vibrate_feedback": MessageLookupByLibrary.simpleMessage("진동 피드백"),
     "view_in_browser": MessageLookupByLibrary.simpleMessage("브라우저에서 보기"),
     "volume_key_turn_page": MessageLookupByLibrary.simpleMessage(

@@ -64,6 +64,10 @@ class EhSettingService extends ProfileService {
 
   static const String appIconStyleKey = 'app_icon_style';
   static const String autoClaimDawnKey = 'auto_claim_dawn';
+  static const String updateReceiveNightlyKey = 'update_receive_nightly';
+  static const String updateIgnoredTagKey = 'update_ignored_tag';
+  static const String updateBannerSilencedTagKey = 'update_banner_silenced_tag';
+  static const String updateBannerSilencedAtKey = 'update_banner_silenced_at';
 
   final Rx<EhAppIconStyle> _appIconStyle = EhAppIconStyle.auto.obs;
   EhAppIconStyle get appIconStyle => _appIconStyle.value;
@@ -82,6 +86,59 @@ class EhSettingService extends ProfileService {
   }
 
   RxBool get autoClaimDawnObs => _autoClaimDawn;
+
+  /// Explicit user preference for receiving Nightly/pre-release updates.
+  /// `null` means follow the installed build's own channel automatically.
+  final RxnBool _updateReceiveNightlyOverride = RxnBool();
+  bool? get updateReceiveNightlyOverride => _updateReceiveNightlyOverride.value;
+  RxnBool get updateReceiveNightlyOverrideObs => _updateReceiveNightlyOverride;
+  set updateReceiveNightlyOverride(bool? val) {
+    if (_updateReceiveNightlyOverride.value == val) {
+      return;
+    }
+    _updateReceiveNightlyOverride.value = val;
+    final encoded = val == null ? '' : (val ? 'true' : 'false');
+    unawaited(_writeHiveConfigString(updateReceiveNightlyKey, encoded));
+  }
+
+  /// Release tag explicitly ignored by the user (silences badge and banner).
+  final RxString _updateIgnoredTag = ''.obs;
+  String get updateIgnoredTag => _updateIgnoredTag.value;
+  RxString get updateIgnoredTagObs => _updateIgnoredTag;
+  set updateIgnoredTag(String val) {
+    final normalized = val.trim();
+    if (_updateIgnoredTag.value == normalized) {
+      return;
+    }
+    _updateIgnoredTag.value = normalized;
+    unawaited(_writeHiveConfigString(updateIgnoredTagKey, normalized));
+  }
+
+  String _updateBannerSilencedTag = '';
+  DateTime? _updateBannerSilencedAt;
+
+  String get updateBannerSilencedTag => _updateBannerSilencedTag;
+  DateTime? get updateBannerSilencedAt => _updateBannerSilencedAt;
+
+  void recordUpdateBannerSilenced(String tag, DateTime at) {
+    final normalized = tag.trim();
+    _updateBannerSilencedTag = normalized;
+    _updateBannerSilencedAt = at.toUtc();
+    unawaited(_writeHiveConfigString(updateBannerSilencedTagKey, normalized));
+    unawaited(
+      _writeHiveConfigString(
+        updateBannerSilencedAtKey,
+        at.toUtc().millisecondsSinceEpoch.toString(),
+      ),
+    );
+  }
+
+  void clearUpdateBannerSilence() {
+    _updateBannerSilencedTag = '';
+    _updateBannerSilencedAt = null;
+    unawaited(_writeHiveConfigString(updateBannerSilencedTagKey, ''));
+    unawaited(_writeHiveConfigString(updateBannerSilencedAtKey, ''));
+  }
 
   String? _readHiveConfigString(String key) {
     try {
@@ -119,6 +176,29 @@ class EhSettingService extends ProfileService {
     } else if (stored == 'true') {
       _autoClaimDawn.value = true;
     }
+  }
+
+  @visibleForTesting
+  void initUpdatePreferences() {
+    final nightlyRaw = _readHiveConfigString(updateReceiveNightlyKey);
+    if (nightlyRaw == 'true') {
+      _updateReceiveNightlyOverride.value = true;
+    } else if (nightlyRaw == 'false') {
+      _updateReceiveNightlyOverride.value = false;
+    } else {
+      _updateReceiveNightlyOverride.value = null;
+    }
+
+    _updateIgnoredTag.value =
+        (_readHiveConfigString(updateIgnoredTagKey) ?? '').trim();
+    _updateBannerSilencedTag =
+        (_readHiveConfigString(updateBannerSilencedTagKey) ?? '').trim();
+    final silencedAtMs = int.tryParse(
+      (_readHiveConfigString(updateBannerSilencedAtKey) ?? '').trim(),
+    );
+    _updateBannerSilencedAt = silencedAtMs != null
+        ? DateTime.fromMillisecondsSinceEpoch(silencedAtMs, isUtc: true)
+        : null;
   }
 
   Future<void> setAppIconStyle(EhAppIconStyle style) async {
@@ -1205,6 +1285,7 @@ class EhSettingService extends ProfileService {
 
     initAppIconPreference();
     initAutoClaimDawnPreference();
+    initUpdatePreferences();
   }
 
   void applyBlurredInRecentTasks() {

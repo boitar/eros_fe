@@ -229,13 +229,26 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m102(tagNamespace) =>
       "${Intl.select(tagNamespace, {'reclass': '重新分类', 'language': '语言', 'parody': '原作', 'character': '角色', 'group': '社团', 'artist': '艺术家', 'male': '男性', 'female': '女性', 'mixed': '混杂', 'cosplayer': '扮演者', 'other': '其它', 'temp': '临时'})}";
 
-  static String m103(version) => "可更新到 ${version}";
+  static String m103(version) => "发现新版本 ${version}";
+
+  static String m104(version) => "已忽略 ${version}";
+
+  static String m105(date) => "发布于 ${date}";
+
+  static String m106(date) => "${date} 发布 · 查看日志";
+
+  static String m107(version) => "可更新到 ${version}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
     "KEEP_IT_SAFE": MessageLookupByLibrary.simpleMessage("注意数据安全"),
     "QR_code_block": MessageLookupByLibrary.simpleMessage("屏蔽含有二维码的图片"),
     "about": MessageLookupByLibrary.simpleMessage("关于"),
+    "about_github_releases": MessageLookupByLibrary.simpleMessage(
+      "GitHub Releases",
+    ),
+    "about_section_project": MessageLookupByLibrary.simpleMessage("项目与许可"),
+    "about_section_update": MessageLookupByLibrary.simpleMessage("软件更新"),
     "account_assets_available": MessageLookupByLibrary.simpleMessage("可用"),
     "account_assets_cached": MessageLookupByLibrary.simpleMessage("缓存"),
     "account_assets_days_ago": m0,
@@ -363,6 +376,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "copy": MessageLookupByLibrary.simpleMessage("复制"),
     "copy_link": MessageLookupByLibrary.simpleMessage("复制链接"),
     "copy_title": MessageLookupByLibrary.simpleMessage("复制标题"),
+    "copy_version_info": MessageLookupByLibrary.simpleMessage("复制"),
     "credits_balance": MessageLookupByLibrary.simpleMessage("Credits 余额"),
     "current_site": m9,
     "current_version": MessageLookupByLibrary.simpleMessage("当前版本"),
@@ -1619,12 +1633,77 @@ class MessageLookup extends MessageLookupByLibrary {
     "undo": MessageLookupByLibrary.simpleMessage("撤销"),
     "unlimited": MessageLookupByLibrary.simpleMessage("不限制"),
     "unlock_in_browser": MessageLookupByLibrary.simpleMessage("在网页中解锁"),
-    "update_to_version": m103,
+    "update_available_badge": MessageLookupByLibrary.simpleMessage("可更新"),
+    "update_available_title": m103,
+    "update_banner_subtitle": MessageLookupByLibrary.simpleMessage(
+      "点按查看更新日志 · 上滑关闭",
+    ),
+    "update_check_failed": MessageLookupByLibrary.simpleMessage("检查更新失败"),
+    "update_check_idle_subtitle": MessageLookupByLibrary.simpleMessage(
+      "点按检查 boitar/eros_fe 最新版本",
+    ),
+    "update_checking": MessageLookupByLibrary.simpleMessage("正在检查更新…"),
+    "update_checking_subtitle": MessageLookupByLibrary.simpleMessage(
+      "正在连接 GitHub Releases",
+    ),
+    "update_download_github": MessageLookupByLibrary.simpleMessage(
+      "前往下载（GitHub Release）",
+    ),
+    "update_ignore_this_version": MessageLookupByLibrary.simpleMessage("忽略此版本"),
+    "update_ignored_subtitle": MessageLookupByLibrary.simpleMessage(
+      "已静音提醒 · 点按查看或恢复",
+    ),
+    "update_ignored_version": m104,
+    "update_later": MessageLookupByLibrary.simpleMessage("稍后"),
+    "update_no_release_notes": MessageLookupByLibrary.simpleMessage(
+      "暂无详细更新说明，可前往 GitHub Release 查看完整变更。",
+    ),
+    "update_published_on": m105,
+    "update_receive_nightly": MessageLookupByLibrary.simpleMessage(
+      "接收测试版（Nightly）更新",
+    ),
+    "update_receive_nightly_off_desc": MessageLookupByLibrary.simpleMessage(
+      "仅检查正式版 Release，更稳定",
+    ),
+    "update_receive_nightly_on_default_desc":
+        MessageLookupByLibrary.simpleMessage(
+          "Nightly 构建默认开启 · 检查 Nightly 与正式版",
+        ),
+    "update_receive_nightly_on_desc": MessageLookupByLibrary.simpleMessage(
+      "将检查最新 Nightly 预发布与正式版",
+    ),
+    "update_recheck": MessageLookupByLibrary.simpleMessage("重新检查"),
+    "update_release_notes": MessageLookupByLibrary.simpleMessage("更新日志"),
+    "update_released_subtitle": m106,
+    "update_retry": MessageLookupByLibrary.simpleMessage("重试"),
+    "update_sheet_ignored_title": MessageLookupByLibrary.simpleMessage(
+      "已忽略的更新",
+    ),
+    "update_sheet_title": MessageLookupByLibrary.simpleMessage("发现新版本"),
+    "update_tap_to_retry": MessageLookupByLibrary.simpleMessage(
+      "无法连接 GitHub · 点按重试",
+    ),
+    "update_to_version": m107,
+    "update_unignore_version": MessageLookupByLibrary.simpleMessage("取消忽略"),
+    "update_up_to_date": MessageLookupByLibrary.simpleMessage("已是最新版本"),
+    "update_up_to_date_nightly_subtitle": MessageLookupByLibrary.simpleMessage(
+      "包含 Nightly 与正式版 · 点按重新检查",
+    ),
+    "update_up_to_date_stable_subtitle": MessageLookupByLibrary.simpleMessage(
+      "仅检查正式版 Release · 点按重新检查",
+    ),
+    "update_view_details": MessageLookupByLibrary.simpleMessage("查看详情"),
+    "update_view_short": MessageLookupByLibrary.simpleMessage("查看"),
     "upload_avatar": MessageLookupByLibrary.simpleMessage("上传头像"),
     "uploader": MessageLookupByLibrary.simpleMessage("上传者"),
     "user_login": MessageLookupByLibrary.simpleMessage("用户登录"),
     "user_name": MessageLookupByLibrary.simpleMessage("用户名"),
     "version": MessageLookupByLibrary.simpleMessage("版本"),
+    "version_channel_dev": MessageLookupByLibrary.simpleMessage("开发版"),
+    "version_channel_nightly": MessageLookupByLibrary.simpleMessage("Nightly"),
+    "version_channel_stable": MessageLookupByLibrary.simpleMessage("正式版"),
+    "version_copied_short": MessageLookupByLibrary.simpleMessage("已复制"),
+    "version_info_copied": MessageLookupByLibrary.simpleMessage("已复制版本信息"),
     "vibrate_feedback": MessageLookupByLibrary.simpleMessage("震动反馈"),
     "view_in_browser": MessageLookupByLibrary.simpleMessage("在网页中查看"),
     "volume_key_turn_page": MessageLookupByLibrary.simpleMessage("音量键翻页"),

@@ -34,7 +34,9 @@ PRERELEASE_KEYWORDS = ("nightly", "pre", "beta", "alpha", "rc")
 class ReleaseMetadata:
     build_name: str
     build_number: int
+    display_version: str
     artifact_version: str
+    release_channel: str
     pubspec_version: str
     is_tag_release: bool
     is_prerelease: bool
@@ -46,7 +48,9 @@ class ReleaseMetadata:
         return {
             "build_name": self.build_name,
             "build_number": str(self.build_number),
+            "display_version": self.display_version,
             "artifact_version": self.artifact_version,
+            "release_channel": self.release_channel,
             "pubspec_version": self.pubspec_version,
             "is_tag_release": "true" if self.is_tag_release else "false",
             "is_prerelease": "true" if self.is_prerelease else "false",
@@ -130,20 +134,26 @@ def resolve_metadata(
                 build_number = int(explicit_build)
             else:
                 build_number = max(pubspec_build, build_number_offset + github_run_number)
-            artifact_version = f"{build_name}{prerelease_suffix}+{build_number}"
+            display_version = f"{build_name}{prerelease_suffix}"
+            artifact_version = f"{display_version}+{build_number}"
             is_prerelease = bool(prerelease_suffix) or any(
                 token in tag_lower for token in PRERELEASE_KEYWORDS
             )
+            release_channel = "nightly" if is_prerelease else "stable"
         else:
             build_name = pubspec_name
             build_number = max(pubspec_build, build_number_offset + github_run_number)
+            display_version = build_name
             artifact_version = f"{build_name}+{build_number}"
             is_prerelease = any(token in tag_lower for token in PRERELEASE_KEYWORDS)
+            release_channel = "nightly" if is_prerelease else "stable"
     else:
         build_name = pubspec_name
         build_number = pubspec_build
+        display_version = pubspec_name
         artifact_version = f"{pubspec_name}+{pubspec_build}"
         is_prerelease = False
+        release_channel = "dev"
 
     _validate_version_parts(build_name, build_number)
     android_only_arm64 = not (is_tag_release or android_all_abis)
@@ -151,7 +161,9 @@ def resolve_metadata(
     return ReleaseMetadata(
         build_name=build_name,
         build_number=build_number,
+        display_version=display_version,
         artifact_version=artifact_version,
+        release_channel=release_channel,
         pubspec_version=pubspec_raw,
         is_tag_release=is_tag_release,
         is_prerelease=is_prerelease,
@@ -200,7 +212,8 @@ def main() -> int:
         write_github_outputs(outputs, pathlib.Path(github_output))
 
     print(
-        f"Resolved metadata | artifact_version={meta.artifact_version} "
+        f"Resolved metadata | display_version={meta.display_version} "
+        f"| artifact_version={meta.artifact_version} | channel={meta.release_channel} "
         f"| build_name={meta.build_name} | build_number={meta.build_number} "
         f"| pubspec={meta.pubspec_version} | tag_release={outputs['is_tag_release']} "
         f"| prerelease={outputs['is_prerelease']} "
