@@ -236,7 +236,15 @@ class MessageLookup extends MessageLookupByLibrary {
   static String m102(tagNamespace) =>
       "${Intl.select(tagNamespace, {'reclass': 'reclass', 'language': 'language', 'parody': 'parody', 'character': 'character', 'group': 'group', 'artist': 'artist', 'male': 'male', 'female': 'female', 'mixed': 'mixed', 'cosplayer': 'cosplayer', 'other': 'other', 'temp': 'temp'})}";
 
-  static String m103(version) => "Обновиться до ${version}";
+  static String m103(version) => "Доступно обновление ${version}";
+
+  static String m104(version) => "Пропущена версия ${version}";
+
+  static String m105(date) => "Опубликовано ${date}";
+
+  static String m106(date) => "${date} · Список изменений";
+
+  static String m107(version) => "Обновиться до ${version}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -247,6 +255,15 @@ class MessageLookup extends MessageLookupByLibrary {
       "Block images containing QR codes",
     ),
     "about": MessageLookupByLibrary.simpleMessage("О приложении"),
+    "about_github_releases": MessageLookupByLibrary.simpleMessage(
+      "GitHub Releases",
+    ),
+    "about_section_project": MessageLookupByLibrary.simpleMessage(
+      "Проект и лицензии",
+    ),
+    "about_section_update": MessageLookupByLibrary.simpleMessage(
+      "Обновление ПО",
+    ),
     "account_assets_available": MessageLookupByLibrary.simpleMessage(
       "Доступно",
     ),
@@ -434,6 +451,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "copy": MessageLookupByLibrary.simpleMessage("Копировать"),
     "copy_link": MessageLookupByLibrary.simpleMessage("Копировать ссылку"),
     "copy_title": MessageLookupByLibrary.simpleMessage("Копировать название"),
+    "copy_version_info": MessageLookupByLibrary.simpleMessage("Копировать"),
     "credits_balance": MessageLookupByLibrary.simpleMessage("Баланс Credits"),
     "current_site": m9,
     "current_version": MessageLookupByLibrary.simpleMessage("Текущая версия"),
@@ -2205,12 +2223,97 @@ class MessageLookup extends MessageLookupByLibrary {
     "unlock_in_browser": MessageLookupByLibrary.simpleMessage(
       "Разблокировать в браузере",
     ),
-    "update_to_version": m103,
+    "update_available_badge": MessageLookupByLibrary.simpleMessage(
+      "Обновление",
+    ),
+    "update_available_title": m103,
+    "update_banner_subtitle": MessageLookupByLibrary.simpleMessage(
+      "Нажмите для списка изменений · Смахните вверх",
+    ),
+    "update_check_failed": MessageLookupByLibrary.simpleMessage(
+      "Ошибка проверки обновлений",
+    ),
+    "update_check_idle_subtitle": MessageLookupByLibrary.simpleMessage(
+      "Нажмите для проверки релизов",
+    ),
+    "update_checking": MessageLookupByLibrary.simpleMessage(
+      "Проверка обновлений…",
+    ),
+    "update_checking_subtitle": MessageLookupByLibrary.simpleMessage(
+      "Подключение к GitHub Releases",
+    ),
+    "update_download_github": MessageLookupByLibrary.simpleMessage(
+      "Скачать на GitHub Release",
+    ),
+    "update_ignore_this_version": MessageLookupByLibrary.simpleMessage(
+      "Пропустить версию",
+    ),
+    "update_ignored_subtitle": MessageLookupByLibrary.simpleMessage(
+      "Уведомления скрыты · Нажмите для просмотра",
+    ),
+    "update_ignored_version": m104,
+    "update_later": MessageLookupByLibrary.simpleMessage("Позже"),
+    "update_no_release_notes": MessageLookupByLibrary.simpleMessage(
+      "Описание изменений отсутствует. Подробности на GitHub Release.",
+    ),
+    "update_published_on": m105,
+    "update_receive_nightly": MessageLookupByLibrary.simpleMessage(
+      "Получать тестовые сборки (Nightly)",
+    ),
+    "update_receive_nightly_off_desc": MessageLookupByLibrary.simpleMessage(
+      "Проверять только стабильные релизы",
+    ),
+    "update_receive_nightly_on_default_desc":
+        MessageLookupByLibrary.simpleMessage(
+          "Включено по умолчанию в Nightly · Nightly и стабильные",
+        ),
+    "update_receive_nightly_on_desc": MessageLookupByLibrary.simpleMessage(
+      "Проверять последние Nightly и стабильные релизы",
+    ),
+    "update_recheck": MessageLookupByLibrary.simpleMessage("Проверить"),
+    "update_release_notes": MessageLookupByLibrary.simpleMessage(
+      "Список изменений",
+    ),
+    "update_released_subtitle": m106,
+    "update_retry": MessageLookupByLibrary.simpleMessage("Повторить"),
+    "update_sheet_ignored_title": MessageLookupByLibrary.simpleMessage(
+      "Пропущенное обновление",
+    ),
+    "update_sheet_title": MessageLookupByLibrary.simpleMessage(
+      "Доступно обновление",
+    ),
+    "update_tap_to_retry": MessageLookupByLibrary.simpleMessage(
+      "Нет связи с GitHub · Нажмите для повтора",
+    ),
+    "update_to_version": m107,
+    "update_unignore_version": MessageLookupByLibrary.simpleMessage(
+      "Не пропускать",
+    ),
+    "update_up_to_date": MessageLookupByLibrary.simpleMessage(
+      "Установлена последняя версия",
+    ),
+    "update_up_to_date_nightly_subtitle": MessageLookupByLibrary.simpleMessage(
+      "Nightly и стабильные · Нажмите для проверки",
+    ),
+    "update_up_to_date_stable_subtitle": MessageLookupByLibrary.simpleMessage(
+      "Только стабильные релизы · Нажмите для проверки",
+    ),
+    "update_view_details": MessageLookupByLibrary.simpleMessage("Подробнее"),
+    "update_view_short": MessageLookupByLibrary.simpleMessage("Открыть"),
     "upload_avatar": MessageLookupByLibrary.simpleMessage("Загрузить аватар"),
     "uploader": MessageLookupByLibrary.simpleMessage("Загрузчик"),
     "user_login": MessageLookupByLibrary.simpleMessage("Вход в аккаунт"),
     "user_name": MessageLookupByLibrary.simpleMessage("Логин"),
     "version": MessageLookupByLibrary.simpleMessage("Версия"),
+    "version_channel_dev": MessageLookupByLibrary.simpleMessage("Dev"),
+    "version_channel_nightly": MessageLookupByLibrary.simpleMessage("Nightly"),
+    "version_channel_stable": MessageLookupByLibrary.simpleMessage(
+      "Стабильная",
+    ),
+    "version_copied_short": MessageLookupByLibrary.simpleMessage("Готово"),
+    "version_info_copied": MessageLookupByLibrary.simpleMessage(
+      "Информация о версии скопирована",
+    ),
     "vibrate_feedback": MessageLookupByLibrary.simpleMessage("Вибрация"),
     "view_in_browser": MessageLookupByLibrary.simpleMessage(
       "Открыть в браузере",

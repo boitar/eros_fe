@@ -8978,6 +8978,376 @@ class L10n {
       args: [count],
     );
   }
+
+  /// `Stable`
+  String get version_channel_stable {
+    return Intl.message(
+      'Stable',
+      name: 'version_channel_stable',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Nightly`
+  String get version_channel_nightly {
+    return Intl.message(
+      'Nightly',
+      name: 'version_channel_nightly',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Dev`
+  String get version_channel_dev {
+    return Intl.message('Dev', name: 'version_channel_dev', desc: '', args: []);
+  }
+
+  /// `Copy`
+  String get copy_version_info {
+    return Intl.message('Copy', name: 'copy_version_info', desc: '', args: []);
+  }
+
+  /// `Copied`
+  String get version_copied_short {
+    return Intl.message(
+      'Copied',
+      name: 'version_copied_short',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Version info copied`
+  String get version_info_copied {
+    return Intl.message(
+      'Version info copied',
+      name: 'version_info_copied',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Software Update`
+  String get about_section_update {
+    return Intl.message(
+      'Software Update',
+      name: 'about_section_update',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Project & Licenses`
+  String get about_section_project {
+    return Intl.message(
+      'Project & Licenses',
+      name: 'about_section_project',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `GitHub Releases`
+  String get about_github_releases {
+    return Intl.message(
+      'GitHub Releases',
+      name: 'about_github_releases',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Update`
+  String get update_available_badge {
+    return Intl.message(
+      'Update',
+      name: 'update_available_badge',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Update available: {version}`
+  String update_available_title(Object version) {
+    return Intl.message(
+      'Update available: $version',
+      name: 'update_available_title',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `Checking for updates…`
+  String get update_checking {
+    return Intl.message(
+      'Checking for updates…',
+      name: 'update_checking',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Connecting to GitHub Releases`
+  String get update_checking_subtitle {
+    return Intl.message(
+      'Connecting to GitHub Releases',
+      name: 'update_checking_subtitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Up to date`
+  String get update_up_to_date {
+    return Intl.message(
+      'Up to date',
+      name: 'update_up_to_date',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Stable releases only · Tap to recheck`
+  String get update_up_to_date_stable_subtitle {
+    return Intl.message(
+      'Stable releases only · Tap to recheck',
+      name: 'update_up_to_date_stable_subtitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Nightly & stable · Tap to recheck`
+  String get update_up_to_date_nightly_subtitle {
+    return Intl.message(
+      'Nightly & stable · Tap to recheck',
+      name: 'update_up_to_date_nightly_subtitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Tap to check boitar/eros_fe releases`
+  String get update_check_idle_subtitle {
+    return Intl.message(
+      'Tap to check boitar/eros_fe releases',
+      name: 'update_check_idle_subtitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Update check failed`
+  String get update_check_failed {
+    return Intl.message(
+      'Update check failed',
+      name: 'update_check_failed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Could not reach GitHub · Tap to retry`
+  String get update_tap_to_retry {
+    return Intl.message(
+      'Could not reach GitHub · Tap to retry',
+      name: 'update_tap_to_retry',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Retry`
+  String get update_retry {
+    return Intl.message('Retry', name: 'update_retry', desc: '', args: []);
+  }
+
+  /// `Recheck`
+  String get update_recheck {
+    return Intl.message('Recheck', name: 'update_recheck', desc: '', args: []);
+  }
+
+  /// `View Details`
+  String get update_view_details {
+    return Intl.message(
+      'View Details',
+      name: 'update_view_details',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `View`
+  String get update_view_short {
+    return Intl.message('View', name: 'update_view_short', desc: '', args: []);
+  }
+
+  /// `Ignored {version}`
+  String update_ignored_version(Object version) {
+    return Intl.message(
+      'Ignored $version',
+      name: 'update_ignored_version',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `Muted · Tap to view or restore`
+  String get update_ignored_subtitle {
+    return Intl.message(
+      'Muted · Tap to view or restore',
+      name: 'update_ignored_subtitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Receive Nightly Updates`
+  String get update_receive_nightly {
+    return Intl.message(
+      'Receive Nightly Updates',
+      name: 'update_receive_nightly',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Checks latest Nightly pre-releases and stable releases`
+  String get update_receive_nightly_on_desc {
+    return Intl.message(
+      'Checks latest Nightly pre-releases and stable releases',
+      name: 'update_receive_nightly_on_desc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Enabled by default on Nightly builds · Checks Nightly & stable`
+  String get update_receive_nightly_on_default_desc {
+    return Intl.message(
+      'Enabled by default on Nightly builds · Checks Nightly & stable',
+      name: 'update_receive_nightly_on_default_desc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Checks stable releases only`
+  String get update_receive_nightly_off_desc {
+    return Intl.message(
+      'Checks stable releases only',
+      name: 'update_receive_nightly_off_desc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Tap to view release notes · Swipe up to dismiss`
+  String get update_banner_subtitle {
+    return Intl.message(
+      'Tap to view release notes · Swipe up to dismiss',
+      name: 'update_banner_subtitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Update Available`
+  String get update_sheet_title {
+    return Intl.message(
+      'Update Available',
+      name: 'update_sheet_title',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Ignored Update`
+  String get update_sheet_ignored_title {
+    return Intl.message(
+      'Ignored Update',
+      name: 'update_sheet_ignored_title',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Published {date}`
+  String update_published_on(Object date) {
+    return Intl.message(
+      'Published $date',
+      name: 'update_published_on',
+      desc: '',
+      args: [date],
+    );
+  }
+
+  /// `Release Notes`
+  String get update_release_notes {
+    return Intl.message(
+      'Release Notes',
+      name: 'update_release_notes',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No release notes provided. Open GitHub Release to inspect details.`
+  String get update_no_release_notes {
+    return Intl.message(
+      'No release notes provided. Open GitHub Release to inspect details.',
+      name: 'update_no_release_notes',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Download on GitHub Release`
+  String get update_download_github {
+    return Intl.message(
+      'Download on GitHub Release',
+      name: 'update_download_github',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Ignore This Version`
+  String get update_ignore_this_version {
+    return Intl.message(
+      'Ignore This Version',
+      name: 'update_ignore_this_version',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Unignore`
+  String get update_unignore_version {
+    return Intl.message(
+      'Unignore',
+      name: 'update_unignore_version',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Later`
+  String get update_later {
+    return Intl.message('Later', name: 'update_later', desc: '', args: []);
+  }
+
+  /// `{date} · View release notes`
+  String update_released_subtitle(Object date) {
+    return Intl.message(
+      '$date · View release notes',
+      name: 'update_released_subtitle',
+      desc: '',
+      args: [date],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<L10n> {

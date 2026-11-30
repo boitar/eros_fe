@@ -1,12 +1,18 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 
+import 'package:eros_fe/adaptive/adaptive_environment.dart';
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
+import 'package:eros_fe/common/controller/update_controller.dart';
+import 'package:eros_fe/common/model/app_version_info.dart';
 import 'package:eros_fe/common/parser/dawn_reward_parser.dart';
 import 'package:eros_fe/common/service/theme_service.dart';
 import 'package:eros_fe/const/eh_palette.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/pages/login/widget/login_material_chrome.dart';
+import 'package:eros_fe/widget/app_update_badge.dart';
+import 'package:eros_fe/widget/eh_sheet.dart';
 import 'package:eros_fe/widget/eh_svg_icon.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:get/get.dart';
@@ -151,6 +157,51 @@ class TopBannerQueue extends GetxService {
         builder: (context, dismiss) => _DawnRewardTopBanner(
           reward: reward,
           onDismiss: () => unawaited(dismiss(userDismissed: true)),
+        ),
+      ),
+    );
+  }
+
+  /// Convenience helper for enqueuing a lightweight app update banner sharing
+  /// the exact [LoginFloatingMaterial] family as auth-expiry and dawn banners.
+  void enqueueAppUpdate(
+    UpdateReleaseInfo release, {
+    required VoidCallback onOpenDetails,
+    Duration duration = const Duration(seconds: 6),
+    String? id,
+    bool Function()? shouldDisplay,
+    VoidCallback? onShown,
+    void Function({required bool userDismissed, required bool openedDetails})?
+        onDismissed,
+  }) {
+    var openedDetails = false;
+    var userSwipedDismiss = false;
+    enqueue(
+      TopBannerItem(
+        id: id ?? 'app-update-${release.tagName}',
+        duration: duration,
+        shouldDisplay: shouldDisplay,
+        onShown: onShown,
+        onDismissed: ({required bool userDismissed}) {
+          onDismissed?.call(
+            userDismissed: userDismissed,
+            openedDetails: openedDetails,
+          );
+        },
+        builder: (context, dismiss) => _AppUpdateTopBanner(
+          release: release,
+          onOpenDetails: () {
+            if (openedDetails || userSwipedDismiss) {
+              return;
+            }
+            openedDetails = true;
+            unawaited(dismiss(userDismissed: false));
+            onOpenDetails();
+          },
+          onDismiss: () {
+            userSwipedDismiss = true;
+            unawaited(dismiss(userDismissed: true));
+          },
         ),
       ),
     );
@@ -305,6 +356,58 @@ class _TopBannerOverlayHostState extends State<TopBannerOverlayHost>
     super.dispose();
   }
 
+  /// Resolves left/right horizontal bounds for top banners so unfolded iPhone
+  /// Duo layouts anchor the banner on the trailing pane clear of the central
+  /// fold (`x = 475.5pt ± 13.5pt`) and clear of the 84pt vertical rail.
+  static (double? left, double right) resolveHorizontalBounds({
+    required Size viewportSize,
+    required EdgeInsets safeArea,
+    required bool isDesktop,
+    AdaptiveEnvironmentSnapshot? environment,
+  }) {
+    if (isDesktop) {
+      return (null, 18);
+    }
+    const double minMargin = 12;
+    const double minDuoAvoidWidth = 27;
+    final effectiveRight = math.max(safeArea.right, environment?.safeArea.right ?? 0.0);
+
+    double? avoidRight;
+    if (environment != null) {
+      for (final region in environment.activeDivisionRegions) {
+        final fold = region.frame;
+        if (fold.height > fold.width && fold.height > 0) {
+          final center = (fold.left + fold.right) / 2;
+          final halfAvoid = math.max(fold.width, minDuoAvoidWidth) / 2;
+          avoidRight = center + halfAvoid;
+          break;
+        }
+      }
+      if (avoidRight == null &&
+          environment.nativeSupported &&
+          environment.duoVerticalBar &&
+          viewportSize.width >= EhSheetFrame.duoInnerMinWidth) {
+        avoidRight = viewportSize.width / 2 + minDuoAvoidWidth / 2;
+      }
+    }
+    if (avoidRight == null &&
+        PlatformCapabilities.hostPlatform == TargetPlatform.iOS &&
+        viewportSize.width >= EhSheetFrame.duoInnerMinWidth &&
+        viewportSize.width < 1024 &&
+        viewportSize.height >= 600 &&
+        viewportSize.height < 768) {
+      avoidRight = viewportSize.width / 2 + minDuoAvoidWidth / 2;
+    }
+
+    if (avoidRight != null) {
+      final trailingPaneWidth = viewportSize.width - effectiveRight - avoidRight;
+      if (trailingPaneWidth >= 260) {
+        return (avoidRight + minMargin, effectiveRight + minMargin);
+      }
+    }
+    return (minMargin, minMargin);
+  }
+
   @override
   Widget build(BuildContext context) {
     final current = _displayed;
@@ -312,6 +415,25 @@ class _TopBannerOverlayHostState extends State<TopBannerOverlayHost>
     if (current != null) {
       _builtItemId = current.id;
     }
+
+    final media = MediaQuery.of(context);
+    final liveServiceEnv = Get.isRegistered<AdaptiveEnvironmentService>()
+        ? Get.find<AdaptiveEnvironmentService>().snapshot.value
+        : null;
+    final env =
+        AdaptiveEnvironmentScope.maybeOf(context) ??
+        (liveServiceEnv != null && !liveServiceEnv.size.isEmpty
+            ? liveServiceEnv
+            : null);
+    final (double? resolvedLeft, double resolvedRight) =
+        resolveHorizontalBounds(
+          viewportSize: media.size,
+          safeArea: media.padding,
+          isDesktop: isDesktop,
+          environment: env,
+        );
+    final bool anchoredTrailingPane =
+        !isDesktop && resolvedLeft != null && resolvedLeft > 20;
 
     // Keep widget.child permanently at index 0 of this Stack so showing or
     // hiding a banner never unmounts or resets the home navigation tree.
@@ -322,9 +444,11 @@ class _TopBannerOverlayHostState extends State<TopBannerOverlayHost>
           Positioned(
             key: ValueKey<String>('top-banner-slot-${current.id}'),
             top: 0,
-            left: isDesktop ? null : 12,
-            right: isDesktop ? 18 : 12,
+            left: resolvedLeft,
+            right: resolvedRight,
             child: SafeArea(
+              left: !anchoredTrailingPane,
+              right: !anchoredTrailingPane,
               bottom: false,
               child: Padding(
                 padding: EdgeInsets.only(top: isDesktop ? 52 : 6),
@@ -433,6 +557,155 @@ class _DawnRewardTopBanner extends StatelessWidget {
                   ],
                 ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AppUpdateTopBanner extends StatelessWidget {
+  const _AppUpdateTopBanner({
+    required this.release,
+    required this.onOpenDetails,
+    required this.onDismiss,
+  });
+
+  final UpdateReleaseInfo release;
+  final VoidCallback onOpenDetails;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ehTheme.palette;
+    final l10n = L10n.of(context);
+    final isDesktop = PlatformCapabilities.isDesktop;
+    final isNightly = release.isPrerelease;
+    final iconFg = (isNightly
+            ? AppUpdateColors.nightlyFg
+            : AppUpdateColors.stableFg)
+        .resolveFrom(context);
+    final iconBg = (isNightly
+            ? AppUpdateColors.nightlyBg
+            : AppUpdateColors.stableBg)
+        .resolveFrom(context);
+    final channel = isNightly
+        ? AppReleaseChannel.nightly
+        : AppReleaseChannel.stable;
+
+    return GestureDetector(
+      key: const ValueKey<String>('app-update-top-banner'),
+      behavior: HitTestBehavior.opaque,
+      onTap: onOpenDetails,
+      onVerticalDragEnd: (details) {
+        if ((details.primaryVelocity ?? 0) < -80) {
+          onDismiss();
+        }
+      },
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: 58,
+          maxWidth: isDesktop ? 440 : 520,
+        ),
+        child: LoginFloatingMaterial(
+          radius: isDesktop ? 999 : 24,
+          tone: LoginGlassTone.regular,
+          padding: EdgeInsets.symmetric(
+            horizontal: isDesktop ? 14 : 12,
+            vertical: isDesktop ? 8 : 10,
+          ),
+          child: Row(
+            mainAxisSize: isDesktop ? MainAxisSize.min : MainAxisSize.max,
+            children: <Widget>[
+              Container(
+                width: isDesktop ? 32 : 36,
+                height: isDesktop ? 32 : 36,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: EhSvgIcon(
+                  isNightly
+                      ? CupertinoIcons.lab_flask
+                      : CupertinoIcons.arrow_up_circle,
+                  size: isDesktop ? 17 : 18,
+                  color: iconFg,
+                ),
+              ),
+              const SizedBox(width: 11),
+              Flexible(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            l10n.update_available_title(release.version),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: palette.text1.resolveFrom(context),
+                              fontFeatures: const <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        AppChannelPill(channel: channel, compact: true),
+                      ],
+                    ),
+                    if (!isDesktop) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        l10n.update_banner_subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: palette.text2.resolveFrom(context),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              LoginTintedActionPill(
+                key: const ValueKey<String>('app-update-banner-action'),
+                label: l10n.update_view_short,
+                height: isDesktop ? 28 : 32,
+                horizontalPadding: 13,
+                onPressed: onOpenDetails,
+              ),
+              if (isDesktop) ...<Widget>[
+                const SizedBox(width: 6),
+                Semantics(
+                  button: true,
+                  label: CupertinoLocalizations.of(context)
+                      .modalBarrierDismissLabel,
+                  child: GestureDetector(
+                    key: const ValueKey<String>('app-update-banner-dismiss'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onDismiss,
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: EhSvgIcon(
+                        CupertinoIcons.xmark,
+                        size: 13,
+                        color: palette.text3.resolveFrom(context),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

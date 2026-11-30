@@ -44,13 +44,18 @@ class ResolveReleaseMetadataTest(unittest.TestCase):
         )
         self.assertEqual(meta.build_name, "1.12.0")
         self.assertEqual(meta.build_number, DEFAULT_BUILD_NUMBER_OFFSET + 25)
+        self.assertEqual(meta.display_version, "1.12.0-nightly")
         self.assertEqual(meta.artifact_version, "1.12.0-nightly+575")
+        self.assertEqual(meta.release_channel, "nightly")
         self.assertEqual(meta.pubspec_version, "1.11.2+571")
         self.assertTrue(meta.is_tag_release)
         self.assertTrue(meta.is_prerelease)
         self.assertFalse(meta.android_only_arm64)
         self.assertEqual(meta.build_date, "20261128")
         self.assertEqual(meta.short_sha, "752a82401")
+        outputs = meta.to_output_dict()
+        self.assertEqual(outputs["display_version"], "1.12.0-nightly")
+        self.assertEqual(outputs["release_channel"], "nightly")
 
     def test_stable_tag_uses_semver_and_monotonic_build_number(self) -> None:
         meta = resolve_metadata(
@@ -63,7 +68,9 @@ class ResolveReleaseMetadataTest(unittest.TestCase):
         )
         self.assertEqual(meta.build_name, "1.12.0")
         self.assertEqual(meta.build_number, 580)
+        self.assertEqual(meta.display_version, "1.12.0")
         self.assertEqual(meta.artifact_version, "1.12.0+580")
+        self.assertEqual(meta.release_channel, "stable")
         self.assertTrue(meta.is_tag_release)
         self.assertFalse(meta.is_prerelease)
         self.assertFalse(meta.android_only_arm64)
@@ -97,10 +104,10 @@ class ResolveReleaseMetadataTest(unittest.TestCase):
         self.assertFalse(meta.is_prerelease)
 
     def test_rc_and_dated_nightly_tags_are_prereleases(self) -> None:
-        for tag, expected_artifact in [
-            ("v1.12.0-rc.1", "1.12.0-rc.1+580"),
-            ("v1.12.0-nightly.20261128", "1.12.0-nightly.20261128+580"),
-            ("v1.12.0-dev.1", "1.12.0-dev.1+580"),
+        for tag, expected_display, expected_artifact in [
+            ("v1.12.0-rc.1", "1.12.0-rc.1", "1.12.0-rc.1+580"),
+            ("v1.12.0-nightly.20261128", "1.12.0-nightly.20261128", "1.12.0-nightly.20261128+580"),
+            ("v1.12.0-dev.1", "1.12.0-dev.1", "1.12.0-dev.1+580"),
         ]:
             meta = resolve_metadata(
                 pubspec_text=SAMPLE_PUBSPEC,
@@ -111,7 +118,9 @@ class ResolveReleaseMetadataTest(unittest.TestCase):
                 now=self.fixed_now,
             )
             self.assertEqual(meta.build_name, "1.12.0")
+            self.assertEqual(meta.display_version, expected_display)
             self.assertEqual(meta.artifact_version, expected_artifact)
+            self.assertEqual(meta.release_channel, "nightly")
             self.assertTrue(meta.is_prerelease)
 
     def test_branch_push_keeps_pubspec_version_and_arm64_only(self) -> None:
@@ -126,7 +135,9 @@ class ResolveReleaseMetadataTest(unittest.TestCase):
         )
         self.assertEqual(meta.build_name, "1.11.2")
         self.assertEqual(meta.build_number, 571)
+        self.assertEqual(meta.display_version, "1.11.2")
         self.assertEqual(meta.artifact_version, "1.11.2+571")
+        self.assertEqual(meta.release_channel, "dev")
         self.assertFalse(meta.is_tag_release)
         self.assertFalse(meta.is_prerelease)
         self.assertTrue(meta.android_only_arm64)

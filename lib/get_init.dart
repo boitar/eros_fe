@@ -17,6 +17,7 @@ import 'common/controller/localfav_controller.dart';
 import 'common/controller/quicksearch_controller.dart';
 import 'common/controller/tag_controller.dart';
 import 'common/controller/tag_trans_controller.dart';
+import 'common/controller/update_controller.dart';
 import 'common/controller/user_controller.dart';
 import 'common/controller/webdav_controller.dart';
 import 'common/service/auth_session_service.dart';
@@ -68,6 +69,7 @@ void getinit() {
   Get.lazyPut(() => UserController(), fenix: true);
   Get.lazyPut(() => AuthSessionService(), fenix: true);
   Get.put(TopBannerQueue(), permanent: true);
+  Get.put(UpdateController(), permanent: true);
   Get.lazyPut(() => ImageLimitService(), fenix: true);
   Get.lazyPut(() => DawnRewardService(), fenix: true);
   Get.lazyPut(() => AvatarController(), fenix: true);

@@ -46,7 +46,9 @@ jobs:
     outputs:
       build_name: ${{ steps.meta.outputs.build_name }}
       build_number: ${{ steps.meta.outputs.build_number }}
+      display_version: ${{ steps.meta.outputs.display_version }}
       artifact_version: ${{ steps.meta.outputs.artifact_version }}
+      release_channel: ${{ steps.meta.outputs.release_channel }}
       pubspec_version: ${{ steps.meta.outputs.pubspec_version }}
       is_tag_release: ${{ steps.meta.outputs.is_tag_release }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
@@ -76,7 +78,9 @@ jobs:
     env:
       build_name: ${{ needs.Resolve_metadata.outputs.build_name }}
       build_number: ${{ needs.Resolve_metadata.outputs.build_number }}
+      display_version: ${{ needs.Resolve_metadata.outputs.display_version }}
       app_version: ${{ needs.Resolve_metadata.outputs.artifact_version }}
+      release_channel: ${{ needs.Resolve_metadata.outputs.release_channel }}
       is_tag_release: ${{ needs.Resolve_metadata.outputs.is_tag_release }}
       is_prerelease: ${{ needs.Resolve_metadata.outputs.is_prerelease }}
       android_only_arm64: ${{ needs.Resolve_metadata.outputs.android_only_arm64 }}
@@ -106,7 +110,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "Artifact version: ${app_version} (build-name=${build_name}, build-number=${build_number}) | Tag release: ${is_tag_release} | Pre-release: ${is_prerelease} | Android arm64-only: ${android_only_arm64}"
+          echo "Artifact version: ${app_version} (display=${display_version}, channel=${release_channel}, build-name=${build_name}, build-number=${build_number}) | Tag release: ${is_tag_release} | Pre-release: ${is_prerelease} | Android arm64-only: ${android_only_arm64}"
 
       - name: Prepare secretless fork config
         shell: bash
@@ -287,7 +291,11 @@ jobs:
             # Note: build.gradle uses splits.abi (without --split-per-abi), so all 4 APKs carry versionCode=${build_number}.
             ANDROID_UNSIGNED_RELEASE=true flutter build apk --release --no-pub \
               --build-name="${build_name}" \
-              --build-number="${build_number}"
+              --build-number="${build_number}" \
+              --dart-define=APP_DISPLAY_VERSION="${display_version}" \
+              --dart-define=APP_CHANNEL="${release_channel}" \
+              --dart-define=APP_COMMIT_SHA="${short_sha}" \
+              --dart-define=APP_BUILD_DATE="${build_date}"
             shopt -s nullglob
             apks=(build/app/outputs/apk/release/*-release-unsigned.apk)
             if [ ${#apks[@]} -ne 4 ]; then
@@ -303,7 +311,11 @@ jobs:
             # Daily push preview: fast arm64-v8a debug-signed APK ready for direct install.
             ANDROID_ONLY_ARM64=true flutter build apk --release --target-platform android-arm64 --no-pub \
               --build-name="${build_name}" \
-              --build-number="${build_number}"
+              --build-number="${build_number}" \
+              --dart-define=APP_DISPLAY_VERSION="${display_version}" \
+              --dart-define=APP_CHANNEL="${release_channel}" \
+              --dart-define=APP_COMMIT_SHA="${short_sha}" \
+              --dart-define=APP_BUILD_DATE="${build_date}"
             shopt -s nullglob
             apks=(build/app/outputs/apk/release/*-release.apk)
             if [ ${#apks[@]} -ne 1 ]; then
@@ -319,7 +331,11 @@ jobs:
             # Manual workflow_dispatch with all ABIs (non-tag): debug-signed all 4 APKs.
             flutter build apk --release --no-pub \
               --build-name="${build_name}" \
-              --build-number="${build_number}"
+              --build-number="${build_number}" \
+              --dart-define=APP_DISPLAY_VERSION="${display_version}" \
+              --dart-define=APP_CHANNEL="${release_channel}" \
+              --dart-define=APP_COMMIT_SHA="${short_sha}" \
+              --dart-define=APP_BUILD_DATE="${build_date}"
             shopt -s nullglob
             apks=(build/app/outputs/apk/release/*-release.apk)
             if [ ${#apks[@]} -ne 4 ]; then
@@ -344,7 +360,11 @@ jobs:
           set -euo pipefail
           flutter build ios --release --no-codesign --no-pub \
             --build-name="${build_name}" \
-            --build-number="${build_number}"
+            --build-number="${build_number}" \
+            --dart-define=APP_DISPLAY_VERSION="${display_version}" \
+            --dart-define=APP_CHANNEL="${release_channel}" \
+            --dart-define=APP_COMMIT_SHA="${short_sha}" \
+            --dart-define=APP_BUILD_DATE="${build_date}"
           app_src=$(ls -d build/ios/iphoneos/*.app)
           rm -f "$app_src/GoogleService-Info.plist" "$app_src/embedded.mobileprovision"
           sh scripts/thin-payload.sh "$app_src"
@@ -391,7 +411,11 @@ jobs:
           set -euo pipefail
           flutter build macos --release --no-pub \
             --build-name="${build_name}" \
-            --build-number="${build_number}"
+            --build-number="${build_number}" \
+            --dart-define=APP_DISPLAY_VERSION="${display_version}" \
+            --dart-define=APP_CHANNEL="${release_channel}" \
+            --dart-define=APP_COMMIT_SHA="${short_sha}" \
+            --dart-define=APP_BUILD_DATE="${build_date}"
           app_src="build/macos/Build/Products/Release/fehviewer.app"
           test -d "$app_src"
 
@@ -446,7 +470,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          flutter build windows --release --no-pub --build-name="$($env:build_name)" --build-number="$($env:build_number)"
+          flutter build windows --release --no-pub --build-name="$($env:build_name)" --build-number="$($env:build_number)" --dart-define=APP_DISPLAY_VERSION="$($env:display_version)" --dart-define=APP_CHANNEL="$($env:release_channel)" --dart-define=APP_COMMIT_SHA="$($env:short_sha)" --dart-define=APP_BUILD_DATE="$($env:build_date)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $srcDir = "build\windows\x64\runner\Release"
