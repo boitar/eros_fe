@@ -700,6 +700,9 @@ class AuthStrings {
 
   String get accountPageTitle => zh ? '账号与登录态' : 'Account & Session';
   String get changeAvatar => zh ? '更换头像' : 'Change avatar';
+  String get manageAvatar => zh ? '管理头像' : 'Manage avatar';
+  String get syncingAvatar => zh ? '同步中…' : 'Syncing…';
+  String get localAvatarTag => zh ? '仅本机头像' : 'Local only';
   String get sessionValid => zh ? '登录态有效' : 'Session active';
   String get sessionExpiring => zh ? '即将到期' : 'Expiring soon';
   String get sessionExpired => zh ? '监控周期已满' : 'Renewal recommended';

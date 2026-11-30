@@ -342,8 +342,63 @@ class MessageLookup extends MessageLookupByLibrary {
     "avatar_local_success": MessageLookupByLibrary.simpleMessage(
       "Avatar updated",
     ),
+    "avatar_manage_title": MessageLookupByLibrary.simpleMessage(
+      "Manage Avatar",
+    ),
+    "avatar_preview_desc_empty": MessageLookupByLibrary.simpleMessage(
+      "No avatar set yet; reload from forum or choose a new image",
+    ),
+    "avatar_preview_desc_forum": MessageLookupByLibrary.simpleMessage(
+      "Synced with your E-Hentai forum profile",
+    ),
+    "avatar_preview_desc_local": MessageLookupByLibrary.simpleMessage(
+      "Saved on this device only; reloading switches back to your forum avatar",
+    ),
+    "avatar_reload_cf_message": MessageLookupByLibrary.simpleMessage(
+      "The forum is protected by Cloudflare. Complete the verification in the built-in browser to retry loading automatically.",
+    ),
+    "avatar_reload_desc_forum": MessageLookupByLibrary.simpleMessage(
+      "Fetch the latest avatar and clear local cache",
+    ),
+    "avatar_reload_desc_local": MessageLookupByLibrary.simpleMessage(
+      "Switch back to your forum avatar",
+    ),
+    "avatar_reload_empty_cleared": MessageLookupByLibrary.simpleMessage(
+      "No forum avatar is set; restored default avatar",
+    ),
+    "avatar_reload_empty_kept_local": MessageLookupByLibrary.simpleMessage(
+      "No forum avatar is set; kept your local custom avatar",
+    ),
+    "avatar_reload_failed": MessageLookupByLibrary.simpleMessage(
+      "Failed to reload forum avatar. Check your network or proxy and try again.",
+    ),
+    "avatar_reload_from_forum": MessageLookupByLibrary.simpleMessage(
+      "Reload Avatar from Forum",
+    ),
+    "avatar_reload_success": MessageLookupByLibrary.simpleMessage(
+      "Forum avatar reloaded",
+    ),
+    "avatar_reloading": MessageLookupByLibrary.simpleMessage(
+      "Syncing avatar from forum…",
+    ),
+    "avatar_retry": MessageLookupByLibrary.simpleMessage("Retry"),
+    "avatar_section_replace": MessageLookupByLibrary.simpleMessage(
+      "Choose New Avatar",
+    ),
+    "avatar_section_sync": MessageLookupByLibrary.simpleMessage(
+      "Sync from Forum",
+    ),
     "avatar_source": MessageLookupByLibrary.simpleMessage(
       "Choose Image Source",
+    ),
+    "avatar_source_badge_empty": MessageLookupByLibrary.simpleMessage(
+      "No Avatar",
+    ),
+    "avatar_source_badge_forum": MessageLookupByLibrary.simpleMessage(
+      "Forum Avatar",
+    ),
+    "avatar_source_badge_local": MessageLookupByLibrary.simpleMessage(
+      "Local Only",
     ),
     "avatar_target": MessageLookupByLibrary.simpleMessage(
       "Where to use this avatar?",
@@ -356,6 +411,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "avatar_use_local": MessageLookupByLibrary.simpleMessage(
       "Use on This Device Only",
+    ),
+    "avatar_verify_and_retry": MessageLookupByLibrary.simpleMessage(
+      "Verify & Retry",
     ),
     "back": MessageLookupByLibrary.simpleMessage("Back"),
     "back_to_top": MessageLookupByLibrary.simpleMessage("Back to Top"),

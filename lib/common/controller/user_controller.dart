@@ -1,3 +1,8 @@
+import 'dart:async';
+import 'dart:io' as io;
+import 'dart:math' as math;
+
+import 'package:eros_fe/common/controller/avatar_controller.dart';
 import 'package:eros_fe/common/controller/base_controller.dart';
 import 'package:eros_fe/common/controller/favorite_state_store.dart';
 import 'package:eros_fe/common/controller/gallerycache_controller.dart';
@@ -13,40 +18,188 @@ import 'package:eros_fe/network/request.dart';
 import 'package:eros_fe/pages/tab/controller/favorite/favorite_tabbar_controller.dart';
 import 'package:eros_fe/utils/avatar_store.dart';
 import 'package:eros_fe/utils/logger.dart';
+import 'package:eros_fe/widget/image/eh_cached_network_image.dart';
 import 'package:eros_fe/widget/liquid_glass_popup.dart';
+import 'package:extended_image/extended_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as inapp;
 import 'package:get/get.dart';
 import 'package:webview_cookie_manager_plus/webview_cookie_manager_plus.dart';
 
+/// Result status of manually reloading the user's forum avatar.
+enum AvatarReloadStatus {
+  /// Forum returned a non-empty avatar URL and local caches were evicted.
+  updated,
+
+  /// Forum currently has no avatar set; previous remote avatar was cleared.
+  forumEmptyCleared,
+
+  /// Forum currently has no avatar set; user's local custom avatar was kept.
+  forumEmptyKeptLocal,
+
+  /// A newer avatar mutation superseded this reload before it completed.
+  superseded,
+}
+
+@immutable
+class AvatarReloadResult {
+  const AvatarReloadResult({
+    required this.status,
+    this.avatarUrl,
+    this.nickName,
+  });
+
+  final AvatarReloadStatus status;
+  final String? avatarUrl;
+  final String? nickName;
+}
+
 class UserController extends ProfileController {
   UserController({
     Future<User?> Function(String)? loadAvatarProfile,
     Future<String> Function(String, String)? saveAvatarFile,
     Future<bool> Function(String, void Function())? uploadAvatar,
-  })  : _loadAvatarProfile = loadAvatarProfile ?? getUserInfo,
+    Future<void> Function(String url, {String? cacheKey})? evictAvatarCache,
+  })  : _loadAvatarProfile = loadAvatarProfile ??
+            ((memberId) => getUserInfo(memberId, forceRefresh: true)),
         _saveAvatarFile = saveAvatarFile ??
             ((path, owner) => AvatarStore.saveFromFile(path, memberId: owner)),
         _uploadAvatar = uploadAvatar ??
-            ((path, check) => uploadAvatarToForum(path, checkAccount: check));
+            ((path, check) => uploadAvatarToForum(path, checkAccount: check)),
+        _evictAvatarCache = evictAvatarCache ??
+            ((url, {String? cacheKey}) =>
+                evictEhCachedImage(url, cacheKey: cacheKey));
 
   final Future<User?> Function(String) _loadAvatarProfile;
   final Future<String> Function(String, String) _saveAvatarFile;
   final Future<bool> Function(String, void Function()) _uploadAvatar;
+  final Future<void> Function(String url, {String? cacheKey}) _evictAvatarCache;
   (String?, String?)? _avatarIdentity;
   int _avatarRevision = 0;
   int _avatarOperation = 0;
+  static final String _processAvatarSalt =
+      '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}'
+      '_${math.Random().nextInt(0x7fffffff).toRadixString(36)}';
+  static int _globalAvatarSessionSeq = 0;
+
+  static String _nextAvatarCacheEpoch() =>
+      '${_processAvatarSalt}_${++_globalAvatarSessionSeq}';
+
+  int _reloadGeneration = 0;
   bool _avatarClosed = false;
   User _lastUserForFavorites = kDefUser;
   bool _updatingAvatarMetadata = false;
+  String _avatarCacheEpoch = _nextAvatarCacheEpoch();
+  String? _lastVersionedRemoteCacheKey;
+
+  /// Monotonically incremented whenever the signed-in user's avatar changes or
+  /// is forcibly reloaded, so mounted [UserAvatarImage] widgets repaint even
+  /// when the forum reuses the exact same avatar URL.
+  final RxInt avatarVersion = 0.obs;
+
+  /// True while a manual forum avatar reload is in flight.
+  final RxBool avatarReloading = false.obs;
+
+  bool get isLocalAvatar => AvatarStore.isLocalAvatarPath(user.value.avatarUrl);
+
+  bool get hasAvatar => user.value.avatarUrl?.trim().isNotEmpty ?? false;
+
+  String _versionedRemoteCacheKey(String resolvedUrl, int version) =>
+      '${resolvedUrl.handleUrl}#v$version-$_avatarCacheEpoch';
+
+  void _retireLastVersionedRemoteCacheKey() {
+    final obsoleteKey = _lastVersionedRemoteCacheKey;
+    _lastVersionedRemoteCacheKey = null;
+    if (obsoleteKey != null && obsoleteKey.isNotEmpty) {
+      unawaited(
+        AvatarImagePinCache.removeObsoleteVersionedDiskKey(obsoleteKey),
+      );
+    }
+  }
+
+  /// Cache key for the current user's remote avatar URL at [version].
+  /// Returns `null` when [version] is 0 or [resolvedUrl] is not the active
+  /// user's avatar (e.g. another member's comment avatar).
+  ///
+  /// Includes a per-account-session & per-process epoch so signing out and back
+  /// in (or restarting the app) never reuses an evicted or prior-session
+  /// versioned disk cache entry.
+  String? avatarCacheKeyFor(String resolvedUrl, {int? version}) {
+    final effectiveVersion = version ?? avatarVersion.value;
+    if (effectiveVersion <= 0) {
+      return null;
+    }
+    final activeUrl = user.value.avatarUrl?.trim() ?? '';
+    if (!AvatarStore.isRemoteAvatarUrl(activeUrl)) {
+      return null;
+    }
+    if (resolvedUrl.handleUrl != activeUrl.handleUrl) {
+      return null;
+    }
+    return _versionedRemoteCacheKey(resolvedUrl, effectiveVersion);
+  }
+
+  /// Safe reactive accessors for callers that may run against minimal test
+  /// doubles implementing [UserController].
+  static RxInt? maybeAvatarVersionRx(UserController controller) {
+    try {
+      return controller.avatarVersion;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static RxBool? maybeAvatarReloadingRx(UserController controller) {
+    try {
+      return controller.avatarReloading;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Rx<User>? maybeUserRx(UserController controller) {
+    try {
+      return controller.user;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _prewarmActiveAvatar() {
+    if (_avatarClosed || !isLogin) {
+      return;
+    }
+    final raw = user.value.avatarUrl?.trim() ?? '';
+    if (raw.isEmpty) {
+      return;
+    }
+    final resolved = AvatarStore.resolveLocalPath(raw);
+    if (resolved.isEmpty) {
+      return;
+    }
+    final cacheKey = AvatarStore.isRemoteAvatarUrl(resolved)
+        ? avatarCacheKeyFor(resolved)
+        : null;
+    unawaited(AvatarImagePinCache.prewarmFromDisk(resolved, cacheKey: cacheKey));
+  }
 
   void _observeAvatarIdentity() {
     final identity = (user.value.memberId, user.value.passHash);
     if (_avatarIdentity != identity) {
+      final hadPrevious = _avatarIdentity != null;
       _avatarIdentity = identity;
       _avatarRevision++;
       _avatarOperation++;
+      _reloadGeneration++;
+      avatarReloading.value = false;
+      if (hadPrevious) {
+        avatarVersion.value = 0;
+        _avatarCacheEpoch = _nextAvatarCacheEpoch();
+        AvatarImagePinCache.clear();
+        _retireLastVersionedRemoteCacheKey();
+      }
+      _prewarmActiveAvatar();
     }
   }
 
@@ -194,21 +347,177 @@ class UserController extends ProfileController {
     }
   }
 
+  Future<void> _evictRemoteAvatarCaches({
+    required String prevUrl,
+    String nextUrl = '',
+    required int prevVersion,
+  }) async {
+    if (AvatarStore.isLocalAvatarPath(prevUrl)) {
+      AvatarImagePinCache.forgetPrefix(
+        'file:${AvatarStore.resolveLocalPath(prevUrl)}',
+      );
+    }
+    final targets = <String>{
+      if (AvatarStore.isRemoteAvatarUrl(prevUrl)) prevUrl.trim(),
+      if (AvatarStore.isRemoteAvatarUrl(nextUrl)) nextUrl.trim(),
+    };
+    for (final url in targets) {
+      final versionedKey = prevVersion > 0
+          ? _versionedRemoteCacheKey(url, prevVersion)
+          : null;
+      await _evictAvatarCache(url, cacheKey: versionedKey);
+    }
+  }
+
+  String _cachedCommentForumAvatar(String memberId) {
+    if (!Get.isRegistered<AvatarController>()) {
+      return '';
+    }
+    try {
+      return Get.find<AvatarController>().getAvatarUrl(memberId)?.trim() ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  void _syncAvatarControllerCache({
+    required String memberId,
+    required String avatarUrl,
+    String? nickName,
+  }) {
+    if (!Get.isRegistered<AvatarController>()) {
+      return;
+    }
+    try {
+      Get.find<AvatarController>().updateCachedUserAvatar(
+        memberId: memberId,
+        avatarUrl: avatarUrl,
+        nickName: nickName,
+      );
+    } catch (_) {}
+  }
+
+  /// 强制从论坛拉取最新头像与昵称，主动清除旧图内存/磁盘缓存并递增版本号强制重绘。
+  /// 若论坛当前未设置头像且本机正在使用自定义头像，则保留本机头像避免误清空。
+  Future<AvatarReloadResult> reloadForumAvatar({
+    AvatarAccountToken? account,
+  }) async {
+    final expected = account ?? captureAvatarAccount();
+    checkAvatarAccount(expected);
+    final operation = ++_avatarOperation;
+    final reloadGen = ++_reloadGeneration;
+    final prevUrl = user.value.avatarUrl?.trim() ?? '';
+    final prevVersion = avatarVersion.value;
+    avatarReloading.value = true;
+    try {
+      final User? info = await _loadAvatarProfile(expected.memberId);
+      checkAvatarAccount(expected);
+      if (operation != _avatarOperation) {
+        return const AvatarReloadResult(status: AvatarReloadStatus.superseded);
+      }
+      final fetchedAvatar = info?.avatarUrl?.trim() ?? '';
+      final fetchedNick = info?.nickName?.trim();
+      final nextNick = (fetchedNick != null && fetchedNick.isNotEmpty)
+          ? fetchedNick
+          : user.value.nickName;
+
+      if (fetchedAvatar.isEmpty) {
+        if (AvatarStore.isLocalAvatarPath(prevUrl)) {
+          final prevForumCommentAvatar =
+              _cachedCommentForumAvatar(expected.memberId);
+          if (AvatarStore.isRemoteAvatarUrl(prevForumCommentAvatar)) {
+            await _evictRemoteAvatarCaches(
+              prevUrl: prevForumCommentAvatar,
+              prevVersion: prevVersion,
+            );
+            checkAvatarAccount(expected);
+            if (operation != _avatarOperation) {
+              return const AvatarReloadResult(
+                  status: AvatarReloadStatus.superseded);
+            }
+          }
+          if (nextNick != user.value.nickName) {
+            _setAvatarUser(user.value.copyWith(nickName: nextNick?.oN));
+          }
+          _syncAvatarControllerCache(
+            memberId: expected.memberId,
+            avatarUrl: '',
+            nickName: nextNick,
+          );
+          _retireLastVersionedRemoteCacheKey();
+          avatarVersion.value++;
+          return AvatarReloadResult(
+            status: AvatarReloadStatus.forumEmptyKeptLocal,
+            avatarUrl: prevUrl,
+            nickName: nextNick,
+          );
+        }
+        await _evictRemoteAvatarCaches(
+          prevUrl: prevUrl,
+          prevVersion: prevVersion,
+        );
+        checkAvatarAccount(expected);
+        if (operation != _avatarOperation) {
+          return const AvatarReloadResult(status: AvatarReloadStatus.superseded);
+        }
+        _setAvatarUser(user.value.copyWith(
+          nickName: nextNick?.oN,
+          avatarUrl: ''.oN,
+        ));
+        _syncAvatarControllerCache(
+          memberId: expected.memberId,
+          avatarUrl: '',
+          nickName: nextNick,
+        );
+        _retireLastVersionedRemoteCacheKey();
+        avatarVersion.value++;
+        return AvatarReloadResult(
+          status: AvatarReloadStatus.forumEmptyCleared,
+          avatarUrl: '',
+          nickName: nextNick,
+        );
+      }
+
+      await _evictRemoteAvatarCaches(
+        prevUrl: prevUrl,
+        nextUrl: fetchedAvatar,
+        prevVersion: prevVersion,
+      );
+      checkAvatarAccount(expected);
+      if (operation != _avatarOperation) {
+        return const AvatarReloadResult(status: AvatarReloadStatus.superseded);
+      }
+      _setAvatarUser(user.value.copyWith(
+        nickName: nextNick?.oN,
+        avatarUrl: fetchedAvatar.oN,
+      ));
+      _syncAvatarControllerCache(
+        memberId: expected.memberId,
+        avatarUrl: fetchedAvatar,
+        nickName: nextNick,
+      );
+      avatarVersion.value++;
+      _lastVersionedRemoteCacheKey = AvatarStore.isRemoteAvatarUrl(fetchedAvatar)
+          ? _versionedRemoteCacheKey(fetchedAvatar, avatarVersion.value)
+          : null;
+      return AvatarReloadResult(
+        status: AvatarReloadStatus.updated,
+        avatarUrl: fetchedAvatar,
+        nickName: nextNick,
+      );
+    } finally {
+      if (reloadGen == _reloadGeneration) {
+        avatarReloading.value = false;
+      }
+    }
+  }
+
   /// 刷新当前登录用户的论坛昵称与头像
   Future<void> refreshOwnUserInfo() async {
     if (!isLogin) {
       return;
     }
-    final account = captureAvatarAccount();
-    final operation = ++_avatarOperation;
-    final User? info = await _loadAvatarProfile(account.memberId);
-    checkAvatarAccount(account);
-    if (info != null && operation == _avatarOperation) {
-      _setAvatarUser(user.value.copyWith(
-        nickName: info.nickName?.oN,
-        avatarUrl: info.avatarUrl?.oN,
-      ));
-    }
+    await reloadForumAvatar();
   }
 
   /// 设置本地头像：复制图片到应用头像目录并指向它
@@ -226,16 +535,39 @@ class UserController extends ProfileController {
   /// 直接指向已存放于头像目录的本地文件
   void setLocalAvatarPath(String path, {AvatarAccountToken? account}) {
     checkAvatarAccount(account ?? captureAvatarAccount());
+    final prevUrl = user.value.avatarUrl?.trim() ?? '';
+    final resolvedNext = AvatarStore.resolveLocalPath(path.trim());
+    if (AvatarStore.isLocalAvatarPath(prevUrl)) {
+      final resolvedPrev = AvatarStore.resolveLocalPath(prevUrl);
+      AvatarImagePinCache.forgetPrefix('file:$resolvedPrev');
+      try {
+        unawaited(ExtendedFileImageProvider(io.File(resolvedPrev))
+            .evict()
+            .catchError((Object _) => false));
+      } catch (_) {}
+    }
+    if (resolvedNext.isNotEmpty) {
+      AvatarImagePinCache.forgetPrefix('file:$resolvedNext');
+      try {
+        unawaited(ExtendedFileImageProvider(io.File(resolvedNext))
+            .evict()
+            .catchError((Object _) => false));
+      } catch (_) {}
+    }
+    _retireLastVersionedRemoteCacheKey();
     _avatarOperation++;
     _setAvatarUser(user.value.copyWith(avatarUrl: path.oN));
+    avatarVersion.value++;
   }
 
-  /// 上传头像到 EH 论坛，成功后刷新论坛资料（新头像 URL 自动持久化）
+  /// 上传头像到 EH 论坛，成功后刷新论坛资料（新头像 URL 自动持久化并穿透缓存）
   Future<void> uploadForumAvatar(String filePath,
       {AvatarAccountToken? account}) async {
     final expected = account ?? captureAvatarAccount();
     checkAvatarAccount(expected);
     final operation = ++_avatarOperation;
+    final prevUrl = user.value.avatarUrl?.trim() ?? '';
+    final prevVersion = avatarVersion.value;
     final confirmed =
         await _uploadAvatar(filePath, () => checkAvatarAccount(expected));
     checkAvatarAccount(expected);
@@ -246,10 +578,36 @@ class UserController extends ProfileController {
       final info = await _loadAvatarProfile(expected.memberId);
       checkAvatarAccount(expected);
       if (info != null && operation == _avatarOperation) {
-        _setAvatarUser(user.value.copyWith(
-          nickName: info.nickName?.oN,
-          avatarUrl: info.avatarUrl?.oN,
-        ));
+        final nextAvatar = info.avatarUrl?.trim() ?? '';
+        await _evictRemoteAvatarCaches(
+          prevUrl: prevUrl,
+          nextUrl: nextAvatar,
+          prevVersion: prevVersion,
+        );
+        checkAvatarAccount(expected);
+        if (operation == _avatarOperation) {
+          final fetchedNick = info.nickName?.trim();
+          final nextNick = (fetchedNick != null && fetchedNick.isNotEmpty)
+              ? fetchedNick
+              : user.value.nickName;
+          _setAvatarUser(user.value.copyWith(
+            nickName: nextNick?.oN,
+            avatarUrl: info.avatarUrl?.oN,
+          ));
+          _syncAvatarControllerCache(
+            memberId: expected.memberId,
+            avatarUrl: nextAvatar,
+            nickName: nextNick,
+          );
+          if (AvatarStore.isRemoteAvatarUrl(nextAvatar)) {
+            avatarVersion.value++;
+            _lastVersionedRemoteCacheKey =
+                _versionedRemoteCacheKey(nextAvatar, avatarVersion.value);
+          } else {
+            _retireLastVersionedRemoteCacheKey();
+            avatarVersion.value++;
+          }
+        }
       }
     } catch (e) {
       // 上传已成功，资料刷新失败不作为整体失败
@@ -263,6 +621,8 @@ class UserController extends ProfileController {
     _avatarClosed = true;
     _avatarRevision++;
     _avatarOperation++;
+    _reloadGeneration++;
+    avatarReloading.value = false;
     super.onClose();
   }
 }

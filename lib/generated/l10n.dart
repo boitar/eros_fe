@@ -3133,6 +3133,201 @@ class L10n {
     );
   }
 
+  /// `Manage Avatar`
+  String get avatar_manage_title {
+    return Intl.message(
+      'Manage Avatar',
+      name: 'avatar_manage_title',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sync from Forum`
+  String get avatar_section_sync {
+    return Intl.message(
+      'Sync from Forum',
+      name: 'avatar_section_sync',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Choose New Avatar`
+  String get avatar_section_replace {
+    return Intl.message(
+      'Choose New Avatar',
+      name: 'avatar_section_replace',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Reload Avatar from Forum`
+  String get avatar_reload_from_forum {
+    return Intl.message(
+      'Reload Avatar from Forum',
+      name: 'avatar_reload_from_forum',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Fetch the latest avatar and clear local cache`
+  String get avatar_reload_desc_forum {
+    return Intl.message(
+      'Fetch the latest avatar and clear local cache',
+      name: 'avatar_reload_desc_forum',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Switch back to your forum avatar`
+  String get avatar_reload_desc_local {
+    return Intl.message(
+      'Switch back to your forum avatar',
+      name: 'avatar_reload_desc_local',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Syncing avatar from forum…`
+  String get avatar_reloading {
+    return Intl.message(
+      'Syncing avatar from forum…',
+      name: 'avatar_reloading',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Forum avatar reloaded`
+  String get avatar_reload_success {
+    return Intl.message(
+      'Forum avatar reloaded',
+      name: 'avatar_reload_success',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No forum avatar is set; restored default avatar`
+  String get avatar_reload_empty_cleared {
+    return Intl.message(
+      'No forum avatar is set; restored default avatar',
+      name: 'avatar_reload_empty_cleared',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No forum avatar is set; kept your local custom avatar`
+  String get avatar_reload_empty_kept_local {
+    return Intl.message(
+      'No forum avatar is set; kept your local custom avatar',
+      name: 'avatar_reload_empty_kept_local',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Failed to reload forum avatar. Check your network or proxy and try again.`
+  String get avatar_reload_failed {
+    return Intl.message(
+      'Failed to reload forum avatar. Check your network or proxy and try again.',
+      name: 'avatar_reload_failed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The forum is protected by Cloudflare. Complete the verification in the built-in browser to retry loading automatically.`
+  String get avatar_reload_cf_message {
+    return Intl.message(
+      'The forum is protected by Cloudflare. Complete the verification in the built-in browser to retry loading automatically.',
+      name: 'avatar_reload_cf_message',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Forum Avatar`
+  String get avatar_source_badge_forum {
+    return Intl.message(
+      'Forum Avatar',
+      name: 'avatar_source_badge_forum',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Local Only`
+  String get avatar_source_badge_local {
+    return Intl.message(
+      'Local Only',
+      name: 'avatar_source_badge_local',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No Avatar`
+  String get avatar_source_badge_empty {
+    return Intl.message(
+      'No Avatar',
+      name: 'avatar_source_badge_empty',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Synced with your E-Hentai forum profile`
+  String get avatar_preview_desc_forum {
+    return Intl.message(
+      'Synced with your E-Hentai forum profile',
+      name: 'avatar_preview_desc_forum',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Saved on this device only; reloading switches back to your forum avatar`
+  String get avatar_preview_desc_local {
+    return Intl.message(
+      'Saved on this device only; reloading switches back to your forum avatar',
+      name: 'avatar_preview_desc_local',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No avatar set yet; reload from forum or choose a new image`
+  String get avatar_preview_desc_empty {
+    return Intl.message(
+      'No avatar set yet; reload from forum or choose a new image',
+      name: 'avatar_preview_desc_empty',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Retry`
+  String get avatar_retry {
+    return Intl.message('Retry', name: 'avatar_retry', desc: '', args: []);
+  }
+
+  /// `Verify & Retry`
+  String get avatar_verify_and_retry {
+    return Intl.message(
+      'Verify & Retry',
+      name: 'avatar_verify_and_retry',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Cloudflare Verification`
   String get cf_verify_title {
     return Intl.message(

@@ -20,6 +20,7 @@ import 'package:eros_fe/pages/login/widget/login_material_chrome.dart';
 import 'package:eros_fe/pages/setting/avatar_manage.dart';
 import 'package:eros_fe/pages/setting/webview/cf_verify_in.dart';
 import 'package:eros_fe/pages/tab/controller/setting_controller.dart';
+import 'package:eros_fe/utils/avatar_store.dart';
 import 'package:eros_fe/widget/account_assets_strip.dart';
 import 'package:eros_fe/widget/daily_reward_tile.dart';
 import 'package:eros_fe/widget/eh_buttons.dart';
@@ -469,6 +470,8 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
       }
 
       final user = userCtrl.user.value;
+      final avatarReloading =
+          UserController.maybeAvatarReloadingRx(userCtrl)?.value ?? false;
       final snap = authService.snapshot.value;
       final now = authService.now;
       final remDays = snap.remainingDaysAt(now);
@@ -487,6 +490,7 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
           context,
           userCtrl: userCtrl,
           user: user,
+          avatarReloading: avatarReloading,
           authService: authService,
           snap: snap,
           remDays: remDays,
@@ -507,6 +511,7 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
               child: _buildMobileCurtainHeader(
                 context,
                 user: user,
+                avatarReloading: avatarReloading,
                 strings: strings,
               ),
             ),
@@ -546,11 +551,14 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
   Widget _buildMobileCurtainHeader(
     BuildContext context, {
     required User user,
+    required bool avatarReloading,
     required AuthStrings strings,
   }) {
     final palette = ehTheme.palette;
+    final accent = EhPalette.accent.resolveFrom(context);
     final displayName = user.nickName ?? user.username ?? 'E-Hentai';
     final maskedId = AuthStrings.maskSecret(user.memberId);
+    final isLocalAvatar = AvatarStore.isLocalAvatarPath(user.avatarUrl);
 
     return SizedBox(
       height: 256,
@@ -601,47 +609,87 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: <Widget>[
-                          Container(
-                            padding: const EdgeInsets.all(4),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: palette.canvas.resolveFrom(context),
-                            ),
-                            child: UserAvatarImage(
-                              url: user.avatarUrl ?? '',
-                              size: 68,
-                            ),
+                          InteractiveUserAvatar(
+                            key: const ValueKey<String>(
+                                'account-mobile-avatar-button'),
+                            url: user.avatarUrl ?? '',
+                            size: 68,
+                            ringPadding: 4,
+                            ringColor: palette.canvas.resolveFrom(context),
+                            reloading: avatarReloading,
+                            semanticLabel: strings.manageAvatar,
+                            onPressed: () => showAvatarManageFlow(context),
                           ),
                           const Spacer(),
-                          EhPressable(
-                            onPressed: () => showAvatarManageFlow(context),
-                            child: Container(
-                              height: 32,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 12),
-                              decoration: BoxDecoration(
-                                color: palette.fill.resolveFrom(context),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  EhSvgIcon(
-                                    CupertinoIcons.person_crop_circle,
-                                    size: 15,
-                                    color: palette.text1.resolveFrom(context),
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Text(
-                                    strings.changeAvatar,
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w500,
-                                      color:
-                                          palette.text1.resolveFrom(context),
+                          Semantics(
+                            button: true,
+                            enabled: !avatarReloading,
+                            label: avatarReloading
+                                ? strings.syncingAvatar
+                                : strings.manageAvatar,
+                            excludeSemantics: true,
+                            onTap: avatarReloading
+                                ? null
+                                : () => showAvatarManageFlow(context),
+                            child: EhPressable(
+                              key: const ValueKey<String>(
+                                  'account-manage-avatar-button'),
+                              borderRadius: BorderRadius.circular(999),
+                              onPressed: avatarReloading
+                                  ? null
+                                  : () => showAvatarManageFlow(context),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minWidth: 44,
+                                  minHeight: 44,
+                                ),
+                                child: Align(
+                                  widthFactor: 1,
+                                  alignment: Alignment.bottomCenter,
+                                  child: Container(
+                                    height: 32,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12),
+                                    decoration: BoxDecoration(
+                                      color: avatarReloading
+                                          ? EhPalette.accentSoft
+                                              .resolveFrom(context)
+                                          : palette.fill.resolveFrom(context),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        if (avatarReloading)
+                                          CupertinoActivityIndicator(
+                                            radius: 7,
+                                            color: accent,
+                                          )
+                                        else
+                                          EhSvgIcon(
+                                            CupertinoIcons.person_crop_circle,
+                                            size: 15,
+                                            color: palette.text1
+                                                .resolveFrom(context),
+                                          ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          avatarReloading
+                                              ? strings.syncingAvatar
+                                              : strings.manageAvatar,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w500,
+                                            color: avatarReloading
+                                                ? accent
+                                                : palette.text1
+                                                    .resolveFrom(context),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                ],
+                                ),
                               ),
                             ),
                           ),
@@ -672,12 +720,27 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  'E-Hentai · ID $maskedId',
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    color: palette.text2.resolveFrom(context),
-                  ),
+                Row(
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        'E-Hentai · ID $maskedId',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: palette.text2.resolveFrom(context),
+                        ),
+                      ),
+                    ),
+                    if (isLocalAvatar) ...<Widget>[
+                      const SizedBox(width: 8),
+                      _PillBadge(
+                        label: strings.localAvatarTag,
+                        ok: false,
+                      ),
+                    ],
+                  ],
                 ),
               ],
             ),
@@ -951,6 +1014,7 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
     BuildContext context, {
     required UserController userCtrl,
     required User user,
+    required bool avatarReloading,
     required AuthSessionService authService,
     required AuthSessionSnapshot snap,
     required int remDays,
@@ -966,6 +1030,7 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
     final accent = EhPalette.accent.resolveFrom(context);
     final onAccent = EhPalette.onAccent.resolveFrom(context);
     final displayName = user.nickName ?? user.username ?? 'E-Hentai';
+    final isLocalAvatar = AvatarStore.isLocalAvatarPath(user.avatarUrl);
     final exitSummary = snap.lastExit?.compactWithColo(zh: strings.zh) ??
         authService.currentExit.value?.compactWithColo(zh: strings.zh) ??
         '—';
@@ -988,20 +1053,44 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
               // 顶部身份与主操作条
               Row(
                 children: <Widget>[
-                  UserAvatarImage(url: user.avatarUrl ?? '', size: 54),
+                  InteractiveUserAvatar(
+                    key: const ValueKey<String>(
+                        'account-desktop-avatar-button'),
+                    url: user.avatarUrl ?? '',
+                    size: 54,
+                    reloading: avatarReloading,
+                    enableHoverOverlay: true,
+                    semanticLabel: strings.manageAvatar,
+                    onPressed: () => showAvatarManageFlow(context),
+                  ),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Text(
-                          displayName,
-                          style: TextStyle(
-                            fontSize: 21,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.3,
-                            color: palette.text1.resolveFrom(context),
-                          ),
+                        Row(
+                          children: <Widget>[
+                            Flexible(
+                              child: Text(
+                                displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 21,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.3,
+                                  color: palette.text1.resolveFrom(context),
+                                ),
+                              ),
+                            ),
+                            if (isLocalAvatar) ...<Widget>[
+                              const SizedBox(width: 8),
+                              _PillBadge(
+                                label: strings.localAvatarTag,
+                                ok: false,
+                              ),
+                            ],
+                          ],
                         ),
                         const SizedBox(height: 2),
                         Text(
@@ -1018,26 +1107,50 @@ class _AccountSessionPageState extends State<AccountSessionPage> {
                   ),
                   const SizedBox(width: 12),
                   EhPressable(
-                    onPressed: () => showAvatarManageFlow(context),
+                    key: const ValueKey<String>(
+                        'desktop-manage-avatar-button'),
+                    onPressed: avatarReloading
+                        ? null
+                        : () => showAvatarManageFlow(context),
                     child: Container(
                       height: 34,
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: palette.surface.resolveFrom(context),
+                        color: avatarReloading
+                            ? EhPalette.accentSoft.resolveFrom(context)
+                            : palette.surface.resolveFrom(context),
                         borderRadius: BorderRadius.circular(9),
                         border: Border.all(
-                          color: palette.hairline.resolveFrom(context),
+                          color: avatarReloading
+                              ? accent.withValues(alpha: 0.25)
+                              : palette.hairline.resolveFrom(context),
                           width: 0.75,
                         ),
                       ),
-                      child: Text(
-                        strings.changeAvatar,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: palette.text1.resolveFrom(context),
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          if (avatarReloading) ...<Widget>[
+                            CupertinoActivityIndicator(
+                              radius: 7,
+                              color: accent,
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          Text(
+                            avatarReloading
+                                ? strings.syncingAvatar
+                                : strings.manageAvatar,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: avatarReloading
+                                  ? accent
+                                  : palette.text1.resolveFrom(context),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),

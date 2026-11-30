@@ -22,10 +22,15 @@ class EhNetworkImage extends StatefulWidget {
     this.alignment = Alignment.center,
     this.decodeWidth,
     this.fadeInDuration,
+    this.fadeOutDuration,
     this.placeholderWhileDecoding = false,
+    this.useOldImageOnUrlChange = false,
+    this.onImageProviderShown,
+    this.cacheKey,
   });
 
   final String imageUrl;
+  final String? cacheKey;
   final double? height;
   final double? width;
   final BoxFit? fit;
@@ -48,9 +53,12 @@ class EhNetworkImage extends StatefulWidget {
   /// Decode width in physical pixels; see [EhCachedNetworkImage.decodeWidth].
   final int? decodeWidth;
   final Duration? fadeInDuration;
+  final Duration? fadeOutDuration;
 
   /// See [EhCachedNetworkImage.placeholderWhileDecoding].
   final bool placeholderWhileDecoding;
+  final bool useOldImageOnUrlChange;
+  final ValueChanged<ImageProvider>? onImageProviderShown;
 
   @override
   State<EhNetworkImage> createState() => _EhNetworkImageState();
@@ -101,7 +109,11 @@ class _EhNetworkImageState extends State<EhNetworkImage> {
       alignment: widget.alignment,
       decodeWidth: widget.decodeWidth,
       fadeInDuration: widget.fadeInDuration,
+      fadeOutDuration: widget.fadeOutDuration,
       placeholderWhileDecoding: widget.placeholderWhileDecoding,
+      useOldImageOnUrlChange: widget.useOldImageOnUrlChange,
+      onImageProviderShown: widget.onImageProviderShown,
+      cacheKey: widget.cacheKey,
     );
   }
 }

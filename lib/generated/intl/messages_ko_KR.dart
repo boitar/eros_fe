@@ -327,13 +327,57 @@ class MessageLookup extends MessageLookupByLibrary {
     "avatar_local_success": MessageLookupByLibrary.simpleMessage(
       "아바타가 업데이트되었습니다",
     ),
+    "avatar_manage_title": MessageLookupByLibrary.simpleMessage("아바타 관리"),
+    "avatar_preview_desc_empty": MessageLookupByLibrary.simpleMessage(
+      "설정된 아바타가 없습니다. 포럼에서 동기화하거나 새 이미지를 선택하세요",
+    ),
+    "avatar_preview_desc_forum": MessageLookupByLibrary.simpleMessage(
+      "E-Hentai 포럼 프로필과 동기화됨",
+    ),
+    "avatar_preview_desc_local": MessageLookupByLibrary.simpleMessage(
+      "이 기기에만 저장됨 · 다시 불러오면 포럼 아바타로 전환됩니다",
+    ),
+    "avatar_reload_cf_message": MessageLookupByLibrary.simpleMessage(
+      "포럼이 Cloudflare로 보호되어 있습니다. 내장 브라우저에서 인증을 완료하면 자동으로 다시 불러옵니다.",
+    ),
+    "avatar_reload_desc_forum": MessageLookupByLibrary.simpleMessage(
+      "최신 아바타를 가져오고 로컬 캐시를 삭제합니다",
+    ),
+    "avatar_reload_desc_local": MessageLookupByLibrary.simpleMessage(
+      "현재 기기 아바타 대신 포럼 아바타로 전환합니다",
+    ),
+    "avatar_reload_empty_cleared": MessageLookupByLibrary.simpleMessage(
+      "포럼에 설정된 아바타가 없어 기본 아바타로 복원했습니다",
+    ),
+    "avatar_reload_empty_kept_local": MessageLookupByLibrary.simpleMessage(
+      "포럼에 설정된 아바타가 없어 기기 사용자 지정 아바타를 유지했습니다",
+    ),
+    "avatar_reload_failed": MessageLookupByLibrary.simpleMessage(
+      "포럼 아바타를 불러오지 못했습니다. 네트워크나 프록시를 확인한 뒤 다시 시도하세요.",
+    ),
+    "avatar_reload_from_forum": MessageLookupByLibrary.simpleMessage(
+      "포럼에서 아바타 다시 불러오기",
+    ),
+    "avatar_reload_success": MessageLookupByLibrary.simpleMessage(
+      "최신 포럼 아바타를 불러왔습니다",
+    ),
+    "avatar_reloading": MessageLookupByLibrary.simpleMessage("포럼에서 아바타 동기화 중…"),
+    "avatar_retry": MessageLookupByLibrary.simpleMessage("다시 시도"),
+    "avatar_section_replace": MessageLookupByLibrary.simpleMessage("새 아바타 선택"),
+    "avatar_section_sync": MessageLookupByLibrary.simpleMessage("포럼에서 동기화"),
     "avatar_source": MessageLookupByLibrary.simpleMessage("이미지 소스 선택"),
+    "avatar_source_badge_empty": MessageLookupByLibrary.simpleMessage("미설정"),
+    "avatar_source_badge_forum": MessageLookupByLibrary.simpleMessage("포럼 아바타"),
+    "avatar_source_badge_local": MessageLookupByLibrary.simpleMessage("기기 전용"),
     "avatar_target": MessageLookupByLibrary.simpleMessage("아바타 사용 위치 선택"),
     "avatar_upload_success": MessageLookupByLibrary.simpleMessage(
       "아바타가 업로드되었습니다",
     ),
     "avatar_use_forum": MessageLookupByLibrary.simpleMessage("EH 포럼에 업로드"),
     "avatar_use_local": MessageLookupByLibrary.simpleMessage("이 기기에서만 사용"),
+    "avatar_verify_and_retry": MessageLookupByLibrary.simpleMessage(
+      "인증 후 자동 재시도",
+    ),
     "back": MessageLookupByLibrary.simpleMessage("뒤로"),
     "back_to_top": MessageLookupByLibrary.simpleMessage("맨 위로"),
     "block_rule": MessageLookupByLibrary.simpleMessage("Block Rule"),
