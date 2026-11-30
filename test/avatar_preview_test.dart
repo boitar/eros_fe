@@ -77,7 +77,7 @@ void main() {
     final keys = english.keys
         .where((key) => '$key'.startsWith('avatar_') || key == 'upload_avatar')
         .toSet();
-    expect(keys.length, 12);
+    expect(keys.length, 32);
     for (final locale in ['en', 'ja', 'ko_KR', 'ru', 'zh_CN', 'zh_TW']) {
       final translated =
           jsonDecode(File('lib/l10n/intl_$locale.arb').readAsStringSync())

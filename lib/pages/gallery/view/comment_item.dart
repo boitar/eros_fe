@@ -1,4 +1,5 @@
 import 'package:eros_fe/common/controller/avatar_controller.dart';
+import 'package:eros_fe/common/controller/user_controller.dart';
 import 'package:eros_fe/common/service/controller_tag_service.dart';
 import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/common/service/theme_service.dart';
@@ -479,11 +480,45 @@ class _CommentUser extends StatelessWidget {
     }
 
     return Obx(() {
+      final userCtrl =
+          Get.isRegistered<UserController>() ? Get.find<UserController>() : null;
+      final activeMemberId = userCtrl != null
+          ? UserController.maybeUserRx(userCtrl)?.value.memberId
+          : null;
+      final isCurrentUserComment = _userId.isNotEmpty &&
+          activeMemberId != null &&
+          _userId == activeMemberId;
+      final avatarVersion = isCurrentUserComment
+          ? (UserController.maybeAvatarVersionRx(userCtrl!)?.value ?? 0)
+          : 0;
       final avatarUrl = avatarController.getAvatarUrl(_userId);
       final radius = _ehSettingService.avatarBorderRadiusType ==
               AvatarBorderRadiusType.roundedRect
           ? 8.0
           : avatarSize / 2;
+
+      Widget buildCommentAvatarImage(String url) {
+        final cacheKey = isCurrentUserComment && avatarVersion > 0
+            ? userCtrl?.avatarCacheKeyFor(url, version: avatarVersion)
+            : null;
+        return EhNetworkImage(
+          key: cacheKey != null
+              ? ValueKey<String>('comment-avatar:$cacheKey')
+              : null,
+          imageUrl: url,
+          cacheKey: cacheKey,
+          httpHeaders: cacheKey != null
+              ? const <String, String>{
+                  'Cache-Control': 'no-cache',
+                  'Pragma': 'no-cache',
+                }
+              : null,
+          fit: BoxFit.cover,
+          placeholder: (_, _) => _placeHold,
+          errorWidget: (_, _, _) => _placeHold,
+        );
+      }
+
       return GestureDetector(
         onTap: tapName,
         child: Row(
@@ -497,13 +532,10 @@ class _CommentUser extends StatelessWidget {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(radius),
                   child: (avatarUrl != null && avatarUrl.isNotEmpty)
-                      ? EhNetworkImage(
-                          imageUrl: avatarUrl,
-                          fit: BoxFit.cover,
-                          placeholder: (_, __) => _placeHold,
-                          errorWidget: (_, __, ___) => _placeHold,
-                        )
-                      : FutureBuilder<User?>(
+                      ? buildCommentAvatarImage(avatarUrl)
+                      : avatarController.isCached(_userId)
+                          ? _placeHold
+                          : FutureBuilder<User?>(
                           future: _future,
                           builder: (context, snapshot) {
                             late final String? avatarUrl;
@@ -511,12 +543,7 @@ class _CommentUser extends StatelessWidget {
                                 ConnectionState.done) {
                               avatarUrl = snapshot.data?.avatarUrl;
                               if (avatarUrl != null && avatarUrl.isNotEmpty) {
-                                return EhNetworkImage(
-                                  imageUrl: avatarUrl,
-                                  fit: BoxFit.cover,
-                                  placeholder: (_, __) => _placeHold,
-                                  errorWidget: (_, __, ___) => _placeHold,
-                                );
+                                return buildCommentAvatarImage(avatarUrl);
                               } else {
                                 return _placeHold;
                               }

@@ -303,11 +303,53 @@ class MessageLookup extends MessageLookupByLibrary {
     "avatar_from_file": MessageLookupByLibrary.simpleMessage("文件"),
     "avatar_from_url": MessageLookupByLibrary.simpleMessage("图片 URL"),
     "avatar_local_success": MessageLookupByLibrary.simpleMessage("头像已更新"),
+    "avatar_manage_title": MessageLookupByLibrary.simpleMessage("管理头像"),
+    "avatar_preview_desc_empty": MessageLookupByLibrary.simpleMessage(
+      "尚未设置头像，可从论坛同步或上传新头像",
+    ),
+    "avatar_preview_desc_forum": MessageLookupByLibrary.simpleMessage(
+      "与 E-Hentai 论坛资料保持同步",
+    ),
+    "avatar_preview_desc_local": MessageLookupByLibrary.simpleMessage(
+      "仅保存于本机；重新加载将切回论坛头像",
+    ),
+    "avatar_reload_cf_message": MessageLookupByLibrary.simpleMessage(
+      "论坛启用了 Cloudflare 防护，请在内置浏览器中完成验证，完成后将自动重试加载头像。",
+    ),
+    "avatar_reload_desc_forum": MessageLookupByLibrary.simpleMessage(
+      "强制拉取最新头像并清除本地缓存",
+    ),
+    "avatar_reload_desc_local": MessageLookupByLibrary.simpleMessage(
+      "切回论坛头像并替换当前本机头像",
+    ),
+    "avatar_reload_empty_cleared": MessageLookupByLibrary.simpleMessage(
+      "论坛当前未设置头像，已恢复默认头像",
+    ),
+    "avatar_reload_empty_kept_local": MessageLookupByLibrary.simpleMessage(
+      "论坛当前未设置头像，已保留你的本机自定义头像",
+    ),
+    "avatar_reload_failed": MessageLookupByLibrary.simpleMessage(
+      "加载论坛头像失败，请检查网络或代理后重试",
+    ),
+    "avatar_reload_from_forum": MessageLookupByLibrary.simpleMessage(
+      "从论坛重新加载头像",
+    ),
+    "avatar_reload_success": MessageLookupByLibrary.simpleMessage("已同步最新论坛头像"),
+    "avatar_reloading": MessageLookupByLibrary.simpleMessage("正在从论坛同步头像…"),
+    "avatar_retry": MessageLookupByLibrary.simpleMessage("重试加载"),
+    "avatar_section_replace": MessageLookupByLibrary.simpleMessage("更换新头像"),
+    "avatar_section_sync": MessageLookupByLibrary.simpleMessage("同步论坛头像"),
     "avatar_source": MessageLookupByLibrary.simpleMessage("选择图片来源"),
+    "avatar_source_badge_empty": MessageLookupByLibrary.simpleMessage("未设置头像"),
+    "avatar_source_badge_forum": MessageLookupByLibrary.simpleMessage("论坛头像"),
+    "avatar_source_badge_local": MessageLookupByLibrary.simpleMessage("仅本机头像"),
     "avatar_target": MessageLookupByLibrary.simpleMessage("将头像用在哪里？"),
     "avatar_upload_success": MessageLookupByLibrary.simpleMessage("头像已上传"),
     "avatar_use_forum": MessageLookupByLibrary.simpleMessage("上传到 EH 论坛"),
     "avatar_use_local": MessageLookupByLibrary.simpleMessage("仅本机使用"),
+    "avatar_verify_and_retry": MessageLookupByLibrary.simpleMessage(
+      "前往验证并自动重试",
+    ),
     "back": MessageLookupByLibrary.simpleMessage("返回"),
     "back_to_top": MessageLookupByLibrary.simpleMessage("回到顶部"),
     "block_rule": MessageLookupByLibrary.simpleMessage("屏蔽规则"),

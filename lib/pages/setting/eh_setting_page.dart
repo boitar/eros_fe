@@ -10,6 +10,7 @@ import 'package:eros_fe/index.dart';
 import 'package:eros_fe/network/api.dart';
 import 'package:eros_fe/network/request.dart';
 import 'package:eros_fe/pages/setting/avatar_manage.dart';
+import 'package:eros_fe/utils/avatar_store.dart';
 import 'package:eros_fe/widget/image_limit_tile.dart';
 import 'package:eros_fe/widget/user_avatar_image.dart';
 import 'package:flutter/cupertino.dart';
@@ -157,24 +158,48 @@ class ListViewEhSetting extends StatelessWidget {
           ),
         if (isLogin) const ImageLimitTile(),
         if (isLogin)
-          EhCupertinoListTile(
-            title: Text(L10n.of(context).upload_avatar),
-            trailing: Obx(() {
-              return ClipOval(
-                child: SizedBox(
-                  width: 29,
-                  height: 29,
-                  child: UserAvatarImage(
-                    url: userController.user.value.avatarUrl,
-                    size: 29,
+          Obx(() {
+            final l10n = L10n.of(context);
+            final avatarUrl = userController.user.value.avatarUrl;
+            final reloading =
+                UserController.maybeAvatarReloadingRx(userController)?.value ??
+                    false;
+            final String subtitleText;
+            if (reloading) {
+              subtitleText = l10n.avatar_reloading;
+            } else if (AvatarStore.isLocalAvatarPath(avatarUrl)) {
+              subtitleText = l10n.avatar_source_badge_local;
+            } else if (AvatarStore.isRemoteAvatarUrl(avatarUrl)) {
+              subtitleText = l10n.avatar_source_badge_forum;
+            } else {
+              subtitleText = l10n.avatar_source_badge_empty;
+            }
+            return EhCupertinoListTile(
+              key: const ValueKey<String>('eh-setting-avatar-row'),
+              title: Text(l10n.avatar_manage_title),
+              subtitle: Text(subtitleText),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  ClipOval(
+                    child: SizedBox(
+                      width: 29,
+                      height: 29,
+                      child: UserAvatarImage(
+                        url: avatarUrl,
+                        size: 29,
+                      ),
+                    ),
                   ),
-                ),
-              );
-            }),
-            onTap: () {
-              showAvatarManageFlow(context);
-            },
-          ),
+                  const SizedBox(width: 8),
+                  const CupertinoListTileChevron(),
+                ],
+              ),
+              onTap: () {
+                showAvatarManageFlow(context);
+              },
+            );
+          }),
       ]),
 
       // 云服务

@@ -14,6 +14,19 @@ class AvatarStore {
 
   static const maxBytes = 9000000;
 
+  /// Returns `true` when [value] points to a remote http(s) avatar URL.
+  static bool isRemoteAvatarUrl(String? value) {
+    final trimmed = value?.trim() ?? '';
+    return trimmed.startsWith('http://') || trimmed.startsWith('https://');
+  }
+
+  /// Returns `true` when [value] points to a local custom avatar file rather
+  /// than a remote forum URL or empty value.
+  static bool isLocalAvatarPath(String? value) {
+    final trimmed = value?.trim() ?? '';
+    return trimmed.isNotEmpty && !isRemoteAvatarUrl(trimmed);
+  }
+
   /// iOS can relocate the data container when installing an updated app.
   /// Recover only this store's owned copies under the current support directory.
   static String resolveLocalPath(String value) {

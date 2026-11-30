@@ -316,13 +316,61 @@ class MessageLookup extends MessageLookupByLibrary {
     "avatar_from_file": MessageLookupByLibrary.simpleMessage("ファイル"),
     "avatar_from_url": MessageLookupByLibrary.simpleMessage("画像 URL"),
     "avatar_local_success": MessageLookupByLibrary.simpleMessage("アバターを更新しました"),
+    "avatar_manage_title": MessageLookupByLibrary.simpleMessage("アバターを管理"),
+    "avatar_preview_desc_empty": MessageLookupByLibrary.simpleMessage(
+      "アバター未設定です。フォーラムから同期するか新しい画像を選択できます",
+    ),
+    "avatar_preview_desc_forum": MessageLookupByLibrary.simpleMessage(
+      "E-Hentai フォーラムのプロフィールと同期中",
+    ),
+    "avatar_preview_desc_local": MessageLookupByLibrary.simpleMessage(
+      "この端末のみに保存中。再読み込みするとフォーラムのアバターに戻ります",
+    ),
+    "avatar_reload_cf_message": MessageLookupByLibrary.simpleMessage(
+      "フォーラムは Cloudflare で保護されています。内蔵ブラウザで認証を完了すると自動的に再読み込みします。",
+    ),
+    "avatar_reload_desc_forum": MessageLookupByLibrary.simpleMessage(
+      "最新のアバターを取得してキャッシュをクリアします",
+    ),
+    "avatar_reload_desc_local": MessageLookupByLibrary.simpleMessage(
+      "フォーラムのアバターに切り替えます",
+    ),
+    "avatar_reload_empty_cleared": MessageLookupByLibrary.simpleMessage(
+      "フォーラムにアバターが未設定のためデフォルトに戻しました",
+    ),
+    "avatar_reload_empty_kept_local": MessageLookupByLibrary.simpleMessage(
+      "フォーラムにアバターが未設定のため端末のカスタムアバターを保持しました",
+    ),
+    "avatar_reload_failed": MessageLookupByLibrary.simpleMessage(
+      "フォーラムのアバター読み込みに失敗しました。ネットワークやプロキシを確認して再試行してください。",
+    ),
+    "avatar_reload_from_forum": MessageLookupByLibrary.simpleMessage(
+      "フォーラムからアバターを再読み込み",
+    ),
+    "avatar_reload_success": MessageLookupByLibrary.simpleMessage(
+      "フォーラムのアバターを再読み込みしました",
+    ),
+    "avatar_reloading": MessageLookupByLibrary.simpleMessage("フォーラムから同期中…"),
+    "avatar_retry": MessageLookupByLibrary.simpleMessage("再試行"),
+    "avatar_section_replace": MessageLookupByLibrary.simpleMessage(
+      "新しいアバターに変更",
+    ),
+    "avatar_section_sync": MessageLookupByLibrary.simpleMessage("フォーラムと同期"),
     "avatar_source": MessageLookupByLibrary.simpleMessage("画像の取得元を選択"),
+    "avatar_source_badge_empty": MessageLookupByLibrary.simpleMessage("未設定"),
+    "avatar_source_badge_forum": MessageLookupByLibrary.simpleMessage(
+      "フォーラム同期",
+    ),
+    "avatar_source_badge_local": MessageLookupByLibrary.simpleMessage("端末のみ"),
     "avatar_target": MessageLookupByLibrary.simpleMessage("アバターの使用先を選択"),
     "avatar_upload_success": MessageLookupByLibrary.simpleMessage(
       "アバターをアップロードしました",
     ),
     "avatar_use_forum": MessageLookupByLibrary.simpleMessage("EH フォーラムにアップロード"),
     "avatar_use_local": MessageLookupByLibrary.simpleMessage("この端末でのみ使用"),
+    "avatar_verify_and_retry": MessageLookupByLibrary.simpleMessage(
+      "認証して自動再試行",
+    ),
     "back": MessageLookupByLibrary.simpleMessage("戻る"),
     "back_to_top": MessageLookupByLibrary.simpleMessage("トップへ戻る"),
     "block_rule": MessageLookupByLibrary.simpleMessage("ルール"),

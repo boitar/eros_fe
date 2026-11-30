@@ -348,8 +348,63 @@ class MessageLookup extends MessageLookupByLibrary {
     "avatar_local_success": MessageLookupByLibrary.simpleMessage(
       "Аватар обновлён",
     ),
+    "avatar_manage_title": MessageLookupByLibrary.simpleMessage(
+      "Управление аватаром",
+    ),
+    "avatar_preview_desc_empty": MessageLookupByLibrary.simpleMessage(
+      "Аватар ещё не задан; загрузите с форума или выберите изображение",
+    ),
+    "avatar_preview_desc_forum": MessageLookupByLibrary.simpleMessage(
+      "Синхронизировано с профилем форума E-Hentai",
+    ),
+    "avatar_preview_desc_local": MessageLookupByLibrary.simpleMessage(
+      "Сохранён только на этом устройстве; загрузка вернёт аватар форума",
+    ),
+    "avatar_reload_cf_message": MessageLookupByLibrary.simpleMessage(
+      "Форум защищён Cloudflare. Пройдите проверку во встроенном браузере, после чего загрузка повторится автоматически.",
+    ),
+    "avatar_reload_desc_forum": MessageLookupByLibrary.simpleMessage(
+      "Получить актуальный аватар и очистить локальный кэш",
+    ),
+    "avatar_reload_desc_local": MessageLookupByLibrary.simpleMessage(
+      "Вернуться к аватару форума вместо локального",
+    ),
+    "avatar_reload_empty_cleared": MessageLookupByLibrary.simpleMessage(
+      "На форуме аватар не задан; восстановлен стандартный аватар",
+    ),
+    "avatar_reload_empty_kept_local": MessageLookupByLibrary.simpleMessage(
+      "На форуме аватар не задан; сохранён ваш локальный аватар",
+    ),
+    "avatar_reload_failed": MessageLookupByLibrary.simpleMessage(
+      "Не удалось загрузить аватар с форума. Проверьте сеть или прокси и повторите.",
+    ),
+    "avatar_reload_from_forum": MessageLookupByLibrary.simpleMessage(
+      "Загрузить аватар с форума",
+    ),
+    "avatar_reload_success": MessageLookupByLibrary.simpleMessage(
+      "Аватар форума обновлён",
+    ),
+    "avatar_reloading": MessageLookupByLibrary.simpleMessage(
+      "Синхронизация аватара с форумом…",
+    ),
+    "avatar_retry": MessageLookupByLibrary.simpleMessage("Повторить"),
+    "avatar_section_replace": MessageLookupByLibrary.simpleMessage(
+      "Выбрать новый аватар",
+    ),
+    "avatar_section_sync": MessageLookupByLibrary.simpleMessage(
+      "Синхронизация с форумом",
+    ),
     "avatar_source": MessageLookupByLibrary.simpleMessage(
       "Выберите источник изображения",
+    ),
+    "avatar_source_badge_empty": MessageLookupByLibrary.simpleMessage(
+      "Нет аватара",
+    ),
+    "avatar_source_badge_forum": MessageLookupByLibrary.simpleMessage(
+      "Аватар форума",
+    ),
+    "avatar_source_badge_local": MessageLookupByLibrary.simpleMessage(
+      "Только на устройстве",
     ),
     "avatar_target": MessageLookupByLibrary.simpleMessage(
       "Где использовать аватар?",
@@ -362,6 +417,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "avatar_use_local": MessageLookupByLibrary.simpleMessage(
       "Использовать только на устройстве",
+    ),
+    "avatar_verify_and_retry": MessageLookupByLibrary.simpleMessage(
+      "Пройти проверку и повторить",
     ),
     "back": MessageLookupByLibrary.simpleMessage("Назад"),
     "back_to_top": MessageLookupByLibrary.simpleMessage("Наверх"),
