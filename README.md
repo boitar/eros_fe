@@ -7,7 +7,7 @@ screens with Liquid Glass navigation and fixes downloads, favorites, sharing, hi
 haptics and Cloudflare verification. It started on iOS/iPadOS and iPhone Duo; **the new UI now also
 supports Android and desktop (macOS and Windows)**.
 
-The current version is `1.11.2+571`. The iOS Bundle ID is `cn.honjow.fehv`.
+The current version is `1.12.0`. The iOS Bundle ID is `cn.honjow.fehv`.
 
 ## Screenshots
 
@@ -72,8 +72,7 @@ The native vertical bars sit on the right edge.
   Ctrl+wheel zoom, F for full screen).
 - Glass material can be switched between Liquid Glass and frosted glass, or turned off, on every
   platform.
-- Windows: the UI is adapted, but no Windows package has been published yet. It is expected in a
-  few days.
+- Windows: the UI is adapted and portable x64 packages are published alongside releases.
 
 **Fixes and features**
 - Cloudflare verification: switching between E-Hentai and ExHentai no longer requests the forum.
@@ -92,6 +91,16 @@ The native vertical bars sit on the right edge.
   shell and the older glass top bar (one hidden tab opens directly; several open a picker).
 
 ## Changelog
+
+### 2026-12-01: v1.12.0, Direct Connection, account assets & quota, favorite rules & batch management, gallery lineage/stats, dual-channel updates & download stall fix
+
+Tag: `v1.12.0` ([release](https://github.com/boitar/eros_fe/releases/tag/v1.12.0)).
+
+- **Direct Connection & credential isolation ([#13](https://github.com/boitar/eros_fe/pull/13), [#24](https://github.com/boitar/eros_fe/pull/24)):** Replaces legacy domain-fronting while preserving full TLS verification, adding Standard (default, zero intrusion for proxies/VPN), Enhanced (TLS fragmentation), and Compatibility (TCP segmentation) modes with DoH sync/speed test, conflict detection, and 4-node diagnostics; isolates GitHub update API calls from site cookies and hardens redirect/cache boundaries.
+- **Account assets, image quota & daily rewards ([#22](https://github.com/boitar/eros_fe/pull/22), [#21](https://github.com/boitar/eros_fe/pull/21)):** Adds on-demand GP, Credits, Hath, and Moderation Power display on the Account screen with live sync to the redesigned 3-state image quota sheet (account limits, IP unrestricted, IP HD-restricted); overhauls the dark scrollable reader 509 reload view and MPV 509 propagation; adds automatic *Dawn of a New Day* daily login reward claiming, a Settings home check-in badge, and a unified top banner queue.
+- **Favorite rules, batch management, notes & scoped search ([#16](https://github.com/boitar/eros_fe/pull/16), [#15](https://github.com/boitar/eros_fe/pull/15)):** Adds tag and 10-category auto-routing favorite rules, a floating spring-animated card context menu with native haptics, a 2-column folder picker, and detail-page category popovers; adds multi-select batch move (with undo) and removal, inline favorite notes (200-char editor), scoped favorite search (`All / Title / Tag / Note`) with highlights, and iPhone Duo dual-pane polish.
+- **Gallery info, on-demand stats & version lineage redesign ([#14](https://github.com/boitar/eros_fe/pull/14), [#19](https://github.com/boitar/eros_fe/pull/19)):** Rebuilds the gallery metadata page with luminous cards and a collapsed-by-default on-demand **Gallery Statistics** module (`stats.php` rankings & interactive visit charts); upgrades version lineage into a unified sheet with distinguishing title suffixes and download badge dots, fixes filtered long-press deletion on Downloads, and improves vertical/horizontal foldable-crease avoidance.
+- **Download stability, dual-channel updates & cross-platform polish ([#23](https://github.com/boitar/eros_fe/pull/23), [#24](https://github.com/boitar/eros_fe/pull/24), [#25](https://github.com/boitar/eros_fe/pull/25), [#20](https://github.com/boitar/eros_fe/pull/20), [#27](https://github.com/boitar/eros_fe/pull/27)):** Fixes the 1000× Dio timeout bug behind 0 B/s stalls and refactors H@H node switching, per-image error isolation, and 3 auto-fill rounds; adds a redesigned About card and Stable/Nightly SemVer update checks; adds manual forum avatar reload (with Cloudflare retry) and flicker-free pinned avatar caching; fixes iOS home top-banner abnormal blur masking, native navigation-bar clipping, and glass outer shadows; improves Flutter glass popup legibility on Android, macOS, and Windows with opaque accessibility fallbacks; enables tag-driven CI version injection across all 4 platforms ([#17](https://github.com/boitar/eros_fe/pull/17), [#18](https://github.com/boitar/eros_fe/pull/18)).
 
 ### 2026-11-26: v1.11.2, login layout fix, iOS background downloads & incremental updates
 
