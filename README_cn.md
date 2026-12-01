@@ -5,7 +5,7 @@
 的个人 fork，`custom` 分支重做主要界面并接入液态玻璃导航，修复下载、收藏、分享、历史、头像、触感与 Cloudflare 验证等问题。
 最初面向 iOS／iPadOS 与 iPhone Duo，**新版 UI 现已支持 Android 与桌面端（macOS 和 Windows）**。
 
-当前版本 `1.11.2+571`，iOS Bundle ID 为 `cn.honjow.fehv`。
+当前版本 `1.12.0`，iOS Bundle ID 为 `cn.honjow.fehv`。
 
 ## 应用截图
 
@@ -52,7 +52,7 @@
 - macOS 26+ 底栏、设置栏与菜单使用 AppKit 原生液态玻璃，标题栏与内容画布同色。
 - 桌面端新增侧边栏导航、卡片悬停快捷操作、右键菜单与键盘快捷键、设置双栏，以及桌面阅读器（版式切换、缩略图侧栏、两侧翻页按钮、滚轮翻页、Ctrl+滚轮缩放、F 全屏）。
 - 各平台都可在「液态玻璃／毛玻璃」之间切换材质，或关闭玻璃效果。
-- Windows：界面已完成适配，安装包尚未发布，预计过几天提供。
+- Windows：已完成界面适配并提供 x64 便携版安装包。
 
 **功能修复与增强**
 - Cloudflare 验证：切换 E-Hentai／ExHentai 不再请求论坛；论坛被拦截时引导到应用内验证，设置 › 站点新增「Cloudflare 验证」；报错不再弹出整页 HTML。
@@ -64,6 +64,16 @@
 - 隐藏栏目入口：底栏隐藏的栏目在 iOS 27.1 原生导航与旧版玻璃顶栏中都按实际设置显示入口（1 项直接打开，多项弹出选择面板）。
 
 ## 更新记录
+
+### 2026-12-01：v1.12.0，网络直连、账号全资产与配额、规则与批量收藏、画廊血缘统计、双渠道更新与下载卡死修复
+
+Tag：`v1.12.0`（[Release](https://github.com/boitar/eros_fe/releases/tag/v1.12.0)）。
+
+- **网络直连与凭证隔离（[#13](https://github.com/boitar/eros_fe/pull/13)、[#24](https://github.com/boitar/eros_fe/pull/24)）：** 替代旧版「域名前置」并保留完整 HTTPS 证书校验，在 **设置 › 高级 › 网络直连** 新增标准连接（默认对代理零侵入）、增强连接与兼容模式，附代理冲突检测、DoH 同步测速与 4 节点诊断；GitHub 更新请求改用无 Cookie 独立客户端并加固跨站重定向与缓存凭证边界。
+- **账号全资产、图片配额与每日登录奖励（[#22](https://github.com/boitar/eros_fe/pull/22)、[#21](https://github.com/boitar/eros_fe/pull/21)）：** 账号页新增 GP / Credits / Hath 三币余额、管理权重与一键三路刷新并同步点亮图片限额弹层；重设计三态图片配额（准确区分账户额度、IP 不受限与 IP 高清受限）及深色可滚动阅读器 509 重载；新增「Dawn of a New Day」每日登录奖励自动领取、设置页签到状态胶囊与统一顶部横幅队列。
+- **规则收藏、批量管理、备注与收藏内检索（[#16](https://github.com/boitar/eros_fe/pull/16)、[#15](https://github.com/boitar/eros_fe/pull/15)）：** 新增按标签与 10 类画廊分类自动分流的「收藏规则」、原位抬起的灵动岛卡片长按菜单、双列收藏夹选择器与详情页分类气泡；新增收藏多选/滑选批量移动（可撤销）与移出、卡片与详情页备注编辑、分段范围检索（全部/标题/标签/备注）高亮与 iPhone Duo 双栏预览。
+- **画廊信息页、按需统计与版本血缘重设计（[#14](https://github.com/boitar/eros_fe/pull/14)、[#19](https://github.com/boitar/eros_fe/pull/19)）：** 重构画廊元数据页微光立体卡片并在底部新增按需加载的画廊统计（四周期榜单与交互柱状图）；升级版本血缘总览弹层、已下载新版本角点与差异后缀高亮，优化下载页更新条与增量更新弹层，修复筛选态误删并完善折叠屏竖向/水平折痕避让。
+- **下载卡死修复、双渠道更新与交互打磨（[#23](https://github.com/boitar/eros_fe/pull/23)、[#24](https://github.com/boitar/eros_fe/pull/24)、[#25](https://github.com/boitar/eros_fe/pull/25)、[#20](https://github.com/boitar/eros_fe/pull/20)、[#27](https://github.com/boitar/eros_fe/pull/27)）：** 修复 Dio 超时单位放大 1000 倍导致的 0 B/s 卡死，重构 H@H 换节点、单图错误隔离与 3 轮自动补下；重构关于页与 Stable/Nightly 双渠道更新检测；新增手动重载论坛头像（支持 CF 重试）与零闪烁头像固定缓存；修复 iOS 首页顶部签到/登录态/更新浮条的原生分组栏异常遮罩、导航栏穿模与玻璃外阴影问题；提升 Android / macOS / Windows 玻璃弹窗可读性并支持降低透明度/高对比度不透明回退；CI 支持按 Git Tag 动态注入四端版本号（[#17](https://github.com/boitar/eros_fe/pull/17)、[#18](https://github.com/boitar/eros_fe/pull/18)）。
 
 ### 2026-11-26：v1.11.2，登录页空白修复、iOS 后台下载与增量更新
 
