@@ -61,10 +61,9 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
   final GlobalKey _nativeSearchRowKey = GlobalKey();
   double _nativeSearchRowHeight = 0;
   String? _nativeSearchRowLayoutSignature;
+  String? _pendingLayoutSignature;
   bool _nativeSearchRowMeasured = false;
   bool _searchRowMeasurePending = false;
-  bool _nativeKeyboardVisible = false;
-  bool _nativeBarActive = true;
   bool _hasText = false;
 
   GlobalKey centerKey = GlobalKey();
@@ -74,11 +73,13 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
     required bool keyboardVisible,
     required bool nativeBar,
   }) {
-    final media = MediaQuery.of(context);
+    final width = MediaQuery.sizeOf(context).width;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
     final isFavSearch = controller.isFavoriteSearch;
     final selecting = isFavSearch && _selection.selecting.value;
     final unfoldedDetail = _isUnfoldedFavListDetail(context);
-    return '${media.size.width}|${media.textScaler}|${media.devicePixelRatio}|'
+    return '$width|$textScaler|$dpr|'
         '${Localizations.localeOf(context)}|$keyboardVisible|$nativeBar|'
         '$isFavSearch|$selecting|$unfoldedDetail';
   }
@@ -93,19 +94,18 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
       if (!mounted) {
         return;
       }
-      final rowContext = _nativeSearchRowKey.currentContext;
-      final height = rowContext?.size?.height;
-      if (rowContext == null || height == null) {
+      final renderObject = _nativeSearchRowKey.currentContext
+          ?.findRenderObject();
+      final height = renderObject is RenderBox && renderObject.hasSize
+          ? renderObject.size.height
+          : null;
+      if (height == null || height <= 0) {
         return;
       }
-      final signature = _nativeSearchLayoutSignature(
-        rowContext,
-        keyboardVisible: _nativeKeyboardVisible,
-        nativeBar: _nativeBarActive,
-      );
-      if (_nativeSearchRowMeasured &&
-          (height - _nativeSearchRowHeight).abs() < 0.5 &&
-          signature == _nativeSearchRowLayoutSignature) {
+      final signature = _pendingLayoutSignature;
+      final heightChanged = (height - _nativeSearchRowHeight).abs() >= 0.5;
+      if (_nativeSearchRowMeasured && !heightChanged) {
+        _nativeSearchRowLayoutSignature = signature;
         return;
       }
       setState(() {
@@ -124,10 +124,6 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
     if (hasText != _hasText) {
       setState(() => _hasText = hasText);
     }
-    if (_nativeSearchRowMeasured) {
-      setState(() => _nativeSearchRowMeasured = false);
-    }
-    _scheduleNativeSearchRowMeasure();
   }
 
   @override
@@ -262,20 +258,7 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
                   _selection.hasSelection && !_selection.busy.value;
               final l10n = L10n.of(context);
               final unfoldedDetail = _isUnfoldedFavListDetail(context);
-              final activePreview = controller.selectedPreviewGallery.value;
-              return FavoriteListScope(
-                selection: isFavSearch ? _selection : null,
-                registry: isFavSearch ? _selectionRegistry : null,
-                showFavNote: isFavSearch,
-                hideTagsInWaterfall: false,
-                favNoteMaxLines: 2,
-                highlightQuery: isFavSearch ? controller.searchText : '',
-                onPreviewSelect: unfoldedDetail
-                    ? (provider) =>
-                        controller.selectedPreviewGallery.value = provider
-                    : null,
-                activePreviewGid: unfoldedDetail ? activePreview?.gid : null,
-                child: NativeNavigationPage(
+              return NativeNavigationPage(
                   chrome: selecting
                       ? NativePageChrome(
                           title: l10n.fav_selected_count(_selection.count),
@@ -363,8 +346,7 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
                       ),
                     ),
                   ),
-                ),
-              );
+                );
             },
           ),
         );
@@ -378,9 +360,6 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
     required bool keyboardVisible,
     bool unfoldedDetail = false,
   }) {
-    _nativeKeyboardVisible = keyboardVisible;
-    _nativeBarActive = nativeBar;
-    _scheduleNativeSearchRowMeasure();
     final safeTop = MediaQuery.viewPaddingOf(context).top;
     final contentTopGap = NativeTopTabHeader.contentGapFor(context);
     final isFavSearch = controller.isFavoriteSearch;
@@ -390,6 +369,26 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
       keyboardVisible: keyboardVisible,
       nativeBar: nativeBar,
     );
+    _pendingLayoutSignature = layoutSignature;
+    if (!_nativeSearchRowMeasured ||
+        _nativeSearchRowLayoutSignature != layoutSignature) {
+      _scheduleNativeSearchRowMeasure();
+    }
+    final resultsVisible =
+        _nativeSearchRowMeasured && _nativeSearchRowHeight > 0;
+    final searchResult = _buildSearchResult(
+      context,
+      topPadding: safeTop + _nativeSearchRowHeight + contentTopGap,
+      visible: resultsVisible,
+    );
+    final resultsChild = isFavSearch
+        ? FavoriteSwipeSelectRegion(
+            selection: _selection,
+            registry: _selectionRegistry,
+            scrollControllerProvider: () => _resultsScrollController,
+            child: searchResult,
+          )
+        : searchResult;
 
     final listColumn = NativeSingleBarEdge(
       enabled: true,
@@ -446,26 +445,28 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
         ),
       ),
       child: isFavSearch
-          ? FavoriteSwipeSelectRegion(
-              selection: _selection,
-              registry: _selectionRegistry,
-              scrollControllerProvider: () => _resultsScrollController,
-              child: _buildSearchResult(
-                context,
-                topPadding: safeTop + _nativeSearchRowHeight + contentTopGap,
-                visible:
-                    _nativeSearchRowMeasured &&
-                    _nativeSearchRowLayoutSignature == layoutSignature &&
-                    _nativeSearchRowHeight > 0,
+          ? Obx(
+              () => FavoriteListScope(
+                selection: _selection,
+                registry: _selectionRegistry,
+                showFavNote: true,
+                hideTagsInWaterfall: false,
+                favNoteMaxLines: 2,
+                highlightQuery: controller.searchText,
+                onPreviewSelect: unfoldedDetail
+                    ? (provider) =>
+                        controller.selectedPreviewGallery.value = provider
+                    : null,
+                activePreviewGid: unfoldedDetail
+                    ? controller.selectedPreviewGallery.value?.gid
+                    : null,
+                child: resultsChild,
               ),
             )
-          : _buildSearchResult(
-              context,
-              topPadding: safeTop + _nativeSearchRowHeight + contentTopGap,
-              visible:
-                  _nativeSearchRowMeasured &&
-                  _nativeSearchRowLayoutSignature == layoutSignature &&
-                  _nativeSearchRowHeight > 0,
+          : FavoriteListScope(
+              hideTagsInWaterfall: false,
+              favNoteMaxLines: 2,
+              child: resultsChild,
             ),
     );
 
@@ -1283,114 +1284,119 @@ class SearchTextFieldIn extends StatelessWidget {
       final iconColor = palette.text2
           .resolveFrom(context)
           .withValues(alpha: iconOpacity.clamp(0, 1));
-      return KeyboardVisibilityBuilder(
-        builder: (context, pluginKeyboardVisible) {
-          final expanded =
-              (keyboardVisible ?? pluginKeyboardVisible) && multiline;
-          return CupertinoTextField(
-            style: base.copyWith(
-              fontSize: 16,
-              height: 1.3,
-              color: palette.text1.resolveFrom(context),
+      Widget buildField(bool isKeyboardVisible) {
+        final expanded = isKeyboardVisible && multiline;
+        return CupertinoTextField(
+          style: base.copyWith(
+            fontSize: 16,
+            height: 1.3,
+            color: palette.text1.resolveFrom(context),
+          ),
+          cursorColor: EhPalette.accent.resolveFrom(context),
+          decoration: BoxDecoration(
+            color: palette.field.resolveFrom(context),
+            borderRadius: BorderRadius.circular(expanded ? 16 : 21),
+          ),
+          placeholder: l10n.sp_search_placeholder,
+          placeholderStyle: base.copyWith(
+            fontSize: 16,
+            height: 1.3,
+            color: palette.text3.resolveFrom(context),
+          ),
+          // Decorative magnifier; the field itself is the control.
+          prefix: ExcludeSemantics(
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(start: 13, end: 2),
+              child: EhSvgIcon(CupertinoIcons.search, size: 18, color: iconColor),
             ),
-            cursorColor: EhPalette.accent.resolveFrom(context),
-            decoration: BoxDecoration(
-              color: palette.field.resolveFrom(context),
-              borderRadius: BorderRadius.circular(expanded ? 16 : 21),
-            ),
-            placeholder: l10n.sp_search_placeholder,
-            placeholderStyle: base.copyWith(
-              fontSize: 16,
-              height: 1.3,
-              color: palette.text3.resolveFrom(context),
-            ),
-            // Decorative magnifier; the field itself is the control.
-            prefix: ExcludeSemantics(
-              child: Padding(
-                padding: const EdgeInsetsDirectional.only(start: 13, end: 2),
-                child: EhSvgIcon(CupertinoIcons.search, size: 18, color: iconColor),
-              ),
-            ),
-            suffix: GetBuilder<SearchPageController>(
-              id: GetIds.SEARCH_CLEAR_BTN,
-              tag: tag,
-              builder: (SearchPageController controller) {
-                Widget circle({
-                  required IconData icon,
-                  required String label,
-                  required VoidCallback onPressed,
-                  bool prominent = false,
-                }) => Semantics(
-                  button: true,
-                  label: label,
-                  excludeSemantics: true,
-                  onTap: onPressed,
-                  child: EhPressable(
-                    onPressed: onPressed,
-                    child: SizedBox(
-                      width: 34,
-                      height: 34,
-                      child: Center(
-                        child: prominent
-                            ? Container(
-                                width: 28,
-                                height: 28,
-                                decoration: BoxDecoration(
-                                  color: EhPalette.accent.resolveFrom(context),
-                                  shape: BoxShape.circle,
+          ),
+          suffix: GetBuilder<SearchPageController>(
+            id: GetIds.SEARCH_CLEAR_BTN,
+            tag: tag,
+            builder: (SearchPageController controller) {
+              Widget circle({
+                required IconData icon,
+                required String label,
+                required VoidCallback onPressed,
+                bool prominent = false,
+              }) => Semantics(
+                button: true,
+                label: label,
+                excludeSemantics: true,
+                onTap: onPressed,
+                child: EhPressable(
+                  onPressed: onPressed,
+                  child: SizedBox(
+                    width: 34,
+                    height: 34,
+                    child: Center(
+                      child: prominent
+                          ? Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: EhPalette.accent.resolveFrom(context),
+                                shape: BoxShape.circle,
+                              ),
+                              child: EhSvgIcon(
+                                CupertinoIcons.arrow_right,
+                                size: 15,
+                                color: EhPalette.onAccent.resolveFrom(
+                                  context,
                                 ),
-                                child: EhSvgIcon(
-                                  CupertinoIcons.arrow_right,
-                                  size: 15,
-                                  color: EhPalette.onAccent.resolveFrom(
-                                    context,
-                                  ),
-                                ),
-                              )
-                            : EhSvgIcon(icon, size: 19, color: iconColor),
-                      ),
+                              ),
+                            )
+                          : EhSvgIcon(icon, size: 19, color: iconColor),
                     ),
                   ),
-                );
-                return Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 4),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (GetPlatform.isDesktop)
-                        _DesktopRefreshButton(
-                          color: iconColor,
-                          label: l10n.sp_refresh,
-                          onPressed: controller.reloadData,
-                        ),
-                      if (controller.textIsGalleryUrl)
-                        circle(
-                          icon: CupertinoIcons.arrow_right,
-                          label: l10n.sp_open_link,
-                          prominent: true,
-                          onPressed: controller.jumpToGallery,
-                        ),
-                      if (controller.textIsNotEmpty)
-                        circle(
-                          icon: CupertinoIcons.xmark_circle_fill,
-                          label: l10n.sp_clear_text,
-                          onPressed: controller.clearText,
-                        ),
-                    ],
-                  ),
-                );
-              },
-            ),
-            padding: const EdgeInsetsDirectional.fromSTEB(6, 11, 6, 11),
-            controller: controller.searchTextController,
-            autofocus: controller.autofocus,
-            onEditingComplete: controller.onEditingComplete,
-            focusNode: controller.searchFocusNode,
-            onTapOutside: (_) => controller.searchFocusNode.unfocus(),
-            maxLines: expanded ? null : 1,
-            textInputAction: TextInputAction.search,
-          );
-        },
+                ),
+              );
+              return Padding(
+                padding: const EdgeInsetsDirectional.only(end: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (GetPlatform.isDesktop)
+                      _DesktopRefreshButton(
+                        color: iconColor,
+                        label: l10n.sp_refresh,
+                        onPressed: controller.reloadData,
+                      ),
+                    if (controller.textIsGalleryUrl)
+                      circle(
+                        icon: CupertinoIcons.arrow_right,
+                        label: l10n.sp_open_link,
+                        prominent: true,
+                        onPressed: controller.jumpToGallery,
+                      ),
+                    if (controller.textIsNotEmpty)
+                      circle(
+                        icon: CupertinoIcons.xmark_circle_fill,
+                        label: l10n.sp_clear_text,
+                        onPressed: controller.clearText,
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+          padding: const EdgeInsetsDirectional.fromSTEB(6, 11, 6, 11),
+          controller: controller.searchTextController,
+          autofocus: controller.autofocus,
+          onEditingComplete: controller.onEditingComplete,
+          focusNode: controller.searchFocusNode,
+          onTapOutside: (_) => controller.searchFocusNode.unfocus(),
+          maxLines: expanded ? null : 1,
+          textInputAction: TextInputAction.search,
+        );
+      }
+
+      if (keyboardVisible != null) {
+        return buildField(keyboardVisible!);
+      }
+      return KeyboardVisibilityBuilder(
+        builder: (context, pluginKeyboardVisible) =>
+            buildField(pluginKeyboardVisible),
       );
     });
   }
