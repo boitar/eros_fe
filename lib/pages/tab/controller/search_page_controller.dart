@@ -48,7 +48,10 @@ class SearchPageController extends DefaultTabViewController {
   late bool _autoComplete = false;
   late final String tabIndex = 'search_$controllerTag';
 
-  bool textIsGalleryUrl = false;
+  final RxBool _textIsGalleryUrl = false.obs;
+  bool get textIsGalleryUrl => _textIsGalleryUrl.value;
+  set textIsGalleryUrl(bool val) => _textIsGalleryUrl.value = val;
+  bool? _lastClearBtnHasText;
   String? _jumpToUrl;
 
   bool get translateSearchHistory => ehSettingService.translateSearchHistory;
@@ -265,8 +268,23 @@ class SearchPageController extends DefaultTabViewController {
 
   /// 延迟搜索
   Future<void> _delayedSearch() async {
-    searchText = searchTextController.text.trim();
-    update([GetIds.SEARCH_CLEAR_BTN]);
+    final trimmed = searchTextController.text.trim();
+    if (searchText != trimmed) {
+      searchText = trimmed;
+    }
+    var clearBtnChanged = false;
+    final hasText = textIsNotEmpty;
+    if (_lastClearBtnHasText != hasText) {
+      _lastClearBtnHasText = hasText;
+      clearBtnChanged = true;
+    }
+    if (trimmed.isEmpty && textIsGalleryUrl) {
+      textIsGalleryUrl = false;
+      clearBtnChanged = true;
+    }
+    if (clearBtnChanged) {
+      update([GetIds.SEARCH_CLEAR_BTN]);
+    }
     logger.t(' _delayedSearch');
     const Duration _duration = Duration(milliseconds: 500);
     _lastInputCompleteAt = DateTime.now();
@@ -278,8 +296,10 @@ class SearchPageController extends DefaultTabViewController {
       if (searchTextController.text.trim().isEmpty) {
         logger.t('ListType to ListType.init');
         listType = ListType.init;
-        textIsGalleryUrl = false;
-        update([GetIds.SEARCH_CLEAR_BTN]);
+        if (textIsGalleryUrl) {
+          textIsGalleryUrl = false;
+          update([GetIds.SEARCH_CLEAR_BTN]);
+        }
         return;
       }
 
@@ -294,19 +314,18 @@ class SearchPageController extends DefaultTabViewController {
       listType = ListType.tag;
 
       // url 直接打开
+      var nextIsGalleryUrl = false;
       if (searchText.isURL && await canLaunchUrlString(searchText)) {
         if (regGalleryUrl.hasMatch(searchText) ||
             regGalleryPageUrl.hasMatch(searchText)) {
           _jumpToUrl = regGalleryUrl.firstMatch(searchText)?.group(0) ??
               regGalleryPageUrl.firstMatch(searchText)?.group(0);
           logger.d('_jumpToUrl $_jumpToUrl');
-          textIsGalleryUrl = true;
-        } else {
-          textIsGalleryUrl = false;
+          nextIsGalleryUrl = true;
         }
-        update([GetIds.SEARCH_CLEAR_BTN]);
-      } else {
-        textIsGalleryUrl = false;
+      }
+      if (textIsGalleryUrl != nextIsGalleryUrl) {
+        textIsGalleryUrl = nextIsGalleryUrl;
         update([GetIds.SEARCH_CLEAR_BTN]);
       }
 
@@ -401,6 +420,7 @@ class SearchPageController extends DefaultTabViewController {
       favSearchCat.value = curr == 'l' ? 'a' : curr;
     }
     _autoComplete = initSearchText?.trim().isNotEmpty ?? false;
+    _lastClearBtnHasText = textIsNotEmpty;
     searchTextController.addListener(_delayedSearch);
     // searchHistory = hiveHelper.getAllSearchHistory();
     super.onReady();
