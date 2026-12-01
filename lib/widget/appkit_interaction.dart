@@ -35,6 +35,27 @@ abstract final class AppKitInteraction {
     });
   }
 
+  /// Whether iOS `UiKitView` platform views under [context] should unmount and
+  /// display their Flutter underlay — either because a modal route covers them
+  /// or because an ancestor Flutter overlay (such as [UiKitOverlayYieldScope])
+  /// is actively presented above them.
+  ///
+  /// Pass `listen: true` from `didChangeDependencies` so changes to an ancestor
+  /// [UiKitOverlayYieldScope] trigger dependency updates; pass `listen: false`
+  /// from non-build callbacks such as [modalRevision] listeners.
+  static bool shouldYieldUiKitViews(
+    BuildContext context, {
+    bool listen = false,
+  }) {
+    // Evaluate the inherited scope first so `listen: true` always registers a
+    // dependency even while a modal is simultaneously covering the route.
+    final yieldedByOverlay = UiKitOverlayYieldScope.isYieldedOf(
+      context,
+      listen: listen,
+    );
+    return yieldedByOverlay || isCoveredByModal(context);
+  }
+
   /// Whether a modal or blocking overlay currently sits above [context]'s
   /// route. Widgets inside the topmost blocking route itself remain uncovered.
   static bool isCoveredByModal(BuildContext context) {
@@ -242,4 +263,29 @@ class _AppKitModalContentState extends State<AppKitModalContent> {
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// Marks a subtree as temporarily covered by a non-modal Flutter overlay (such
+/// as an in-app top banner) so descendant iOS `UiKitView` surfaces yield to
+/// their Flutter underlays without blocking interaction or affecting macOS
+/// AppKit controls.
+class UiKitOverlayYieldScope extends InheritedWidget {
+  const UiKitOverlayYieldScope({
+    super.key,
+    required this.yielded,
+    required super.child,
+  });
+
+  final bool yielded;
+
+  static bool isYieldedOf(BuildContext context, {bool listen = true}) {
+    final scope = listen
+        ? context.dependOnInheritedWidgetOfExactType<UiKitOverlayYieldScope>()
+        : context.getInheritedWidgetOfExactType<UiKitOverlayYieldScope>();
+    return scope?.yielded ?? false;
+  }
+
+  @override
+  bool updateShouldNotify(UiKitOverlayYieldScope oldWidget) =>
+      yielded != oldWidget.yielded;
 }

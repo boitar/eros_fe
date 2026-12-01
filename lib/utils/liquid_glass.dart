@@ -578,7 +578,10 @@ class _NativeLiquidGlassBackgroundState
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final covered = AppKitInteraction.isCoveredByModal(context);
+    final covered = AppKitInteraction.shouldYieldUiKitViews(
+      context,
+      listen: true,
+    );
     if (!_initialized) {
       _initialized = true;
       _covered = covered;
@@ -609,7 +612,9 @@ class _NativeLiquidGlassBackgroundState
     if (!mounted) {
       return;
     }
-    _updateCovered(AppKitInteraction.isCoveredByModal(context));
+    _updateCovered(
+      AppKitInteraction.shouldYieldUiKitViews(context, listen: false),
+    );
   }
 
   void _updateCovered(bool covered) {
