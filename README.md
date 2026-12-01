@@ -1,13 +1,13 @@
 # Eros-FE
 English | [简体中文](./README_cn.md)
 
-An unofficial E-Hentai app built with Flutter. This repository is a personal fork of
-[erosTeam/eros_fe](https://github.com/erosTeam/eros_fe). The `custom` branch redesigns the main
-screens with Liquid Glass navigation and fixes downloads, favorites, sharing, history, avatars,
-haptics and Cloudflare verification. It started on iOS/iPadOS and iPhone Duo; **the new UI now also
-supports Android and desktop (macOS and Windows)**.
+A cross-platform unofficial E-Hentai / ExHentai client built with Flutter, natively supporting **iOS / iPadOS / Android / macOS / Windows** (with adaptive multi-pane layouts for tablets, desktops, and foldables).
 
-The current version is `1.12.0`. The iOS Bundle ID is `cn.honjow.fehv`.
+This repository is a deeply reworked personal fork of [erosTeam/eros_fe](https://github.com/erosTeam/eros_fe). The `custom` branch systematically rebuilds the app around a modern Liquid Glass design system, native multi-platform interactions, built-in Direct Connection (SNI bypass / DoH), end-to-end favorites & gallery management, account assets & quota UX, and dual-channel automated releases.
+
+- **Current Stable Release:** [`v1.12.0`](https://github.com/boitar/eros_fe/releases/latest)
+- **Latest Nightly Build:** [GitHub Releases](https://github.com/boitar/eros_fe/releases) (switch channels anytime in **Settings › About**)
+- **iOS Bundle ID:** `cn.honjow.fehv`
 
 ## Screenshots
 
@@ -40,59 +40,45 @@ The native vertical bars sit on the right edge.
 
 ## Enhancements over upstream
 
-**Redesigned interface**
-- One palette with Light, Graphite and Pure Black backgrounds, increased-contrast variants and an
-  optional accent color for switches; the Graphite canvas has a fine grain texture.
-- Large waterfall cards: continuous corners, category capsule, rating and date on one row, and up to
-  3–4 rows of tags with watched tags first in their My Tags colors.
-- Card size: five steps per list style, with the column count computed from the actual column width
-  and previewed for portrait and landscape in Settings.
-- Gallery detail: blurred cover ambience, equal-area cover, parsed title with circle and artist,
-  grouped tags and comments; two columns on wide layouts and on an open iPhone Duo.
-- Settings: grouped home page (Browse / Content / System), native pull-down menus and one shared
-  sub-page shell.
+**Cross-platform visual & material system**
+- Unified Light, Graphite (with fine grain texture), and Pure Black canvases plus increased-contrast variants; three-way material switching (**Liquid Glass / Frosted Glass / Glass Off**) with automatic high-legibility opaque card fallbacks when system Reduce Transparency or High Contrast is enabled.
+- Four-mode multi-appearance app icons (**Auto / Light / Dark / Classic Purple**) across iOS, macOS, Android, and Windows.
+- Large waterfall cards with continuous corners, category capsules, pinned watched tags in My Tags colors, and 5-step width-adaptive card sizing; all newly added UI ships with 6-language localizations (Simplified Chinese, Traditional Chinese, English, Japanese, Korean, and Russian).
 
-**iPhone Duo and native navigation**
-- Uses iOS 27.1 reserved regions and hinge geometry to choose one or two columns from the space
-  available; the gallery detail can split across the fold.
-- iOS 27.1+ uses a native shell (native top bar, vertical bar and tab bar); iOS 26–27.0 uses a glass
-  fallback bar. Transitions, detail flicker and sub-page top bars were checked page by page.
-- The reader improves single/double pages, continuous reading, the thumbnail strip, system bars and
-  safe areas.
+**Cross-platform native interactions & adaptive layouts**
+- **iOS / iPadOS & Foldables:** iOS 27.1+ native navigation shell with hinge-aware two-pane layouts, vertical/horizontal foldable-crease sheet avoidance, floating spring-animated card context menus, and native Core Haptics feedback.
+- **Android:** Dual glass (home search capsule, gallery detail bottom bar, glass reader, large-screen navigation rail) and solid Material 3 themes, Android 16 style settings home, and predictive Back.
+- **macOS & Windows:** Desktop three-pane floating-island layout, sidebar navigation and custom group management, card hover actions, right-click menus, keyboard shortcuts, two-pane settings, and a desktop reader (layout switcher, thumbnail sidebar, wheel paging, Ctrl+wheel zoom, F for full screen); macOS 26+ integrates native AppKit Liquid Glass.
 
-**Android and desktop**
-- The redesigned UI now runs on Android and desktop. Android gets glass and solid (Material 3)
-  variants: a search capsule on the home page, a navigation rail on large screens, a bottom action
-  bar in the gallery detail, a glass reader and an Android 16 style settings home with predictive
-  Back.
-- macOS 26+ uses native AppKit Liquid Glass for the bottom bar, settings bars and menus, and the
-  title bar matches the content canvas.
-- Desktop adds a sidebar, card hover actions, right-click menus and keyboard shortcuts, two-pane
-  settings, and a desktop reader (layout switch, thumbnail sidebar, page buttons, wheel paging,
-  Ctrl+wheel zoom, F for full screen).
-- Glass material can be switched between Liquid Glass and frosted glass, or turned off, on every
-  platform.
-- Windows: the UI is adapted and portable x64 packages are published alongside releases.
+**Direct Connection, authentication & security isolation**
+- Built-in zero-dependency **Direct Connection (SNI Bypass & DoH)**: replaces legacy domain-fronting and removes global TLS verification bypass, keeping full HTTPS certificate & hostname validation across **Standard** (default, zero intrusion for Surge / Clash / VPN), **Enhanced**, and **Compatibility** modes—complete with proxy/Fake-IP conflict detection, daily-maintained DoH list sync & concurrent speed tests, and 4-node E-Hentai diagnostics.
+- Redesigned cross-platform login screens, end-to-end Cloudflare verification loop, and 30-day session center; cookie-isolated GitHub API client for updates plus hardened cross-site redirect and cache credential boundaries.
 
-**Fixes and features**
-- Cloudflare verification: switching between E-Hentai and ExHentai no longer requests the forum.
-  When the forum is blocked, the app offers in-app verification, and Settings › Site has a new
-  "Cloudflare verification" entry. Errors no longer show a full HTML page.
-- Favorites: URL-encoded forms avoid HTTP 403, and saves and removals are confirmed by reading the
-  server back.
-- Downloads: pause, continue or a restored folder rechecks existing files before missing images are
-  queued.
-- Saving images: save the current or the original image, reusing the cache first; iOS imports
-  through PhotoKit and keeps format, transparency and animation.
-- Stability fixes for sharing, history, the visible group index, avatar upload and action labels.
-- Haptics: tab switches, native bar buttons, menus and Back now give feedback, and selection ticks
-  use a pre-warmed native channel.
-- Hidden tab entry: tabs hidden from the tab bar get a matching entry in both the iOS 27.1 native
-  shell and the older glass top bar (one hidden tab opens directly; several open a picker).
+**Account assets, image quota & daily login rewards**
+- On-demand GP / Credits / Hath balances and Moderation Power on the Account screen with one-tap refresh, synced directly into the unified image quota sheet.
+- Redesigned 3-state image quota accurately distinguishing **Account Quota**, **IP Unrestricted**, and **IP HD-Restricted**, paired with a dark scrollable reader 509 same-page reload flow and MPV 509 propagation.
+- Automatic *Dawn of a New Day* daily login reward claiming, Settings home check-in status badge, unified top banner queue, manual forced forum avatar reload (with Cloudflare retry), and flicker-free pinned avatar bitmap caching.
 
-## Changelog
+**End-to-end favorites, gallery reading & downloads**
+- **Favorites:** Tag (namespace / translated / regex / exclusion) and 10-category auto-routing **Favorite Rules**, multi-select/drag-select batch move (with undo) and removal, inline favorite notes with a 200-char editor, and scoped favorite search (`All / Title / Tag / Note`) with keyword highlights.
+- **Galleries & Downloads:** Rebuilt gallery metadata page with collapsed-by-default on-demand **Gallery Statistics** (4-period rankings & interactive visit charts); unified version lineage sheet and crash-safe incremental updates for downloaded galleries; iOS background download keep-alive with live progress notifications, complete fix for the 1000× Dio timeout bug causing 0 B/s stalls, and automatic H@H node switching with missing-page auto-fill.
 
-### 2026-12-01: v1.12.0, Direct Connection, account assets & quota, favorite rules & batch management, gallery lineage/stats, dual-channel updates & download stall fix
+**Dual-channel updates & automated releases**
+- Redesigned About page displaying build-time injected full SemVer version, release channel (`Stable` / `Nightly` / `Dev`), build number, and commit summary; in-app Stable / Nightly update checks, cold-start top banners, and update detail sheets.
+
+## Release History
+
+| Version | Date | Key Highlights |
+| --- | --- | --- |
+| [**v1.12.0**](https://github.com/boitar/eros_fe/releases/tag/v1.12.0) | 2026-12-01 | Direct Connection (SNI bypass / DoH), account assets & 3-state image quota, daily login rewards, favorite rules/batch/notes, gallery info & lineage redesign, 0 B/s download stall fix, dual-channel updates, flicker-free avatars & iOS top-banner/search flicker fixes |
+| [**v1.11.2**](https://github.com/boitar/eros_fe/releases/tag/v1.11.2) | 2026-11-26 | Mobile & narrow-window blank login fix, iOS background download keep-alive & notifications, initial gallery version lineage & incremental updates |
+| [**v1.11.1**](https://github.com/boitar/eros_fe/releases/tag/v1.11.1) | 2026-11-24 | Web sign-in stale cookie cleanup race & verification retry fixes, Windows portable package launch |
+| [**v1.11.0**](https://github.com/boitar/eros_fe/releases/tag/v1.11.0) | 2026-11-24 | Cross-platform login, Cloudflare loop, 30-day session center, sidebar & settings redesign, 4-mode app icons, desktop floating islands |
+| [**v1.10.1**](https://github.com/boitar/eros_fe/releases/tag/v1.10.1) | 2026-11-11 | "Show Full Title" mode displaying event/circle prefix, main title, and subtitle on separate lines |
+| **v1.10.0-nightly** | 2026-11-10 | First cross-platform launch of the redesigned UI & Liquid Glass system on Android and desktop (macOS / Windows) |
+| **v1.9.2+566 (custom)** | 2026-10-16 – 11-03 | Integrated 11 foundational fix modules from upstream `master`, built iOS 27.1 native shell, iPhone Duo adaptive layout & UI P1–P5 redesign |
+
+### 2026-12-01: v1.12.0, Direct Connection, account assets & quota, favorite rules & batch management, gallery lineage/stats, dual-channel updates, download stall & search flicker fixes
 
 Tag: `v1.12.0` ([release](https://github.com/boitar/eros_fe/releases/tag/v1.12.0)).
 
@@ -100,7 +86,7 @@ Tag: `v1.12.0` ([release](https://github.com/boitar/eros_fe/releases/tag/v1.12.0
 - **Account assets, image quota & daily rewards ([#22](https://github.com/boitar/eros_fe/pull/22), [#21](https://github.com/boitar/eros_fe/pull/21)):** Adds on-demand GP, Credits, Hath, and Moderation Power display on the Account screen with live sync to the redesigned 3-state image quota sheet (account limits, IP unrestricted, IP HD-restricted); overhauls the dark scrollable reader 509 reload view and MPV 509 propagation; adds automatic *Dawn of a New Day* daily login reward claiming, a Settings home check-in badge, and a unified top banner queue.
 - **Favorite rules, batch management, notes & scoped search ([#16](https://github.com/boitar/eros_fe/pull/16), [#15](https://github.com/boitar/eros_fe/pull/15)):** Adds tag and 10-category auto-routing favorite rules, a floating spring-animated card context menu with native haptics, a 2-column folder picker, and detail-page category popovers; adds multi-select batch move (with undo) and removal, inline favorite notes (200-char editor), scoped favorite search (`All / Title / Tag / Note`) with highlights, and iPhone Duo dual-pane polish.
 - **Gallery info, on-demand stats & version lineage redesign ([#14](https://github.com/boitar/eros_fe/pull/14), [#19](https://github.com/boitar/eros_fe/pull/19)):** Rebuilds the gallery metadata page with luminous cards and a collapsed-by-default on-demand **Gallery Statistics** module (`stats.php` rankings & interactive visit charts); upgrades version lineage into a unified sheet with distinguishing title suffixes and download badge dots, fixes filtered long-press deletion on Downloads, and improves vertical/horizontal foldable-crease avoidance.
-- **Download stability, dual-channel updates & cross-platform polish ([#23](https://github.com/boitar/eros_fe/pull/23), [#24](https://github.com/boitar/eros_fe/pull/24), [#25](https://github.com/boitar/eros_fe/pull/25), [#20](https://github.com/boitar/eros_fe/pull/20), [#27](https://github.com/boitar/eros_fe/pull/27)):** Fixes the 1000× Dio timeout bug behind 0 B/s stalls and refactors H@H node switching, per-image error isolation, and 3 auto-fill rounds; adds a redesigned About card and Stable/Nightly SemVer update checks; adds manual forum avatar reload (with Cloudflare retry) and flicker-free pinned avatar caching; fixes iOS home top-banner abnormal blur masking, native navigation-bar clipping, and glass outer shadows; improves Flutter glass popup legibility on Android, macOS, and Windows with opaque accessibility fallbacks; enables tag-driven CI version injection across all 4 platforms ([#17](https://github.com/boitar/eros_fe/pull/17), [#18](https://github.com/boitar/eros_fe/pull/18)).
+- **Download stability, dual-channel updates & cross-platform polish ([#23](https://github.com/boitar/eros_fe/pull/23), [#24](https://github.com/boitar/eros_fe/pull/24), [#25](https://github.com/boitar/eros_fe/pull/25), [#20](https://github.com/boitar/eros_fe/pull/20), [#27](https://github.com/boitar/eros_fe/pull/27), [#28](https://github.com/boitar/eros_fe/pull/28)):** Fixes the 1000× Dio timeout bug behind 0 B/s stalls and refactors H@H node switching, per-image error isolation, and 3 auto-fill rounds; adds a redesigned About card and Stable/Nightly SemVer update checks; adds manual forum avatar reload (with Cloudflare retry) and flicker-free pinned avatar caching; fixes iOS native search-bar keyboard/typing/IME flicker, scopes favorite-search and clear-button rebuilds, and syncs debounced "Add to quick search" menu state ([#28](https://github.com/boitar/eros_fe/pull/28)); fixes iOS home top-banner abnormal blur masking, native navigation-bar clipping, and glass outer shadows ([#27](https://github.com/boitar/eros_fe/pull/27)); improves Flutter glass popup legibility on Android, macOS, and Windows with opaque accessibility fallbacks; enables tag-driven CI version injection across all 4 platforms ([#17](https://github.com/boitar/eros_fe/pull/17), [#18](https://github.com/boitar/eros_fe/pull/18)).
 
 ### 2026-11-26: v1.11.2, login layout fix, iOS background downloads & incremental updates
 
@@ -173,7 +159,7 @@ Tag: `v1.10.1` ([release](https://github.com/boitar/eros_fe/releases/tag/v1.10.1
 Tag: `v1.10.0-nightly` ([release](https://github.com/boitar/eros_fe/releases/tag/v1.10.0-nightly)).
 
 - **The whole UI was reworked to support Android and desktop.** Liquid Glass components now run on
-  Android, macOS and Windows; macOS 26+ uses native AppKit glass. See *Android and desktop* above.
+  Android, macOS and Windows; macOS 26+ uses native AppKit glass. See *Cross-platform native interactions & adaptive layouts* above.
 - **Desktop:** sidebar navigation, card hover and right-click actions, keyboard shortcuts, two-pane
   settings and a desktop reader.
 - **Android:** glass home with a search capsule, large-screen navigation rail, solid Material 3
@@ -183,6 +169,9 @@ Tag: `v1.10.0-nightly` ([release](https://github.com/boitar/eros_fe/releases/tag
   the bar, on iOS, iPadOS and Android. The macOS title bar no longer shows a separate white strip.
 - **Packages:** iOS (unsigned IPA), Android (arm64-v8a, armeabi-v7a, x86_64 and universal APKs) and
   macOS (DMG). Windows will follow.
+
+<details>
+<summary>Early custom foundation & prototype iterations (2026-10 – 2026-11-03)</summary>
 
 ### 2026-11-03: hidden tab entry and language section fixes (builds 94–95)
 
@@ -334,6 +323,8 @@ order. Each module branch holds one complete commit directly on master:
 The integration passed all 486 tests. iPhone 18 Pro and iPad Pro 11-inch (M5) passed 42 native
 cases. The current grid tags tag is `2026-10-15-custom-grid-tags-independent-verifier`.
 
+</details>
+
 ## Build and verify
 
 Use Flutter 3.47.1 (minimum 3.47.0) and Xcode 27. In a new checkout, prepare the local
@@ -371,40 +362,31 @@ Simulator results do not substitute for these checks.
 
 ## Installation
 
-Packages of this fork are published on [Releases](https://github.com/boitar/eros_fe/releases/latest).
+Cross-platform packages for this fork are published on [GitHub Releases](https://github.com/boitar/eros_fe/releases) across two channels—**Stable** ([Latest](https://github.com/boitar/eros_fe/releases/latest)) and **Nightly**—complete with `SHA256SUMS.txt` checksums:
 
-- **Android:** pick the APK for your device's architecture (`arm64-v8a` for most phones), or the
-  universal APK if unsure.
-- **macOS:** open the DMG and drag Eros-FE to Applications. The app is ad hoc signed, so the first
-  launch may need right-click › Open.
-- **Windows:** not published yet; expected in a few days.
+- **Android:** Signed APKs (`arm64-v8a` for most modern phones, or `universal` if unsure about your device's ABI).
+- **iOS / iPadOS:** Unsigned arm64 IPA (`Eros-FE_<version>-unsigned.ipa`, Bundle ID `cn.honjow.fehv`, iOS 15.6+). Sign and install using [AltStore](https://altstore.io) / SideStore or similar tools; back up app data before replacing an existing installation with the same Bundle ID.
+- **macOS:** Universal DMG (Apple Silicon + Intel, ad-hoc signed). Open and drag Eros-FE to Applications; the first launch may require right-click › Open.
+- **Windows:** Portable x64 ZIP package—extract and run `fehviewer.exe` directly.
 
-### iOS
-
-Unsigned IPAs are arm64, main app unsigned, Bundle ID `cn.honjow.fehv`, iOS 15.6 or later.
-
-1. Download the latest `Eros-FE_*-unsigned_*.ipa` from [Releases](https://github.com/boitar/eros_fe/releases/latest).
-2. Sign and install it yourself with a tool such as [AltStore](https://altstore.io). It replaces any
-   installed app with the same Bundle ID, so back up the app data before switching.
-
-Upstream builds are on [erosTeam/eros_fe Releases](https://github.com/erosTeam/eros_fe/releases/latest)
-and [AltStore.json](https://config-feh.vercel.app/AltStore.json); they do not include these enhancements.
+> In-app **Settings › About** supports checking both Stable and Nightly update channels. Upstream builds are on [erosTeam/eros_fe Releases](https://github.com/erosTeam/eros_fe/releases/latest) (without this fork's enhancements).
 
 ## Features
 
-- [x] Popular, Watched, Home, Favorites
-- [x] Custom groups combining multiple conditions, each with its own style
-- [x] List, waterfall and grid views
-- [x] Light and dark mode
-- [x] Gallery information and image viewer, automatic page turning
-- [x] E-Hentai / ExHentai switch
-- [x] Search, advanced search and image search
-- [x] Tag translation and tag suggestions while searching
-- [x] Login and biometric lock
-- [x] Post, vote on and translate comments; forum avatars and quick replies
+- [x] Native cross-platform support for iOS, iPadOS, Android, macOS, and Windows with adaptive tablet, desktop, and foldable layouts
+- [x] Light / Graphite / Pure Black themes, Liquid Glass / Frosted Glass / Solid material switching, and 4-mode multi-appearance app icons
+- [x] Popular, Watched, Home, Favorites, and custom groups combining multiple conditions with independent styles
+- [x] List, waterfall, and grid views with 5-step width-adaptive card sizes
+- [x] Gallery information & on-demand statistics, unified version lineage, image viewer, and automatic page turning
+- [x] Built-in Direct Connection (SNI bypass & DoH), E-Hentai / ExHentai switch, and end-to-end Cloudflare verification
+- [x] Search, advanced search, image search, tag translation, and tag suggestions while searching
+- [x] Sign-in, 30-day session management, full account assets (GP / Credits / Hath / Moderation Power), 3-state image quota, and automatic daily login reward claiming
+- [x] Biometric lock and in-app Stable / Nightly dual-channel update checks
+- [x] Auto-routing Favorite Rules, floating card context menus, batch move/removal, inline favorite notes, and scoped favorite search
+- [x] Post, vote on, and translate comments; forum avatar management (manual forced reload & flicker-free cache) and quick replies
 - [x] EH settings and My Tags sync; long-press a tag for quick settings
-- [x] Downloads, original images, archive downloads and reading downloaded galleries
-- [x] WebDAV sync for history, quick search, reading progress and group configuration
+- [x] Downloads, original images, archive downloads, incremental updates for downloaded galleries, and iOS background download keep-alive
+- [x] WebDAV sync for history, quick search, reading progress, and group configuration
 - [x] Hide images with QR codes and similar ad images by pHash
 
 ## Translations
