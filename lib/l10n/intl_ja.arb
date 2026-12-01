@@ -1081,5 +1081,22 @@
   "update_ignore_this_version": "このバージョンをスキップ",
   "update_unignore_version": "スキップ解除",
   "update_later": "あとで",
-  "update_released_subtitle": "{date} 公開 · 更新内容を見る"
+  "update_released_subtitle": "{date} 公開 · 更新内容を見る",
+  "byline_creators": "作者・サークル",
+  "byline_more_count": "全{count}名",
+  "byline_badge_tag": "{namespace} · タグ",
+  "byline_badge_title": "タイトル抽出",
+  "byline_untagged_hint": "該当タグがないためキーワード検索を使用",
+  "byline_search_by_tag": "タグで完全一致検索",
+  "byline_search_by_title_keyword": "タイトル語句で検索",
+  "byline_search_by_keyword": "キーワードで検索",
+  "byline_try_as_tag": "{namespace}タグで試す",
+  "byline_tap_default": "タップ既定",
+  "byline_copy_name": "名前をコピー",
+  "byline_tag_details": "タグ詳細",
+  "byline_keyword_label": "キーワード",
+  "search_tag_empty_title": "一致するタグの結果がありません",
+  "search_tag_empty_subtitle": "タグ {query} に該当するギャラリーはありません",
+  "search_fallback_keyword_action": "「{keyword}」をキーワード検索",
+  "search_fallback_keyword_hint": "タップすると検索語を置き換えて再検索します"
 }

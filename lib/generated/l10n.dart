@@ -9543,6 +9543,176 @@ class L10n {
       args: [date],
     );
   }
+
+  /// `Creators`
+  String get byline_creators {
+    return Intl.message(
+      'Creators',
+      name: 'byline_creators',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `All {count}`
+  String byline_more_count(Object count) {
+    return Intl.message(
+      'All $count',
+      name: 'byline_more_count',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `{namespace} · Tag`
+  String byline_badge_tag(Object namespace) {
+    return Intl.message(
+      '$namespace · Tag',
+      name: 'byline_badge_tag',
+      desc: '',
+      args: [namespace],
+    );
+  }
+
+  /// `From title`
+  String get byline_badge_title {
+    return Intl.message(
+      'From title',
+      name: 'byline_badge_title',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No matching tag on this gallery; defaults to keyword search`
+  String get byline_untagged_hint {
+    return Intl.message(
+      'No matching tag on this gallery; defaults to keyword search',
+      name: 'byline_untagged_hint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Search by exact tag`
+  String get byline_search_by_tag {
+    return Intl.message(
+      'Search by exact tag',
+      name: 'byline_search_by_tag',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Search by title keyword`
+  String get byline_search_by_title_keyword {
+    return Intl.message(
+      'Search by title keyword',
+      name: 'byline_search_by_title_keyword',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Search by keyword`
+  String get byline_search_by_keyword {
+    return Intl.message(
+      'Search by keyword',
+      name: 'byline_search_by_keyword',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Try as {namespace} tag`
+  String byline_try_as_tag(Object namespace) {
+    return Intl.message(
+      'Try as $namespace tag',
+      name: 'byline_try_as_tag',
+      desc: '',
+      args: [namespace],
+    );
+  }
+
+  /// `Default tap`
+  String get byline_tap_default {
+    return Intl.message(
+      'Default tap',
+      name: 'byline_tap_default',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Copy name`
+  String get byline_copy_name {
+    return Intl.message(
+      'Copy name',
+      name: 'byline_copy_name',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Tag details`
+  String get byline_tag_details {
+    return Intl.message(
+      'Tag details',
+      name: 'byline_tag_details',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Keyword`
+  String get byline_keyword_label {
+    return Intl.message(
+      'Keyword',
+      name: 'byline_keyword_label',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No matching tag results`
+  String get search_tag_empty_title {
+    return Intl.message(
+      'No matching tag results',
+      name: 'search_tag_empty_title',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No galleries found for {query}`
+  String search_tag_empty_subtitle(Object query) {
+    return Intl.message(
+      'No galleries found for $query',
+      name: 'search_tag_empty_subtitle',
+      desc: '',
+      args: [query],
+    );
+  }
+
+  /// `Search "{keyword}" as keyword`
+  String search_fallback_keyword_action(Object keyword) {
+    return Intl.message(
+      'Search "$keyword" as keyword',
+      name: 'search_fallback_keyword_action',
+      desc: '',
+      args: [keyword],
+    );
+  }
+
+  /// `Replaces the search query and runs a new search`
+  String get search_fallback_keyword_hint {
+    return Intl.message(
+      'Replaces the search query and runs a new search',
+      name: 'search_fallback_keyword_hint',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<L10n> {

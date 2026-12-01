@@ -542,11 +542,16 @@ class SearchRepository {
     this.searchText,
     this.searchType = SearchType.normal,
     this.advanceSearch,
+    this.fallbackKeyword,
   });
 
   final String? searchText;
   final SearchType searchType;
   final AdvanceSearch? advanceSearch;
+
+  /// Optional plain-text fallback keyword offered on the search empty state
+  /// when a namespaced tag search yields zero results.
+  final String? fallbackKeyword;
 }
 
 class EndIndicator extends StatelessWidget {

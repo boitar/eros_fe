@@ -1081,5 +1081,22 @@
   "update_ignore_this_version": "Ignore This Version",
   "update_unignore_version": "Unignore",
   "update_later": "Later",
-  "update_released_subtitle": "{date} · View release notes"
+  "update_released_subtitle": "{date} · View release notes",
+  "byline_creators": "Creators",
+  "byline_more_count": "All {count}",
+  "byline_badge_tag": "{namespace} · Tag",
+  "byline_badge_title": "From title",
+  "byline_untagged_hint": "No matching tag on this gallery; defaults to keyword search",
+  "byline_search_by_tag": "Search by exact tag",
+  "byline_search_by_title_keyword": "Search by title keyword",
+  "byline_search_by_keyword": "Search by keyword",
+  "byline_try_as_tag": "Try as {namespace} tag",
+  "byline_tap_default": "Default tap",
+  "byline_copy_name": "Copy name",
+  "byline_tag_details": "Tag details",
+  "byline_keyword_label": "Keyword",
+  "search_tag_empty_title": "No matching tag results",
+  "search_tag_empty_subtitle": "No galleries found for {query}",
+  "search_fallback_keyword_action": "Search \"{keyword}\" as keyword",
+  "search_fallback_keyword_hint": "Replaces the search query and runs a new search"
 }

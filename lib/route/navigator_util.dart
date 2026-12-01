@@ -24,6 +24,7 @@ class NavigatorUtil {
     required String simpleSearch,
     bool replace = false,
     AdvanceSearch? advanceSearch,
+    String? fallbackKeyword,
   }) async {
     final String _search = formatSimpleSearch(simpleSearch);
 
@@ -32,6 +33,7 @@ class NavigatorUtil {
     final repository = SearchRepository(
       searchText: _search,
       advanceSearch: advanceSearch,
+      fallbackKeyword: fallbackKeyword,
     );
 
     // Get.put(

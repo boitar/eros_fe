@@ -171,6 +171,9 @@ class GalleryTitleParts {
     final extras = <String>[];
 
     // Leading groups: (Event) then [Circle (Artist)].
+    // Non-author prefix markers like [Pixiv], [FANBOX], [Anthology], [DL版],
+    // or leading [Chinese] are routed into [extras] instead of misidentifying
+    // them as an artist.
     var sawAuthor = false;
     while (rest.isNotEmpty) {
       final group = _leadingGroup(rest);
@@ -178,16 +181,22 @@ class GalleryTitleParts {
         break;
       }
       final inner = group.inner.trim();
-      if (group.open == '(' && !sawAuthor && event.isEmpty) {
+      if (_isRoundOpen(group.open) && !sawAuthor && event.isEmpty) {
         event = inner;
-      } else if (group.open == '[' && !sawAuthor) {
-        sawAuthor = true;
-        final match = RegExp(r'^(.*?)\s*\(([^()]+)\)$').firstMatch(inner);
-        if (match != null && match.group(1)!.trim().isNotEmpty) {
-          circle = match.group(1)!.trim();
-          artist = match.group(2)!.trim();
+      } else if (_isSquareOpen(group.open) && !sawAuthor) {
+        if (inner.isEmpty || isNonAuthorBracketMarker(inner)) {
+          if (inner.isNotEmpty) {
+            if (language.isEmpty && _isLanguage(inner)) {
+              language = inner;
+            } else {
+              extras.add(inner);
+            }
+          }
         } else {
-          artist = inner;
+          sawAuthor = true;
+          final parsedAuthor = _parseAuthorBracketInner(inner);
+          circle = parsedAuthor.$1;
+          artist = parsedAuthor.$2;
         }
       } else if (inner.isNotEmpty) {
         extras.add(inner);
@@ -203,9 +212,9 @@ class GalleryTitleParts {
         break;
       }
       final inner = group.inner.trim();
-      if (group.open == '[' && language.isEmpty && _isLanguage(inner)) {
+      if (_isSquareOpen(group.open) && language.isEmpty && _isLanguage(inner)) {
         language = inner;
-      } else if (group.open == '(' && parody.isEmpty) {
+      } else if (_isRoundOpen(group.open) && parody.isEmpty) {
         parody = inner;
       } else if (inner.isNotEmpty) {
         trailing.insert(0, inner);
@@ -247,7 +256,16 @@ class GalleryTitleParts {
     '(': ')',
     '[': ']',
     '{': '}',
+    '（': '）',
+    '【': '】',
+    '［': '］',
+    '｛': '｝',
   };
+
+  static bool _isRoundOpen(String open) => open == '(' || open == '（';
+
+  static bool _isSquareOpen(String open) =>
+      open == '[' || open == '【' || open == '［';
 
   static final RegExp _languagePattern = RegExp(
     r'chinese|english|japanese|korean|spanish|french|german|russian|thai|'
@@ -256,7 +274,336 @@ class GalleryTitleParts {
     caseSensitive: false,
   );
 
+  static final RegExp _numericOnlyPattern = RegExp(r'^\d{4,}$');
+  static final RegExp _multiCreatorSplitPattern =
+      RegExp(r'\s*(?:,|，|、|&|＆|/|／|＋|\+)\s*');
+  static final RegExp _multiSpacePattern = RegExp(r'\s+');
+
+  static const Set<String> _nonAuthorExactMarkers = <String>{
+    // Platforms & publishing sources
+    'pixiv',
+    'fanbox',
+    'pixiv fanbox',
+    'patreon',
+    'fantia',
+    'twitter',
+    'twitter/x',
+    'onlyfans',
+    'gumroad',
+    'subscribestar',
+    'skeb',
+    'booth',
+    'dlsite',
+    'fanza',
+    'melonbooks',
+    'toranoana',
+    'ci-en',
+    'afdian',
+    '爱发电',
+    'weibo',
+    '微博',
+    // Generic / anthology / category markers
+    'anthology',
+    'アンソロジー',
+    'various',
+    'various artists',
+    'unknown',
+    'unknown artist',
+    'anonymous',
+    'cosplay',
+    'doujinshi',
+    'manga',
+    'artist cg',
+    'game cg',
+    'image set',
+    'imageset',
+    'webtoon',
+    'ongoing',
+    'complete',
+    'completed',
+    // Edition / scan / AI / censor markers
+    'dl版',
+    'dl',
+    'digital',
+    'ai',
+    'ai generated',
+    'not ai generated',
+    'decensored',
+    'uncensored',
+    'censored',
+    'mosaic censorship',
+    '无修正',
+    '無修正',
+    '去码',
+    '去碼',
+    '修正',
+    '无码',
+    '無碼',
+    '全彩',
+    'full color',
+    'colorized',
+    'wip',
+    'sample',
+    'preview',
+    'raw',
+    'scan',
+    'rewritten',
+    'repack',
+    '机翻',
+    '機翻',
+  };
+
   static bool _isLanguage(String text) => _languagePattern.hasMatch(text);
+
+  /// Returns whether [raw] inside a bracket is a platform, edition, language,
+  /// anthology, numeric ID, or other non-author marker rather than a creator.
+  static bool isNonAuthorBracketMarker(String raw) {
+    final normalized = raw.trim().replaceAll(_multiSpacePattern, ' ').toLowerCase();
+    if (normalized.isEmpty) {
+      return true;
+    }
+    if (_nonAuthorExactMarkers.contains(normalized)) {
+      return true;
+    }
+    if (_numericOnlyPattern.hasMatch(normalized)) {
+      return true;
+    }
+    if (_isLanguage(normalized)) {
+      return true;
+    }
+    // Common translation/machine-TL credit brackets like "牢大机翻", "个人汉化"
+    if (normalized.contains('机翻') ||
+        normalized.contains('機翻') ||
+        normalized.contains('ai generated')) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Splits a title-extracted creator segment into clean individual creator
+  /// tokens (handling `,` / `、` / `&` / `/` / `+`, bilingual `A | B` aliases,
+  /// nested/stray parentheses, and non-author markers).
+  static List<String> splitCreatorTokens(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return const <String>[];
+    }
+    final results = <String>[];
+    final seen = <String>{};
+    for (final chunk in trimmed.split(_multiCreatorSplitPattern)) {
+      // Handle bilingual alias inside a single token such as "白纸 | 白紙"
+      var candidate = chunk.split('|').first.trim();
+      candidate = _stripBalancedTrailingParensIfNote(candidate);
+      candidate = _stripEnclosingParens(candidate);
+      candidate = candidate.replaceAll(_multiSpacePattern, ' ').trim();
+      if (candidate.isEmpty || isNonAuthorBracketMarker(candidate)) {
+        continue;
+      }
+      if (seen.add(candidate.toLowerCase())) {
+        results.add(candidate);
+      }
+    }
+    return results;
+  }
+
+  /// Parses the content of a leading `[...]` author bracket into
+  /// `(circle, artist)`, handling ASCII `(...)` and full-width `（...）`,
+  /// nested parentheses, trailing text after parentheses, `[(Artist)]`,
+  /// numeric IDs like `[Name (14409210)]`, and `[Circle (Various)]`.
+  static (String, String) _parseAuthorBracketInner(String inner) {
+    final trimmed = inner.trim();
+    if (trimmed.isEmpty) {
+      return ('', '');
+    }
+
+    // Collect top-level parenthetical groups and outside text spans.
+    final groups = <({int start, int end, String inner})>[];
+    final stack = <String>[];
+    var groupStart = -1;
+    var malformed = false;
+    for (var i = 0; i < trimmed.length; i++) {
+      final ch = trimmed[i];
+      if (ch == '(' || ch == '（') {
+        if (stack.isEmpty) {
+          groupStart = i;
+        }
+        stack.add(ch == '(' ? ')' : '）');
+      } else if (ch == ')' || ch == '）') {
+        if (stack.isEmpty || stack.last != ch) {
+          malformed = true;
+          break;
+        }
+        stack.removeLast();
+        if (stack.isEmpty && groupStart >= 0) {
+          groups.add((
+            start: groupStart,
+            end: i + 1,
+            inner: trimmed.substring(groupStart + 1, i).trim(),
+          ));
+          groupStart = -1;
+        }
+      }
+    }
+    if (malformed || stack.isNotEmpty || groups.isEmpty) {
+      return ('', trimmed);
+    }
+
+    // Case 1: entire bracket is parenthesized, e.g. `[(Artist)]` -> strip outer parens.
+    if (groups.length == 1 &&
+        groups.first.start == 0 &&
+        groups.first.end == trimmed.length) {
+      final unwrapped = _cleanNestedParenCandidate(groups.first.inner);
+      if (unwrapped.isEmpty || isNonAuthorBracketMarker(unwrapped)) {
+        return ('', '');
+      }
+      return ('', unwrapped);
+    }
+
+    // Standard trailing parenthetical group(s): `[Circle (Artist)]`,
+    // `[社团（作者）]`, `[Circle (Artist (Note))]`, `[Circle (A) (Note)]`.
+    final last = groups.last;
+    if (last.end == trimmed.length) {
+      // Peel any trailing note/ID/non-author parenthetical groups from the end.
+      var usableEnd = groups.length - 1;
+      while (usableEnd >= 0 &&
+          groups[usableEnd].start > 0 &&
+          isNonAuthorBracketMarker(
+            _cleanNestedParenCandidate(groups[usableEnd].inner),
+          )) {
+        // Keep only the part before this discarded trailing group.
+        final before = trimmed.substring(0, groups[usableEnd].start).trim();
+        if (usableEnd == 0) {
+          // E.g. `[Dokutoku no M (Various)]` or `[Name (14409210)]`
+          final cleanBefore = _cleanNestedParenCandidate(before);
+          if (cleanBefore.isEmpty || isNonAuthorBracketMarker(cleanBefore)) {
+            return ('', '');
+          }
+          // When inner was `Various` / `Anthology`, the outer text is a circle.
+          final innerLower = groups[0].inner.trim().toLowerCase();
+          if (innerLower == 'various' ||
+              innerLower == 'various artists' ||
+              innerLower == 'anthology' ||
+              innerLower == 'アンソロジー') {
+            return (cleanBefore, '');
+          }
+          return ('', cleanBefore);
+        }
+        usableEnd--;
+      }
+
+      final chosen = groups[usableEnd];
+      final beforeText = trimmed.substring(0, chosen.start).trim();
+      final artistText = _cleanNestedParenCandidate(chosen.inner);
+      final circleText = _cleanNestedParenCandidate(beforeText);
+
+      if (circleText.isNotEmpty && !isNonAuthorBracketMarker(circleText)) {
+        if (artistText.isEmpty || isNonAuthorBracketMarker(artistText)) {
+          return (circleText, '');
+        }
+        return (circleText, artistText);
+      }
+      if (artistText.isNotEmpty && !isNonAuthorBracketMarker(artistText)) {
+        return ('', artistText);
+      }
+      return ('', '');
+    }
+
+    // Trailing text after a parenthetical group, e.g. `[Circle (Artist) Extra]`
+    // or `[Name (Alias) / Other]`: take clean outside text as circle and first
+    // valid parenthetical group as artist so raw parentheses never leak into a
+    // `artist:"...(...)..."$` query.
+    final outsideBuf = StringBuffer();
+    var cursor = 0;
+    for (final g in groups) {
+      if (g.start > cursor) {
+        if (outsideBuf.isNotEmpty) {
+          outsideBuf.write(' ');
+        }
+        outsideBuf.write(trimmed.substring(cursor, g.start).trim());
+      }
+      cursor = g.end;
+    }
+    if (cursor < trimmed.length) {
+      final tail = trimmed.substring(cursor).trim();
+      if (tail.isNotEmpty && !isNonAuthorBracketMarker(tail)) {
+        if (outsideBuf.isNotEmpty) {
+          outsideBuf.write(' ');
+        }
+        outsideBuf.write(tail);
+      }
+    }
+    final outsideClean =
+        outsideBuf.toString().replaceAll(_multiSpacePattern, ' ').trim();
+    String insideClean = '';
+    for (final g in groups) {
+      final cand = _cleanNestedParenCandidate(g.inner);
+      if (cand.isNotEmpty && !isNonAuthorBracketMarker(cand)) {
+        insideClean = cand;
+        break;
+      }
+    }
+    if (outsideClean.isNotEmpty &&
+        !isNonAuthorBracketMarker(outsideClean) &&
+        insideClean.isNotEmpty) {
+      return (outsideClean, insideClean);
+    }
+    if (insideClean.isNotEmpty) {
+      return ('', insideClean);
+    }
+    if (outsideClean.isNotEmpty && !isNonAuthorBracketMarker(outsideClean)) {
+      return ('', outsideClean);
+    }
+    return ('', '');
+  }
+
+  static String _stripEnclosingParens(String text) {
+    var value = text.trim();
+    while (value.length >= 2 &&
+        ((value.startsWith('(') && value.endsWith(')')) ||
+            (value.startsWith('（') && value.endsWith('）')))) {
+      value = value.substring(1, value.length - 1).trim();
+    }
+    return value;
+  }
+
+  /// Cleans nested trailing parenthetical notes like `Artist (Note)` -> `Artist`
+  /// while keeping multi-artist lists intact.
+  static String _cleanNestedParenCandidate(String raw) {
+    var value = _stripEnclosingParens(raw);
+    value = _stripBalancedTrailingParensIfNote(value);
+    return value.replaceAll(_multiSpacePattern, ' ').trim();
+  }
+
+  static String _stripBalancedTrailingParensIfNote(String raw) {
+    var value = raw.trim();
+    while (value.isNotEmpty && (value.endsWith(')') || value.endsWith('）'))) {
+      final close = value[value.length - 1];
+      final open = close == ')' ? '(' : '（';
+      var depth = 0;
+      var openIdx = -1;
+      for (var i = value.length - 1; i >= 0; i--) {
+        final ch = value[i];
+        if (ch == close) {
+          depth++;
+        } else if (ch == open) {
+          depth--;
+          if (depth == 0) {
+            openIdx = i;
+            break;
+          }
+        }
+      }
+      if (openIdx <= 0) {
+        break;
+      }
+      final before = value.substring(0, openIdx).trim();
+      if (before.isEmpty) {
+        break;
+      }
+      value = before;
+    }
+    return value;
+  }
 
   static _Group? _leadingGroup(
     String text, [

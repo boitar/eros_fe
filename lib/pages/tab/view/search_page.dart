@@ -1084,6 +1084,20 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
               ).autoCompressKeyboard(context),
             );
           }
+          if (!controller.isFavoriteSearch && items.isEmpty) {
+            final tagFallback = controller.activeTagFallback;
+            if (tagFallback != null) {
+              return SliverFillRemaining(
+                hasScrollBody: false,
+                child: TagSearchEmptyFallback(
+                  query: tagFallback.originalQuery,
+                  fallbackKeyword: tagFallback.fallbackKeyword,
+                  onFallbackSearch: () => controller
+                      .applyKeywordFallback(tagFallback.fallbackKeyword),
+                ).autoCompressKeyboard(context),
+              );
+            }
+          }
           logger.t(
             '>>>>>>> controller.keepPosition ${controller.keepPosition}',
           );
@@ -1566,6 +1580,124 @@ class _QuickSearchRow extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Zero-result empty state for single-tag searches: never triggers an
+/// automatic second network call, and lets the user switch to a plain keyword
+/// search in one tap.
+class TagSearchEmptyFallback extends StatelessWidget {
+  const TagSearchEmptyFallback({
+    super.key,
+    required this.query,
+    required this.fallbackKeyword,
+    required this.onFallbackSearch,
+  });
+
+  final String query;
+  final String fallbackKeyword;
+  final VoidCallback onFallbackSearch;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = L10n.of(context);
+    final palette = ehTheme.palette;
+    final accent = EhPalette.accent.resolveFrom(context);
+    final onAccent = EhPalette.onAccent.resolveFrom(context);
+    final text1 = palette.text1.resolveFrom(context);
+    final text2 = palette.text2.resolveFrom(context);
+    final text3 = palette.text3.resolveFrom(context);
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: palette.fill.resolveFrom(context),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: EhSvgIcon(
+                  CupertinoIcons.search,
+                  size: 22,
+                  color: text3,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                l10n.search_tag_empty_title,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: text1,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                l10n.search_tag_empty_subtitle(query),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: text2,
+                ),
+              ),
+              const SizedBox(height: 20),
+              CupertinoButton(
+                key: const ValueKey<String>('search.tagFallbackKeywordButton'),
+                color: accent,
+                borderRadius: BorderRadius.circular(22),
+                minimumSize: const Size(44, 44),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 11,
+                ),
+                onPressed: onFallbackSearch,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    EhSvgIcon(
+                      CupertinoIcons.search,
+                      size: 15,
+                      color: onAccent,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        l10n.search_fallback_keyword_action(fallbackKeyword),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: onAccent,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                l10n.search_fallback_keyword_hint,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: text3,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
