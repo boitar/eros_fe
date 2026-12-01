@@ -17,6 +17,7 @@ import 'package:eros_fe/route/navigator_util.dart';
 import 'package:eros_fe/route/routes.dart';
 import 'package:eros_fe/store/db/entity/tag_translat.dart';
 import 'package:eros_fe/utils/logger.dart';
+import 'package:eros_fe/utils/tag_search.dart';
 import 'package:eros_fe/utils/vibrate.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:get/get.dart';
@@ -37,10 +38,26 @@ enum ListType {
   init,
 }
 
+/// Zero-result tag-search fallback descriptor offered on the normal search
+/// empty state (never fires an automatic second request).
+class SearchTagFallback {
+  const SearchTagFallback({
+    required this.originalQuery,
+    required this.fallbackKeyword,
+    required this.formattedKeywordQuery,
+  });
+
+  final String originalQuery;
+  final String fallbackKeyword;
+  final String formattedKeywordQuery;
+}
+
 class SearchPageController extends DefaultTabViewController {
   SearchPageController({SearchRepository? repository, String? controllerTag})
       : repository = repository,
-        controllerTag = controllerTag ?? searchPageCtrlTag;
+        controllerTag = controllerTag ?? searchPageCtrlTag,
+        _initialFallbackKeyword = repository?.fallbackKeyword?.trim(),
+        _initialFallbackForQuery = repository?.searchText?.trim();
 
   final SearchRepository? repository;
   final String controllerTag;
@@ -53,6 +70,84 @@ class SearchPageController extends DefaultTabViewController {
   set textIsGalleryUrl(bool val) => _textIsGalleryUrl.value = val;
   bool? _lastClearBtnHasText;
   String? _jumpToUrl;
+  String? _initialFallbackKeyword;
+  String? _initialFallbackForQuery;
+
+  /// Pure resolver for zero-result tag-search fallback state.
+  static SearchTagFallback? resolveTagFallback({
+    required bool isFavoriteSearch,
+    required ListType listType,
+    required String searchText,
+    String? initialFallbackForQuery,
+    String? initialFallbackKeyword,
+  }) {
+    if (isFavoriteSearch || listType != ListType.gallery) {
+      return null;
+    }
+    final current = searchText.trim();
+    if (current.isEmpty) {
+      return null;
+    }
+
+    final parsed = parseNamespacedTagSearch(current);
+    if (parsed == null) {
+      return null;
+    }
+
+    final trimmedInitial = initialFallbackKeyword?.trim();
+    final candidate = (initialFallbackForQuery != null &&
+            current == initialFallbackForQuery.trim() &&
+            trimmedInitial != null &&
+            trimmedInitial.isNotEmpty)
+        ? trimmedInitial
+        : parsed.fallbackKeyword;
+    if (candidate.isEmpty) {
+      return null;
+    }
+    final formatted = formatKeywordSearch(candidate);
+    if (formatted.isEmpty || formatted == current) {
+      return null;
+    }
+    return SearchTagFallback(
+      originalQuery: current,
+      fallbackKeyword: candidate,
+      formattedKeywordQuery: formatted,
+    );
+  }
+
+  /// Resolves a zero-result keyword fallback when a single-tag search yields
+  /// no galleries in normal/watched search.
+  SearchTagFallback? get activeTagFallback => resolveTagFallback(
+        isFavoriteSearch: isFavoriteSearch,
+        listType: listType,
+        searchText: searchText,
+        initialFallbackForQuery: _initialFallbackForQuery,
+        initialFallbackKeyword: _initialFallbackKeyword,
+      );
+
+  /// Replaces the current zero-result tag query with [fallbackKeyword] and
+  /// triggers an on-demand keyword search.
+  Future<void> applyKeywordFallback(String fallbackKeyword) async {
+    final query = formatKeywordSearch(fallbackKeyword);
+    if (query.isEmpty) {
+      return;
+    }
+    _autoComplete = false;
+    _initialFallbackKeyword = null;
+    _initialFallbackForQuery = null;
+    textIsGalleryUrl = false;
+    // Synchronize lastSearchText BEFORE updating searchTextController so the
+    // 500ms `_delayedSearch` listener sees no uncommitted text delta and never
+    // switches `listType` back from `ListType.gallery` to `ListType.tag`.
+    lastSearchText = query;
+    searchText = query;
+    searchTextController.value = TextEditingValue(
+      text: query,
+      selection: TextSelection.collapsed(offset: query.length),
+    );
+    searchFocusNode.unfocus();
+    await onEditingComplete();
+  }
 
   bool get translateSearchHistory => ehSettingService.translateSearchHistory;
   set translateSearchHistory(bool value) =>
@@ -414,6 +509,8 @@ class SearchPageController extends DefaultTabViewController {
     final searchRepository = repository ?? Get.find<SearchRepository>();
     initSearchText = searchRepository.searchText;
     searchType = searchRepository.searchType;
+    _initialFallbackKeyword = searchRepository.fallbackKeyword?.trim();
+    _initialFallbackForQuery = searchRepository.searchText?.trim();
     if (searchType == SearchType.favorite &&
         Get.isRegistered<FavoriteTabBarController>()) {
       final curr = Get.find<FavoriteTabBarController>().currFavcat;

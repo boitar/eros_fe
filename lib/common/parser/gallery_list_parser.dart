@@ -337,20 +337,33 @@ GalleryList parseGalleryList(
     final RegExp colorRex = RegExp(r'#(\w{6})');
     for (final dom.Element tag in tags) {
       final String tagText = tag.text.trim();
+      final String titleAttr = tag.attributes['title']?.trim() ?? '';
+      String? namespace;
+      final colonIndex = titleAttr.indexOf(':');
+      if (colonIndex > 0) {
+        final rawNs = titleAttr.substring(0, colonIndex).trim().toLowerCase();
+        if (rawNs.isNotEmpty) {
+          namespace = rawNs;
+        }
+      }
 
       final String? style = tag.attributes['style'];
       String color = '';
       String backgroundColor = '';
       if (style != null) {
         final Iterable<RegExpMatch> matches = colorRex.allMatches(style);
-        color = matches.elementAt(0)[0] ?? '';
-        backgroundColor = matches.elementAt(3)[0] ?? '';
+        if (matches.length >= 4) {
+          color = matches.elementAt(0)[0] ?? '';
+          backgroundColor = matches.elementAt(3)[0] ?? '';
+        }
       }
       simpleTags.add(SimpleTag(
-          text: tagText,
-          translat: tagText,
-          color: color,
-          backgrondColor: backgroundColor));
+        text: tagText,
+        translat: tagText,
+        color: color,
+        backgrondColor: backgroundColor,
+        namespace: namespace,
+      ));
     }
 
     // favNote

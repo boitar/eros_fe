@@ -143,56 +143,113 @@ class TagTransController extends GetxController {
     ehSettingService.tagTranslatVer.value = _remoteVer ?? '';
   }
 
+  /// 获取翻译结果（未命中返回 null）
+  Future<String?> _findTagTransStr(String key, {String? namespace}) async {
+    final TagTranslat? tr =
+        await isarHelper.findTagTranslate(key, namespace: namespace);
+    final translated = tr?.nameNotMD?.trim();
+    if (translated == null || translated.isEmpty) {
+      return null;
+    }
+    return translated;
+  }
+
   /// 获取翻译结果
   Future<String?> _getTagTransStr(String key, {String? namespace}) async {
-    TagTranslat? tr =
-        await isarHelper.findTagTranslate(key, namespace: namespace);
+    return await _findTagTransStr(key, namespace: namespace) ?? key;
+  }
 
-    return tr?.nameNotMD ?? key;
+  Future<List<TagTranslat>> findCreatorTagsByKey(String rawKey) async {
+    return isarHelper.findCreatorTagsByKey(rawKey);
+  }
+
+  Future<List<TagTranslat>> findCreatorTagsByName(String displayName) async {
+    return isarHelper.findCreatorTagsByName(displayName);
   }
 
   Future<String?> getTranTagWithNameSpase(
     String tag, {
     String namespace = '',
+    bool requireKnownTag = false,
   }) async {
     if (tag.contains(':')) {
-      final RegExp rpfx = RegExp(r'(\w+):"?([^\$]+)\$?"?');
-      final RegExpMatch? rult = rpfx.firstMatch(tag.toLowerCase());
-      String nameSpase = rult?.group(1) ?? '';
-      if (nameSpase.length == 1) {
+      final RegExp rpfx = RegExp(
+        r'^(-?)(\w+):(?:"((?:\\.|[^"\\])+)"|([^\s"]+))$',
+      );
+      final RegExpMatch? rult = rpfx.firstMatch(tag.trim());
+      if (rult == null) {
+        return requireKnownTag ? null : tag;
+      }
+      final String negate = rult.group(1) ?? '';
+      String nameSpase = (rult.group(2) ?? '').toLowerCase();
+      if (nameSpase.length == 1 || nameSpase == 'cos') {
         nameSpase = EHConst.prefixToNameSpaceMap[nameSpase] ?? nameSpase;
       }
 
-      final String tag0 = rult?.group(2) ?? '';
+      String rawTagValue = (rult.group(3) ?? rult.group(4) ?? '').trim();
+      rawTagValue = rawTagValue.replaceAll(r'\"', '"');
+      if (nameSpase != 'uploader' && rawTagValue.endsWith(r'$')) {
+        rawTagValue = rawTagValue.substring(0, rawTagValue.length - 1).trim();
+      }
+      if (rawTagValue.isEmpty) {
+        return requireKnownTag ? null : tag;
+      }
       final String nameSpaseTran =
           EHConst.translateTagType[nameSpase] ?? nameSpase;
-      final String transTag =
-          await _getTagTransStr(tag0, namespace: nameSpase) ?? tag0;
 
-      return '$nameSpaseTran:$transTag';
+      // Uploader names are arbitrary usernames, never stored in TagTranslat.
+      if (nameSpase == 'uploader') {
+        return '$negate$nameSpaseTran:$rawTagValue';
+      }
+
+      final String tag0 = rawTagValue.toLowerCase();
+      final String? matched = await _findTagTransStr(tag0, namespace: nameSpase);
+      if (matched == null) {
+        // Non-ASCII values can never be valid EH tags; avoid showing a
+        // misleading translated prefix such as "作者:無名老圖" for invalid
+        // queries, and hide untranslated misses when requireKnownTag is set.
+        final hasNonAscii = tag0.codeUnits.any((c) => c > 127);
+        if (requireKnownTag || hasNonAscii) {
+          return null;
+        }
+        return '$negate$nameSpaseTran:$tag0';
+      }
+
+      return '$negate$nameSpaseTran:$matched';
     } else {
-      return await _getTagTransStr(tag.toLowerCase(), namespace: namespace);
+      final matched =
+          await _findTagTransStr(tag.toLowerCase(), namespace: namespace);
+      if (matched == null) {
+        return requireKnownTag ? null : tag.toLowerCase();
+      }
+      return matched;
     }
   }
 
   /// 自动拆分解析匹配查询tag翻译
   Future<String?> getTranTagWithNameSpaseAuto(String text) async {
     if (!text.trim().contains(' ')) {
-      return await getTranTagWithNameSpase(text);
+      return await getTranTagWithNameSpase(text, requireKnownTag: true);
     }
     logger.t(text);
-    final array = text.split(RegExp(r'\s+'));
+    final array = text.trim().split(RegExp(r'\s+'));
     logger.t(array.map((e) => '[$e]').join(','));
 
     for (int i = 0; i < array.length; i++) {
-      if (array[i].startsWith(RegExp(r'-?\w+:"?'))) {
-        if (!RegExp(r'\$"?$').hasMatch(array[i])) {
+      if (array[i].startsWith(RegExp(r'-?\w+:"'))) {
+        if (!RegExp(r'\$?"$').hasMatch(array[i]) ||
+            array[i].indexOf('"') == array[i].lastIndexOf('"')) {
           final tempArray = array.sublist(i);
-          final offset = tempArray
-              .indexWhere((element) => RegExp(r'\$"?$').hasMatch(element));
-          for (int j = 0; j < offset; j++) {
-            array[i] = '${array[i]} ${array[i + 1]}';
-            array.removeAt(i + 1);
+          final offset = tempArray.indexWhere(
+            (element) =>
+                element != tempArray.first &&
+                RegExp(r'\$?"$').hasMatch(element),
+          );
+          if (offset > 0) {
+            for (int j = 0; j < offset; j++) {
+              array[i] = '${array[i]} ${array[i + 1]}';
+              array.removeAt(i + 1);
+            }
           }
         }
       }
@@ -200,12 +257,22 @@ class TagTransController extends GetxController {
 
     logger.t(array.map((e) => '[$e]').join(''));
 
-    final translateList = [];
-    for (final text in array) {
-      final String? translate = await getTranTagWithNameSpase(text);
-      translateList.add(translate ?? text);
+    var anyTranslated = false;
+    final translateList = <String>[];
+    for (final token in array) {
+      final String? translate =
+          await getTranTagWithNameSpase(token, requireKnownTag: true);
+      if (translate != null) {
+        anyTranslated = true;
+        translateList.add(translate);
+      } else {
+        translateList.add(token);
+      }
     }
 
+    if (!anyTranslated) {
+      return null;
+    }
     return translateList.join('   ');
   }
 

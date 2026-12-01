@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
 import 'package:eros_fe/common/controller/download_controller.dart';
 import 'package:eros_fe/common/controller/favorite_state_store.dart';
+import 'package:eros_fe/common/controller/tag_trans_controller.dart';
 import 'package:eros_fe/common/service/controller_tag_service.dart';
 import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/common/service/layout_service.dart';
@@ -22,9 +23,12 @@ import 'package:eros_fe/pages/gallery/view/gallery_lineage_chain.dart';
 import 'package:eros_fe/pages/gallery/view/gallery_lineage_sheet.dart';
 import 'package:eros_fe/pages/gallery/view/gallery_title_sheet.dart';
 import 'package:eros_fe/pages/gallery/view/rate_dialog.dart';
+import 'package:eros_fe/pages/gallery/view/sliver/gallery_byline_sheet.dart';
 import 'package:eros_fe/pages/gallery/view/taginfo_dialog.dart';
 import 'package:eros_fe/pages/item/cover_ratio.dart';
 import 'package:eros_fe/pages/item/gallery_item.dart';
+import 'package:eros_fe/store/db/entity/tag_translat.dart';
+import 'package:eros_fe/utils/gallery_byline.dart';
 import 'package:eros_fe/utils/gallery_title.dart';
 import 'package:eros_fe/utils/liquid_glass.dart';
 import 'package:eros_fe/widget/eh_buttons.dart';
@@ -196,10 +200,11 @@ class _GalleryHero extends StatelessWidget {
                   simpleSearch: 'title:"${parts.title}"'),
             ),
           ),
-          if (parts.byline.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 6),
-            _Byline(parts: parts),
-          ],
+          GalleryHeroByline(
+            provider: provider,
+            displayTitle: fullTitle,
+            translateTags: setting.isTagTranslate,
+          ),
           const SizedBox(height: 8),
           _MetaLine(provider: provider),
         ],
@@ -469,30 +474,470 @@ class GalleryHeroTitle extends StatelessWidget {
   }
 }
 
-/// "Circle · Artist" in the accent, since it is a search.
-class _Byline extends StatelessWidget {
-  const _Byline({required this.parts});
+class _ControllerBylineTagLookup implements GalleryBylineTagLookup {
+  const _ControllerBylineTagLookup(this.controller);
 
-  final GalleryTitleParts parts;
+  final TagTransController controller;
+
+  @override
+  Future<List<TagTranslat>> findCreatorTagsByKey(String rawKey) =>
+      controller.findCreatorTagsByKey(rawKey);
+
+  @override
+  Future<List<TagTranslat>> findCreatorTagsByName(String displayName) =>
+      controller.findCreatorTagsByName(displayName);
+}
+
+/// Interactive creator byline beneath the gallery title.
+///
+/// Resolves creators via [GalleryBylineResolver] (`tagGroup` -> `tagsFromApi`
+/// -> `simpleTags` -> cleaned title + async local Isar hash check -> safe
+/// plain keyword fallback), renders independent tap + long-press segments for
+/// up to 2 creators, and collapses 3+ creators into a grouped bottom sheet.
+class GalleryHeroByline extends StatefulWidget {
+  const GalleryHeroByline({
+    super.key,
+    required this.provider,
+    required this.displayTitle,
+    required this.translateTags,
+    this.tagLookup,
+    this.onSearch,
+    this.onOpenTagInfo,
+  });
+
+  final GalleryProvider? provider;
+  final String displayTitle;
+  final bool translateTags;
+  final GalleryBylineTagLookup? tagLookup;
+  final BylineSearchCallback? onSearch;
+  final void Function(BuildContext context, GalleryBylineItem item)?
+      onOpenTagInfo;
+
+  @override
+  State<GalleryHeroByline> createState() => _GalleryHeroBylineState();
+}
+
+class _GalleryHeroBylineState extends State<GalleryHeroByline> {
+  static const int _maxInlineItems = 2;
+
+  List<GalleryBylineItem> _items = const <GalleryBylineItem>[];
+  Object? _lastSignature;
+  int _resolveGeneration = 0;
+  int _itemsRevision = 0;
+  int _enrichmentFromRevision = -1;
+  GalleryBylineEnrichmentResult? _completedEnrichment;
+  Future<GalleryBylineEnrichmentResult>? _pendingEnrichment;
+
+  GalleryBylineTagLookup? _effectiveLookup() {
+    if (widget.tagLookup != null) {
+      return widget.tagLookup;
+    }
+    if (Get.isRegistered<TagTransController>()) {
+      return _ControllerBylineTagLookup(Get.find<TagTransController>());
+    }
+    return null;
+  }
+
+  Object _computeSignature() {
+    final p = widget.provider;
+    return Object.hash(
+      p?.gid,
+      identityHashCode(p?.tagGroup),
+      p?.tagGroup?.length,
+      identityHashCode(p?.tagsFromApi),
+      p?.tagsFromApi?.length,
+      identityHashCode(p?.simpleTags),
+      p?.simpleTags?.length,
+      p?.englishTitle,
+      widget.displayTitle,
+      widget.translateTags,
+    );
+  }
+
+  void _refreshItems({required bool allowSetState}) {
+    final signature = _computeSignature();
+    if (_lastSignature == signature) {
+      return;
+    }
+    _lastSignature = signature;
+    final generation = ++_resolveGeneration;
+    final syncRevision = ++_itemsRevision;
+    _pendingEnrichment = null;
+    _enrichmentFromRevision = -1;
+    _completedEnrichment = null;
+
+    final syncItems = GalleryBylineResolver.resolveSync(
+      provider: widget.provider,
+      displayTitle: widget.displayTitle,
+      translateTags: widget.translateTags,
+    );
+    _items = syncItems;
+
+    final lookup = _effectiveLookup();
+    if (lookup != null &&
+        GalleryBylineResolver.needsLocalDbEnrichment(syncItems)) {
+      final fallbackResult = GalleryBylineEnrichmentResult.unchanged(syncItems);
+      final future = GalleryBylineResolver.enrichWithLocalDbDetailed(
+        items: syncItems,
+        lookup: lookup,
+        translateTags: widget.translateTags,
+      ).catchError((_) => fallbackResult);
+      _pendingEnrichment = future;
+      unawaited(
+        future.then((result) {
+          if (!mounted || generation != _resolveGeneration) {
+            return;
+          }
+          _pendingEnrichment = null;
+          _enrichmentFromRevision = syncRevision;
+          _completedEnrichment = result;
+          if (!listEquals(_items, result.items)) {
+            setState(() {
+              _itemsRevision++;
+              _items = result.items;
+            });
+          }
+        }),
+      );
+    }
+
+    if (allowSetState && mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshItems(allowSetState: false);
+  }
+
+  @override
+  void didUpdateWidget(covariant GalleryHeroByline oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _refreshItems(allowSetState: false);
+  }
+
+  Future<GalleryBylineItem> _awaitLatestItem(
+    int buildRevision,
+    int index,
+    GalleryBylineItem fallback,
+  ) async {
+    final pending = _pendingEnrichment;
+    if (pending != null) {
+      final generation = _resolveGeneration;
+      final resolved = await pending;
+      if (!mounted || generation != _resolveGeneration) {
+        return fallback;
+      }
+      if (buildRevision == _enrichmentFromRevision ||
+          buildRevision == _itemsRevision) {
+        return resolved.itemForSourceIndex(index, fallback: fallback);
+      }
+      return fallback;
+    }
+    if (_completedEnrichment != null &&
+        buildRevision == _enrichmentFromRevision) {
+      return _completedEnrichment!.itemForSourceIndex(
+        index,
+        fallback: fallback,
+      );
+    }
+    if (buildRevision == _itemsRevision && index < _items.length) {
+      return _items[index];
+    }
+    return fallback;
+  }
+
+  void _triggerSearch(String query, {String? fallbackKeyword}) {
+    if (widget.onSearch != null) {
+      widget.onSearch!(query, fallbackKeyword: fallbackKeyword);
+      return;
+    }
+    unawaited(
+      NavigatorUtil.goSearchPageWithParam(
+        simpleSearch: query,
+        fallbackKeyword: fallbackKeyword,
+      ),
+    );
+  }
+
+  Future<void> _onTapItem(
+    int buildRevision,
+    int index,
+    GalleryBylineItem item,
+  ) async {
+    final latest = await _awaitLatestItem(buildRevision, index, item);
+    if (!mounted) {
+      return;
+    }
+    _triggerSearch(
+      latest.primaryQuery,
+      fallbackKeyword: latest.searchFallbackKeyword,
+    );
+  }
+
+  Rect? _anchorRectOf(BuildContext itemContext) {
+    final overlay = Overlay.maybeOf(itemContext, rootOverlay: true);
+    final overlayBox = overlay?.context.findRenderObject() as RenderBox?;
+    final btnBox = itemContext.findRenderObject() as RenderBox?;
+    if (btnBox == null || !btnBox.hasSize || btnBox.size.isEmpty) {
+      return null;
+    }
+    final topLeft = (overlayBox != null && overlayBox.hasSize)
+        ? btnBox.localToGlobal(Offset.zero, ancestor: overlayBox)
+        : btnBox.localToGlobal(Offset.zero);
+    return topLeft & btnBox.size;
+  }
+
+  void _openPopoverForItem(
+    BuildContext triggerContext,
+    GalleryBylineItem item, {
+    Rect? anchorRect,
+  }) {
+    if (!mounted || !triggerContext.mounted) {
+      return;
+    }
+    unawaited(vibrateUtil.medium());
+    unawaited(
+      showGalleryBylinePopover(
+        triggerContext,
+        item: item,
+        anchorRect: anchorRect,
+        onSearch: _triggerSearch,
+        onOpenTagInfo: item.isVerifiedTag
+            ? () {
+                if (widget.onOpenTagInfo != null) {
+                  widget.onOpenTagInfo!(context, item);
+                  return;
+                }
+                unawaited(
+                  showTagInfoDialog(
+                    context,
+                    item.canonicalTag!,
+                    type: item.namespace!,
+                    translate: item.translatedLabel ?? item.canonicalTag!,
+                    vote: item.vote,
+                  ),
+                );
+              }
+            : null,
+      ),
+    );
+  }
+
+  Future<void> _onInspectItem(
+    BuildContext triggerContext,
+    int buildRevision,
+    int index,
+    GalleryBylineItem item, {
+    Rect? anchorRect,
+  }) async {
+    final latest = await _awaitLatestItem(buildRevision, index, item);
+    _openPopoverForItem(triggerContext, latest, anchorRect: anchorRect);
+  }
+
+  Future<void> _openAllCreators(BuildContext triggerContext) async {
+    final pending = _pendingEnrichment;
+    final generation = _resolveGeneration;
+    final items = pending != null ? (await pending).items : _items;
+    if (!mounted || !triggerContext.mounted) {
+      return;
+    }
+    final latestItems = generation == _resolveGeneration ? items : _items;
+    if (latestItems.isEmpty) {
+      return;
+    }
+    unawaited(vibrateUtil.light());
+    unawaited(
+      showGalleryCreatorsSheet(
+        triggerContext,
+        items: latestItems,
+        onSelect: (chosen) => _triggerSearch(
+          chosen.primaryQuery,
+          fallbackKeyword: chosen.searchFallbackKeyword,
+        ),
+        onInspect: (chosen) => _openPopoverForItem(context, chosen),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final query = parts.artist.isNotEmpty
-        ? 'artist:${parts.artist}'
-        : 'group:${parts.circle}';
-    return CupertinoButton(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      minimumSize: Size.zero,
-      onPressed: () => NavigatorUtil.goSearchPageWithParam(simpleSearch: query),
-      child: Text(
-        parts.byline,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: 15,
-          fontWeight: FontWeight.w500,
-          color: CupertinoDynamicColor.resolve(EhPalette.accent, context),
+    final accent = CupertinoDynamicColor.resolve(EhPalette.accent, context);
+    final sepColor =
+        CupertinoDynamicColor.resolve(ehTheme.palette.text3, context);
+    final l10n = L10n.of(context);
+    final items = _items;
+    final buildRevision = _itemsRevision;
+
+    final Widget content;
+    if (items.isEmpty) {
+      content = const SizedBox.shrink();
+    } else {
+      final hasMore = items.length > _maxInlineItems;
+      final visible = hasMore ? items.take(_maxInlineItems).toList() : items;
+
+      final children = <Widget>[];
+      for (var i = 0; i < visible.length; i++) {
+        if (i > 0) {
+          children.add(
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Text(
+                '·',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: sepColor,
+                ),
+              ),
+            ),
+          );
+        }
+        final item = visible[i];
+        final index = i;
+        children.add(
+          Builder(
+            builder: (segContext) => _BylineSegmentButton(
+              key: ValueKey<String>('gallery-byline-item-$index'),
+              label: item.displayLabel,
+              color: accent,
+              onTap: () => unawaited(_onTapItem(buildRevision, index, item)),
+              onLongPress: () => unawaited(
+                _onInspectItem(
+                  segContext,
+                  buildRevision,
+                  index,
+                  item,
+                  anchorRect: _anchorRectOf(segContext),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      if (hasMore) {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Text(
+              '·',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: sepColor,
+              ),
+            ),
+          ),
+        );
+        children.add(
+          Builder(
+            builder: (moreContext) => _BylineSegmentButton(
+              key: const ValueKey<String>('gallery-byline-more'),
+              label: l10n.byline_more_count(items.length),
+              color: accent,
+              trailingChevron: true,
+              onTap: () => unawaited(_openAllCreators(moreContext)),
+            ),
+          ),
+        );
+      }
+
+      content = Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 2,
+          runSpacing: 2,
+          children: children,
+        ),
+      );
+    }
+
+    return AnimatedSize(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: content,
+    );
+  }
+}
+
+class _BylineSegmentButton extends StatefulWidget {
+  const _BylineSegmentButton({
+    super.key,
+    required this.label,
+    required this.color,
+    required this.onTap,
+    this.onLongPress,
+    this.trailingChevron = false,
+  });
+
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final bool trailingChevron;
+
+  @override
+  State<_BylineSegmentButton> createState() => _BylineSegmentButtonState();
+}
+
+class _BylineSegmentButtonState extends State<_BylineSegmentButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: widget.label,
+      excludeSemantics: true,
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        child: AnimatedOpacity(
+          opacity: _pressed ? 0.45 : 1.0,
+          duration: const Duration(milliseconds: 100),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                      color: widget.color,
+                    ),
+                  ),
+                ),
+                if (widget.trailingChevron) ...<Widget>[
+                  const SizedBox(width: 2),
+                  EhSvgIcon(
+                    CupertinoIcons.chevron_down,
+                    size: 11,
+                    color: widget.color,
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );

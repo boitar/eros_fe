@@ -114,6 +114,12 @@ class IsarHelper {
     return result;
   }
 
+  static const List<String> creatorNamespaces = <String>[
+    'artist',
+    'group',
+    'cosplayer',
+  ];
+
   // 查询 tag
   Future<TagTranslat?> findTagTranslate(String key, {String? namespace}) async {
     if (namespace != null && namespace.isNotEmpty) {
@@ -133,6 +139,49 @@ class IsarHelper {
           .findAll();
       return result.lastOrNull;
     }
+  }
+
+  /// Exact O(1) composite-hash lookup across `artist`, `group`, and `cosplayer`
+  /// by canonical lowercase [rawKey].
+  Future<List<TagTranslat>> findCreatorTagsByKey(String rawKey) async {
+    final normalized = rawKey
+        .trim()
+        .toLowerCase()
+        .replaceAll('_', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ');
+    if (normalized.isEmpty) {
+      return const <TagTranslat>[];
+    }
+    final hits = <TagTranslat>[];
+    for (final ns in creatorNamespaces) {
+      final match = await isar.tagTranslats.getByKeyNamespace(normalized, ns);
+      if (match != null) {
+        hits.add(match);
+      }
+    }
+    return hits;
+  }
+
+  /// Exact O(1) hash-index reverse lookup across `artist`, `group`, and
+  /// `cosplayer` by translated display [name].
+  Future<List<TagTranslat>> findCreatorTagsByName(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      return const <TagTranslat>[];
+    }
+    return isar.tagTranslats
+        .where()
+        .nameEqualTo(trimmed)
+        .filter()
+        .group(
+          (q) => q
+              .namespaceEqualTo('artist')
+              .or()
+              .namespaceEqualTo('group')
+              .or()
+              .namespaceEqualTo('cosplayer'),
+        )
+        .findAll();
   }
 
   // 模糊查询 通过tag或者tag翻译的部分内容

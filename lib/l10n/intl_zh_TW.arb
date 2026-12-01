@@ -1081,5 +1081,22 @@
   "update_ignore_this_version": "忽略此版本",
   "update_unignore_version": "取消忽略",
   "update_later": "稍後",
-  "update_released_subtitle": "{date} 發布 · 查看日誌"
+  "update_released_subtitle": "{date} 發布 · 查看日誌",
+  "byline_creators": "創作者",
+  "byline_more_count": "全部 {count} 位",
+  "byline_badge_tag": "{namespace} · 標籤",
+  "byline_badge_title": "標題擷取",
+  "byline_untagged_hint": "畫廊無對應作者標籤，預設搜尋關鍵字",
+  "byline_search_by_tag": "按標籤精確搜尋",
+  "byline_search_by_title_keyword": "按標題關鍵字搜尋",
+  "byline_search_by_keyword": "按關鍵字搜尋",
+  "byline_try_as_tag": "仍按{namespace}標籤嘗試",
+  "byline_tap_default": "單擊預設",
+  "byline_copy_name": "複製名稱",
+  "byline_tag_details": "標籤詳情",
+  "byline_keyword_label": "關鍵字",
+  "search_tag_empty_title": "未找到符合的標籤結果",
+  "search_tag_empty_subtitle": "標籤 {query} 下暫無畫廊",
+  "search_fallback_keyword_action": "改按關鍵字搜「{keyword}」",
+  "search_fallback_keyword_hint": "點擊後自動替換搜尋詞並重新檢索"
 }

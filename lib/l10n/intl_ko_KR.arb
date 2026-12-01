@@ -1081,5 +1081,22 @@
   "update_ignore_this_version": "이 버전 무시",
   "update_unignore_version": "무시 해제",
   "update_later": "나중에",
-  "update_released_subtitle": "{date} · 변경 내역 보기"
+  "update_released_subtitle": "{date} · 변경 내역 보기",
+  "byline_creators": "제작자",
+  "byline_more_count": "전체 {count}명",
+  "byline_badge_tag": "{namespace} · 태그",
+  "byline_badge_title": "제목 추출",
+  "byline_untagged_hint": "일치하는 태그가 없어 키워드 검색 사용",
+  "byline_search_by_tag": "태그로 정확히 검색",
+  "byline_search_by_title_keyword": "제목 키워드로 검색",
+  "byline_search_by_keyword": "키워드로 검색",
+  "byline_try_as_tag": "{namespace} 태그로 시도",
+  "byline_tap_default": "기본 탭",
+  "byline_copy_name": "이름 복사",
+  "byline_tag_details": "태그 정보",
+  "byline_keyword_label": "키워드",
+  "search_tag_empty_title": "일치하는 태그 결과가 없습니다",
+  "search_tag_empty_subtitle": "{query} 태그에 해당하는 갤러리가 없습니다",
+  "search_fallback_keyword_action": "「{keyword}」 키워드로 검색",
+  "search_fallback_keyword_hint": "탭하면 검색어를 바꾸고 다시 검색합니다"
 }

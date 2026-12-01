@@ -1081,5 +1081,22 @@
   "update_ignore_this_version": "Пропустить версию",
   "update_unignore_version": "Не пропускать",
   "update_later": "Позже",
-  "update_released_subtitle": "{date} · Список изменений"
+  "update_released_subtitle": "{date} · Список изменений",
+  "byline_creators": "Авторы",
+  "byline_more_count": "Все {count}",
+  "byline_badge_tag": "{namespace} · Тег",
+  "byline_badge_title": "Из названия",
+  "byline_untagged_hint": "Тег не найден — поиск по ключевому слову",
+  "byline_search_by_tag": "Точный поиск по тегу",
+  "byline_search_by_title_keyword": "Поиск по ключевому слову",
+  "byline_search_by_keyword": "Поиск по ключевому слову",
+  "byline_try_as_tag": "Попробовать как тег ({namespace})",
+  "byline_tap_default": "По умолчанию",
+  "byline_copy_name": "Копировать имя",
+  "byline_tag_details": "О теге",
+  "byline_keyword_label": "Ключевое слово",
+  "search_tag_empty_title": "По тегу ничего не найдено",
+  "search_tag_empty_subtitle": "Нет галерей по запросу {query}",
+  "search_fallback_keyword_action": "Искать «{keyword}» как слово",
+  "search_fallback_keyword_hint": "Заменит запрос и выполнит новый поиск"
 }

@@ -1081,5 +1081,22 @@
   "update_ignore_this_version": "忽略此版本",
   "update_unignore_version": "取消忽略",
   "update_later": "稍后",
-  "update_released_subtitle": "{date} 发布 · 查看日志"
+  "update_released_subtitle": "{date} 发布 · 查看日志",
+  "byline_creators": "创作者",
+  "byline_more_count": "全部 {count} 位",
+  "byline_badge_tag": "{namespace} · 标签",
+  "byline_badge_title": "标题提取",
+  "byline_untagged_hint": "画廊无对应作者标签，默认搜关键词",
+  "byline_search_by_tag": "按标签精确搜索",
+  "byline_search_by_title_keyword": "按标题关键词搜索",
+  "byline_search_by_keyword": "按关键词搜索",
+  "byline_try_as_tag": "仍按{namespace}标签尝试",
+  "byline_tap_default": "单击默认",
+  "byline_copy_name": "复制名称",
+  "byline_tag_details": "标签详情",
+  "byline_keyword_label": "关键词",
+  "search_tag_empty_title": "未找到匹配的标签结果",
+  "search_tag_empty_subtitle": "标签 {query} 下暂无画廊",
+  "search_fallback_keyword_action": "改按关键词搜「{keyword}」",
+  "search_fallback_keyword_hint": "点击后自动替换搜索词并重新检索"
 }

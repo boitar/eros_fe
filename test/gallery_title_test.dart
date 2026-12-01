@@ -72,6 +72,90 @@ void main() {
         'Unclosed [bracket');
   });
 
+  group('enhanced author bracket cleaning', () {
+    test('skips non-author platform, anthology, and language prefixes', () {
+      final pixiv = GalleryTitleParts.parse(
+        '[Pixiv] GreemBang (14409210) 2026.11.30',
+      );
+      expect(pixiv.artist, isEmpty);
+      expect(pixiv.circle, isEmpty);
+      expect(pixiv.extras, contains('Pixiv'));
+
+      final fanbox = GalleryTitleParts.parse('[FANBOX] afel');
+      expect(fanbox.artist, isEmpty);
+      expect(fanbox.title, 'afel');
+
+      final anthology = GalleryTitleParts.parse(
+        '[Anthology] Bessatsu Comic Unreal Vol. 1 [Chinese] [Digital]',
+      );
+      expect(anthology.artist, isEmpty);
+
+      final chineseFirst = GalleryTitleParts.parse(
+        '[中国翻訳] [Lantern House (Mori Yuki)] Evening Notes',
+      );
+      expect(chineseFirst.language, '中国翻訳');
+      expect(chineseFirst.circle, 'Lantern House');
+      expect(chineseFirst.artist, 'Mori Yuki');
+    });
+
+    test('handles full-width brackets and parentheses', () {
+      final fwParen = GalleryTitleParts.parse('[社团名（作者名）] 标题 [Chinese]');
+      expect(fwParen.circle, '社团名');
+      expect(fwParen.artist, '作者名');
+
+      final fwSquare = GalleryTitleParts.parse(
+        '【Captain】鸡狗后宫进行时（15-16） [AI Generated]',
+      );
+      expect(fwSquare.artist, 'Captain');
+      expect(fwSquare.title, '鸡狗后宫进行时');
+    });
+
+    test('handles nested, empty-outer, trailing-text, Various, and numeric-ID parens', () {
+      final nested = GalleryTitleParts.parse(
+        '[Circle (Artist (SubNote))] Title',
+      );
+      expect(nested.circle, 'Circle');
+      expect(nested.artist, 'Artist');
+
+      final emptyOuter = GalleryTitleParts.parse('[(SoloArtist)] Title');
+      expect(emptyOuter.circle, isEmpty);
+      expect(emptyOuter.artist, 'SoloArtist');
+
+      final various = GalleryTitleParts.parse(
+        '[Dokutoku no M (Various)] Boku wa Mamahaha no ATM [Chinese]',
+      );
+      expect(various.circle, 'Dokutoku no M');
+      expect(various.artist, isEmpty);
+
+      final numericId = GalleryTitleParts.parse('[GreemBang (14409210)] Title');
+      expect(numericId.circle, isEmpty);
+      expect(numericId.artist, 'GreemBang');
+
+      final trailing = GalleryTitleParts.parse('[Circle (Artist) Extra] Title');
+      expect(trailing.artist, 'Artist');
+      expect(trailing.circle, 'Circle Extra');
+    });
+
+    test('splits multi-creator lists and strips bilingual aliases', () {
+      expect(
+        GalleryTitleParts.splitCreatorTokens('ぽちたろ,トウ,イゲドアハ, MURO, 桃雲'),
+        ['ぽちたろ', 'トウ', 'イゲドアハ', 'MURO', '桃雲'],
+      );
+      expect(
+        GalleryTitleParts.splitCreatorTokens('BYUK CHANG-HO & UREC'),
+        ['BYUK CHANG-HO', 'UREC'],
+      );
+      expect(
+        GalleryTitleParts.splitCreatorTokens('哇答4 & 白纸 |白紙 '),
+        ['哇答4', '白纸'],
+      );
+      expect(
+        GalleryTitleParts.splitCreatorTokens('ChocoPizza / ChocoBurger'),
+        ['ChocoPizza', 'ChocoBurger'],
+      );
+    });
+  });
+
   group('full title display split', () {
     test('keeps leading and trailing bracket groups around two sections', () {
       final parts = GalleryTitleDisplay.split(
