@@ -406,39 +406,52 @@ class CustomProfilesPage extends GetView<CustomTabbarController> {
         nativeChrome: false,
         trailing: Obx(() {
           final reorderable = controller.reorderable;
+          final l10n = L10n.of(context);
           return Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (Get.find<WebdavController>().syncGroupProfile && !reorderable)
                 CupertinoButton(
-                  minSize: 40,
+                  key: const ValueKey<String>('custom-profiles-sync'),
+                  minimumSize: const Size.square(44),
                   padding: EdgeInsets.zero,
                   onPressed: controller.syncProfiles,
-                  child: const EhSvgIcon(
-                    CupertinoIcons.arrow_2_circlepath,
-                    size: 22,
+                  child: Semantics(
+                    label: l10n.sync_group,
+                    child: const EhSvgIcon(
+                      CupertinoIcons.arrow_2_circlepath,
+                      size: 22,
+                    ),
                   ),
                 ),
               offlineGroupControl(
                 'reorder',
                 CupertinoButton(
-                  minSize: 40,
+                  key: const ValueKey<String>('custom-profiles-reorder'),
+                  minimumSize: const Size.square(44),
                   padding: EdgeInsets.zero,
                   onPressed: () => controller.reorderable = !reorderable,
-                  child: EhSvgIcon(
-                    reorderable
-                        ? CupertinoIcons.checkmark
-                        : CupertinoIcons.arrow_up_arrow_down,
-                    size: 22,
+                  child: Semantics(
+                    label: reorderable ? l10n.done : l10n.tab_sort,
+                    child: EhSvgIcon(
+                      reorderable
+                          ? CupertinoIcons.checkmark
+                          : CupertinoIcons.arrow_up_arrow_down,
+                      size: 22,
+                    ),
                   ),
                 ),
               ),
               if (!reorderable)
                 CupertinoButton(
-                  minSize: 40,
+                  key: const ValueKey<String>('custom-profiles-add'),
+                  minimumSize: const Size.square(44),
                   padding: EdgeInsets.zero,
                   onPressed: controller.toEditPage,
-                  child: const EhSvgIcon(CupertinoIcons.add, size: 22),
+                  child: Semantics(
+                    label: l10n.newGroup,
+                    child: const EhSvgIcon(CupertinoIcons.add, size: 22),
+                  ),
                 ),
             ],
           );
