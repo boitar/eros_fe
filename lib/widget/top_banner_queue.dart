@@ -12,6 +12,7 @@ import 'package:eros_fe/const/eh_palette.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/pages/login/widget/login_material_chrome.dart';
 import 'package:eros_fe/widget/app_update_badge.dart';
+import 'package:eros_fe/widget/appkit_interaction.dart';
 import 'package:eros_fe/widget/eh_sheet.dart';
 import 'package:eros_fe/widget/eh_svg_icon.dart';
 import 'package:flutter/cupertino.dart';
@@ -255,13 +256,13 @@ class _TopBannerOverlayHostState extends State<TopBannerOverlayHost>
       duration: widget.animationDuration,
     );
     _slideAnimation = Tween<Offset>(
-      begin: const Offset(0, -1.35),
+      begin: const Offset(0, -1.5),
       end: Offset.zero,
     ).animate(
       CurvedAnimation(
         parent: _animController,
         curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeInCubic,
+        reverseCurve: Curves.easeOutCubic,
       ),
     );
     _activeWorker = ever<TopBannerItem?>(_queue.active, _handleActiveChanged);
@@ -434,12 +435,20 @@ class _TopBannerOverlayHostState extends State<TopBannerOverlayHost>
         );
     final bool anchoredTrailingPane =
         !isDesktop && resolvedLeft != null && resolvedLeft > 20;
+    final bool yieldUiKitViews =
+        UiKitOverlayYieldScope.isYieldedOf(context) || current != null;
 
-    // Keep widget.child permanently at index 0 of this Stack so showing or
-    // hiding a banner never unmounts or resets the home navigation tree.
+    // Keep widget.child permanently at index 0 of this Stack (under a stable
+    // UiKitOverlayYieldScope) so showing or hiding a banner never unmounts or
+    // resets the home navigation tree, while allowing iOS UiKitViews beneath
+    // the banner to yield cleanly to their Flutter underlays so they never
+    // paint or slice above the banner.
     return Stack(
       children: <Widget>[
-        widget.child,
+        UiKitOverlayYieldScope(
+          yielded: yieldUiKitViews,
+          child: widget.child,
+        ),
         if (current != null)
           Positioned(
             key: ValueKey<String>('top-banner-slot-${current.id}'),
@@ -451,14 +460,20 @@ class _TopBannerOverlayHostState extends State<TopBannerOverlayHost>
               right: !anchoredTrailingPane,
               bottom: false,
               child: Padding(
-                padding: EdgeInsets.only(top: isDesktop ? 52 : 6),
-                child: SlideTransition(
-                  position: _slideAnimation,
-                  child: current.builder(
-                    context,
-                    ({bool userDismissed = false}) => _dismissItem(
-                      current.id,
-                      userDismissed: userDismissed,
+                padding: EdgeInsets.only(top: isDesktop ? 46 : 0),
+                child: ClipRect(
+                  clipper: const _TopBannerEdgeClipper(),
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: SlideTransition(
+                      position: _slideAnimation,
+                      child: current.builder(
+                        context,
+                        ({bool userDismissed = false}) => _dismissItem(
+                          current.id,
+                          userDismissed: userDismissed,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -468,6 +483,27 @@ class _TopBannerOverlayHostState extends State<TopBannerOverlayHost>
       ],
     );
   }
+}
+
+/// Clips only the top boundary (above the banner's safe-area/navigation-bar
+/// ceiling) while preserving generous horizontal and bottom bleed for drop
+/// shadows so sliding banners never pass visibly behind iOS native navigation
+/// bar buttons or desktop title chrome.
+class _TopBannerEdgeClipper extends CustomClipper<Rect> {
+  const _TopBannerEdgeClipper();
+
+  static const double _shadowBleed = 64.0;
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTRB(
+    -_shadowBleed,
+    0,
+    size.width + _shadowBleed,
+    size.height + _shadowBleed,
+  );
+
+  @override
+  bool shouldReclip(_TopBannerEdgeClipper oldClipper) => false;
 }
 
 class _DawnRewardTopBanner extends StatelessWidget {

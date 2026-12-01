@@ -77,34 +77,43 @@ class LoginFloatingMaterial extends StatelessWidget {
               ],
             ),
             border: Border.all(color: rimColor, width: 0.75),
-            boxShadow: <BoxShadow>[
-              BoxShadow(
-                color: Color.fromRGBO(14, 16, 28, dark ? 0.34 : 0.12),
-                blurRadius: 22,
-                offset: const Offset(0, 8),
-              ),
-            ],
           ),
           child: inner,
         );
 
+        final Widget glassBody;
         if (FlutterGlassRuntime.available && !PlatformCapabilities.uiKitGlass) {
-          return GlassContainer(
+          glassBody = GlassContainer(
             useOwnLayer: true,
             quality: GlassPreference.materialOf(context).quality,
             shape: LiquidRoundedSuperellipse(borderRadius: radius),
             child: decorated,
           );
-        }
-        return ClipRRect(
-          borderRadius: borderRadius,
-          child: BackdropFilter(
-            filter: ui.ImageFilter.blur(
-              sigmaX: tone == LoginGlassTone.clear ? 8 : 14,
-              sigmaY: tone == LoginGlassTone.clear ? 8 : 14,
+        } else {
+          glassBody = ClipRRect(
+            borderRadius: borderRadius,
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(
+                sigmaX: tone == LoginGlassTone.clear ? 8 : 14,
+                sigmaY: tone == LoginGlassTone.clear ? 8 : 14,
+              ),
+              child: decorated,
             ),
-            child: decorated,
+          );
+        }
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: borderRadius,
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: Color.fromRGBO(14, 16, 28, dark ? 0.34 : 0.12),
+                blurRadius: 22,
+                offset: const Offset(0, 8),
+                blurStyle: BlurStyle.outer,
+              ),
+            ],
           ),
+          child: glassBody,
         );
 
       case EhSheetMaterial.frosted:
@@ -119,6 +128,7 @@ class LoginFloatingMaterial extends StatelessWidget {
                 color: Color.fromRGBO(14, 16, 28, dark ? 0.30 : 0.10),
                 blurRadius: 20,
                 offset: const Offset(0, 6),
+                blurStyle: BlurStyle.outer,
               ),
             ],
           ),

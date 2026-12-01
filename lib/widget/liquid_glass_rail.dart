@@ -1815,7 +1815,7 @@ class _NativeCategoryRailState extends State<NativeCategoryRail> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final covered = _shouldHideForModal(context);
+    final covered = _shouldHideForModal(context, listen: true);
     if (!_modalInitialized) {
       _modalInitialized = true;
       _covered = covered;
@@ -1825,7 +1825,7 @@ class _NativeCategoryRailState extends State<NativeCategoryRail> {
     _updateCovered(covered);
   }
 
-  bool _shouldHideForModal(BuildContext context) {
+  bool _shouldHideForModal(BuildContext context, {bool listen = false}) {
     if (widget.modalFallbackBuilder == null ||
         !PlatformCapabilities.uiKitGlass ||
         GlassMode.of(context) == GlassMode.off ||
@@ -1833,14 +1833,14 @@ class _NativeCategoryRailState extends State<NativeCategoryRail> {
             GlassMode.flutter) {
       return false;
     }
-    return AppKitInteraction.isCoveredByModal(context);
+    return AppKitInteraction.shouldYieldUiKitViews(context, listen: listen);
   }
 
   void _onModalRevisionChanged() {
     if (!mounted) {
       return;
     }
-    _updateCovered(_shouldHideForModal(context));
+    _updateCovered(_shouldHideForModal(context, listen: false));
   }
 
   void _updateCovered(bool covered) {
