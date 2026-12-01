@@ -218,10 +218,14 @@ class _CustomProfileSettingPageState extends State<CustomProfileSettingPage> {
       // Beside the group list, which keeps its own buttons.
       nativeChrome: false,
       trailing: CupertinoButton(
-        minSize: 40,
+        key: const ValueKey<String>('custom-profile-done'),
+        minimumSize: const Size.square(44),
         padding: EdgeInsets.zero,
         onPressed: _save,
-        child: const EhSvgIcon(CupertinoIcons.checkmark, size: 22),
+        child: Semantics(
+          label: L10n.of(context).done,
+          child: const EhSvgIcon(CupertinoIcons.checkmark, size: 22),
+        ),
       ),
       child: CustomScrollView(
         slivers: [

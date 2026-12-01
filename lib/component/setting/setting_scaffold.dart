@@ -171,7 +171,9 @@ class _SettingScaffoldState extends State<SettingScaffold> {
 /// Across the top the native bar hides for a page with its own bar only once
 /// that page is on its way in, and returns as soon as it leaves. Laid out
 /// against the window's own inset, the page doesn't follow it mid-slide.
-/// Beside the vertical bar the native bar's band stays put anyway.
+/// Beside the vertical bar the native bar's band stays put across the whole
+/// window — including the primary split pane whose local [systemBarEdge] is
+/// cleared by [AdaptiveEnvironmentSnapshot.inRect].
 class _OwnBarInsets extends StatelessWidget {
   const _OwnBarInsets({required this.child});
 
@@ -184,6 +186,7 @@ class _OwnBarInsets extends StatelessWidget {
     final double? top =
         environment == null ||
             environment.hasVerticalBar ||
+            environment.duoVerticalBar ||
             !NativeNavigationScope.isEnabled(context)
         ? null
         : environment.stableSafeArea.top;
@@ -302,43 +305,47 @@ class SettingGlassBar extends StatelessWidget
             height: barHeight,
             child: _toolbarSurface(
               context,
-              NavigationToolbar(
-                leading: canPop
-                    ? _GlassCircle(
-                        followSystemTransparency: followSystem,
-                        label: CupertinoLocalizations.of(context)
-                            .backButtonLabel,
-                        onPressed: () => Navigator.maybePop(context),
-                        child: EhSvgIcon(
-                          CupertinoIcons.chevron_back,
-                          size: 24,
-                          color: iconColor,
-                        ),
-                      )
-                    : null,
-                middle: AnimatedOpacity(
-                  opacity: titleVisible ? 1 : 0,
-                  duration: const Duration(milliseconds: 180),
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: titleStyle,
+              SafeArea(
+                top: false,
+                bottom: false,
+                child: NavigationToolbar(
+                  leading: canPop
+                      ? _GlassCircle(
+                          followSystemTransparency: followSystem,
+                          label: CupertinoLocalizations.of(context)
+                              .backButtonLabel,
+                          onPressed: () => Navigator.maybePop(context),
+                          child: EhSvgIcon(
+                            CupertinoIcons.chevron_back,
+                            size: 24,
+                            color: iconColor,
+                          ),
+                        )
+                      : null,
+                  middle: AnimatedOpacity(
+                    opacity: titleVisible ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: titleStyle,
+                      ),
                     ),
                   ),
-                ),
-                trailing: trailing == null
-                    ? null
-                    : _GlassCapsule(
-                        followSystemTransparency: followSystem,
-                        child: IconTheme.merge(
-                          data: IconThemeData(color: iconColor),
-                          child: trailing!,
+                  trailing: trailing == null
+                      ? null
+                      : _GlassCapsule(
+                          followSystemTransparency: followSystem,
+                          child: IconTheme.merge(
+                            data: IconThemeData(color: iconColor),
+                            child: trailing!,
+                          ),
                         ),
-                      ),
-                middleSpacing: 12,
+                  middleSpacing: 12,
+                ),
               ),
             ),
           ),
