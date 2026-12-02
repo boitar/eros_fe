@@ -5,6 +5,7 @@ import bitsdojo_window_macos
 class MainFlutterWindow: BitsdojoWindow {
   private static let trafficLightLeft: CGFloat = 22.0
   private static let trafficLightCenterY: CGFloat = 32.0
+  private var updateChannel: SparkleUpdateChannel?
   private var appIconChannel: FlutterMethodChannel?
   private var appliedAppIconImage: NSImage?
   private var didFinishLaunchingObserver: NSObjectProtocol?
@@ -37,6 +38,8 @@ class MainFlutterWindow: BitsdojoWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     AppKitGlassPlugin.register(with: flutterViewController.registrar(forPlugin: "AppKitGlassPlugin"))
+    updateChannel = SparkleUpdateChannel(messenger: flutterViewController.engine.binaryMessenger)
+    (NSApplication.shared.delegate as? AppDelegate)?.sparkleUpdateChannel = updateChannel
     registerAppIconChannel(with: flutterViewController)
 
     super.awakeFromNib()

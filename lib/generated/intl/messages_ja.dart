@@ -1849,6 +1849,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "update_download_github": MessageLookupByLibrary.simpleMessage(
       "GitHub Release からダウンロード",
     ),
+    "update_failed": MessageLookupByLibrary.simpleMessage(
+      "更新に失敗しました。もう一度お試しください。",
+    ),
     "update_ignore_this_version": MessageLookupByLibrary.simpleMessage(
       "このバージョンをスキップ",
     ),
@@ -1856,9 +1859,20 @@ class MessageLookup extends MessageLookupByLibrary {
       "通知ミュート中 · タップで確認・復元",
     ),
     "update_ignored_version": m109,
+    "update_install": MessageLookupByLibrary.simpleMessage("インストーラーを開く"),
+    "update_installer_opened": MessageLookupByLibrary.simpleMessage(
+      "システムのインストーラーを開きました。",
+    ),
+    "update_installing": MessageLookupByLibrary.simpleMessage("インストールを準備中…"),
     "update_later": MessageLookupByLibrary.simpleMessage("あとで"),
+    "update_manual_required": MessageLookupByLibrary.simpleMessage(
+      "GitHub からこのバージョンをダウンロードして手動で更新してください。",
+    ),
     "update_no_release_notes": MessageLookupByLibrary.simpleMessage(
       "詳細なリリースノートはありません。GitHub Release で確認できます。",
+    ),
+    "update_on_exit": MessageLookupByLibrary.simpleMessage(
+      "アプリの終了時に更新が適用されます。",
     ),
     "update_published_on": m110,
     "update_receive_nightly": MessageLookupByLibrary.simpleMessage(
@@ -1877,6 +1891,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "update_recheck": MessageLookupByLibrary.simpleMessage("再確認"),
     "update_release_notes": MessageLookupByLibrary.simpleMessage("リリースノート"),
     "update_released_subtitle": m111,
+    "update_restart_later": MessageLookupByLibrary.simpleMessage("後で再起動"),
+    "update_restart_now": MessageLookupByLibrary.simpleMessage("今すぐ再起動"),
+    "update_restarting": MessageLookupByLibrary.simpleMessage("再起動中…"),
     "update_retry": MessageLookupByLibrary.simpleMessage("再試行"),
     "update_sheet_ignored_title": MessageLookupByLibrary.simpleMessage(
       "スキップ済みのアップデート",

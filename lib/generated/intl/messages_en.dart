@@ -2226,6 +2226,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "update_download_github": MessageLookupByLibrary.simpleMessage(
       "Download on GitHub Release",
     ),
+    "update_failed": MessageLookupByLibrary.simpleMessage(
+      "The update failed. Please try again.",
+    ),
     "update_ignore_this_version": MessageLookupByLibrary.simpleMessage(
       "Ignore This Version",
     ),
@@ -2233,9 +2236,22 @@ class MessageLookup extends MessageLookupByLibrary {
       "Muted · Tap to view or restore",
     ),
     "update_ignored_version": m109,
+    "update_install": MessageLookupByLibrary.simpleMessage("Open installer"),
+    "update_installer_opened": MessageLookupByLibrary.simpleMessage(
+      "The system installer has been opened.",
+    ),
+    "update_installing": MessageLookupByLibrary.simpleMessage(
+      "Preparing installation…",
+    ),
     "update_later": MessageLookupByLibrary.simpleMessage("Later"),
+    "update_manual_required": MessageLookupByLibrary.simpleMessage(
+      "Download this release from GitHub to update manually.",
+    ),
     "update_no_release_notes": MessageLookupByLibrary.simpleMessage(
       "No release notes provided. Open GitHub Release to inspect details.",
+    ),
+    "update_on_exit": MessageLookupByLibrary.simpleMessage(
+      "The update will be applied when you quit the app.",
     ),
     "update_published_on": m110,
     "update_receive_nightly": MessageLookupByLibrary.simpleMessage(
@@ -2256,6 +2272,11 @@ class MessageLookup extends MessageLookupByLibrary {
       "Release Notes",
     ),
     "update_released_subtitle": m111,
+    "update_restart_later": MessageLookupByLibrary.simpleMessage(
+      "Restart later",
+    ),
+    "update_restart_now": MessageLookupByLibrary.simpleMessage("Restart now"),
+    "update_restarting": MessageLookupByLibrary.simpleMessage("Restarting…"),
     "update_retry": MessageLookupByLibrary.simpleMessage("Retry"),
     "update_sheet_ignored_title": MessageLookupByLibrary.simpleMessage(
       "Ignored Update",

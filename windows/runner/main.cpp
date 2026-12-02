@@ -7,6 +7,9 @@ auto bdw = bitsdojo_window_configure(BDW_CUSTOM_FRAME | BDW_HIDE_ON_STARTUP);
 
 #include "flutter_window.h"
 #include "utils.h"
+#ifdef FEH_ENABLE_VELOPACK
+#include <Velopack.hpp>
+#endif
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
@@ -19,6 +22,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+#ifdef FEH_ENABLE_VELOPACK
+  Velopack::VelopackApp::Build().SetAutoApplyOnStartup(false).Run();
+#endif
 
   flutter::DartProject project(L"data");
   // Impeller leaves the desktop app on its splash screen on the affected setup.

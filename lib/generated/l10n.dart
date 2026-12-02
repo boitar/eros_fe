@@ -9499,6 +9499,96 @@ class L10n {
     );
   }
 
+  /// `Open installer`
+  String get update_install {
+    return Intl.message(
+      'Open installer',
+      name: 'update_install',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Preparing installation…`
+  String get update_installing {
+    return Intl.message(
+      'Preparing installation…',
+      name: 'update_installing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Restart now`
+  String get update_restart_now {
+    return Intl.message(
+      'Restart now',
+      name: 'update_restart_now',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Restart later`
+  String get update_restart_later {
+    return Intl.message(
+      'Restart later',
+      name: 'update_restart_later',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Restarting…`
+  String get update_restarting {
+    return Intl.message(
+      'Restarting…',
+      name: 'update_restarting',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The update failed. Please try again.`
+  String get update_failed {
+    return Intl.message(
+      'The update failed. Please try again.',
+      name: 'update_failed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Download this release from GitHub to update manually.`
+  String get update_manual_required {
+    return Intl.message(
+      'Download this release from GitHub to update manually.',
+      name: 'update_manual_required',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The update will be applied when you quit the app.`
+  String get update_on_exit {
+    return Intl.message(
+      'The update will be applied when you quit the app.',
+      name: 'update_on_exit',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The system installer has been opened.`
+  String get update_installer_opened {
+    return Intl.message(
+      'The system installer has been opened.',
+      name: 'update_installer_opened',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Download on GitHub Release`
   String get update_download_github {
     return Intl.message(

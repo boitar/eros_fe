@@ -10,5 +10,9 @@ PRODUCT_NAME = fehviewer
 // The application's bundle identifier
 PRODUCT_BUNDLE_IDENTIFIER = com.honjow.fehviewer
 
+// Set these through the build environment for Sparkle-enabled signed builds.
+// Empty defaults keep local/ad-hoc builds usable without a release key.
+SPARKLE_PUBLIC_ED_KEY =
+
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2021 com.honjow. All rights reserved.

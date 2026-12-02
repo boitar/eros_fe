@@ -14,6 +14,7 @@ import 'package:eros_fe/common/global.dart';
 import 'package:eros_fe/common/model/app_version_info.dart';
 import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/common/service/layout_service.dart';
+import 'package:eros_fe/common/service/release_installer.dart';
 import 'package:eros_fe/extension.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/models/user.dart';
@@ -443,6 +444,132 @@ void main() {
   });
 
   group('AboutPage, UpdateReleaseSheet & SettingTab UI', () {
+    for (final host in [
+      TargetPlatform.android,
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+    ]) {
+      testWidgets('$host release sheet retries and resumes the staged update', (
+        tester,
+      ) async {
+        PlatformCapabilities.debugHostPlatformOverride = host;
+        final ctrl = UpdateController();
+        final release = UpdateReleaseInfo.tryFromJson({
+          'tag_name': 'v2.0.1',
+          'assets': [
+            {'name': 'test-package'},
+            {'name': '../other'},
+          ],
+        })!;
+        final sheet = UpdateReleaseSheet(release: release, controller: ctrl);
+        final primary = find.byKey(
+          const ValueKey('update-sheet-download-button'),
+        );
+        final later = find.byKey(const ValueKey('update-sheet-later-button'));
+        final gate = Completer<void>();
+        final calls = <MethodCall>[];
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(ReleaseInstaller.channel, (
+          call,
+        ) async {
+          calls.add(call);
+          if (calls.length == 1) {
+            throw PlatformException(code: 'network', message: 'Offline');
+          }
+          if (call.method == 'download') {
+            await gate.future;
+          }
+          return null;
+        });
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(
+            ReleaseInstaller.channel,
+            null,
+          ),
+        );
+        await tester.pumpWidget(_wrapApp(sheet));
+        await tester.tap(primary);
+        await tester.pump();
+        expect(find.text('Offline'), findsOneWidget);
+        await tester.tap(primary);
+        await tester.pump();
+        expect(calls.last.arguments, {
+          'requestId': 2,
+          'tag': 'v2.0.1',
+          'version': '2.0.1',
+          'prerelease': false,
+          'assets': ['test-package'],
+        });
+        Future<void> progress(int id, double value) =>
+            messenger.handlePlatformMessage(
+              ReleaseInstaller.channel.name,
+              const StandardMethodCodec().encodeMethodCall(
+                MethodCall('progress', {'requestId': id, 'fraction': value}),
+              ),
+              (_) {},
+            );
+        await progress(2, 0.25);
+        await progress(1, 0.75);
+        await tester.pump();
+        expect(find.textContaining('25%'), findsOneWidget);
+        expect(tester.widget<CupertinoButton>(primary).onPressed, isNull);
+        await tester.pumpWidget(_wrapApp(const SizedBox()));
+        gate.complete();
+        await tester.pump();
+        await tester.pumpWidget(_wrapApp(sheet));
+        if (host != TargetPlatform.android) {
+          await tester.tap(later);
+          await tester.pump();
+          expect(calls.last.arguments['restart'], 'later');
+          expect(find.text('退出应用时将安装更新。'), findsOneWidget);
+        }
+        await tester.tap(primary);
+        await tester.pump();
+        expect(calls.last.method, 'install');
+        expect(calls.last.arguments, {
+          'requestId': 2,
+          'tag': 'v2.0.1',
+          'restart': host == TargetPlatform.android ? 'installer' : 'now',
+        });
+      });
+    }
+
+    testWidgets('install retry reuses staging until native reports it missing', (tester) async {
+      PlatformCapabilities.debugHostPlatformOverride = TargetPlatform.android;
+      final ctrl = UpdateController();
+      final release = UpdateReleaseInfo.tryFromJson({'tag_name': 'v2.0.1'})!;
+      final methods = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(ReleaseInstaller.channel, (call) async {
+        methods.add(call.method);
+        if (methods.length == 2) {
+          throw PlatformException(code: 'permission', message: 'Permission required');
+        }
+        if (methods.length == 3) {
+          throw PlatformException(code: 'not_staged', message: 'Download again');
+        }
+        if (methods.length == 4) {
+          throw PlatformException(code: 'unavailable');
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(ReleaseInstaller.channel, null));
+      await tester.pumpWidget(_wrapApp(UpdateReleaseSheet(release: release, controller: ctrl)));
+      final primary = find.byKey(const ValueKey('update-sheet-download-button'));
+      Future<void> tapPrimary() async {
+        await tester.tap(primary);
+        await tester.pump();
+      }
+      await tapPrimary();
+      await tapPrimary();
+      expect(find.text('Permission required'), findsOneWidget);
+      await tapPrimary();
+      expect(find.text('Download again'), findsOneWidget);
+      await tapPrimary();
+      expect(methods, ['download', 'install', 'install', 'download']);
+      expect(find.text('请前往 GitHub 下载此版本并手动更新。'), findsOneWidget);
+    });
+
     testWidgets(
       'AboutPage displays identity card, copies summary, meets 44pt targets, and opens UpdateReleaseSheet',
       (tester) async {

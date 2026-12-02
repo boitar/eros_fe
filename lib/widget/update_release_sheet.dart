@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:eros_fe/adaptive/platform_capabilities.dart';
 import 'package:eros_fe/common/controller/update_controller.dart';
 import 'package:eros_fe/common/model/app_version_info.dart';
+import 'package:eros_fe/common/service/release_installer.dart';
 import 'package:eros_fe/common/service/theme_service.dart';
 import 'package:eros_fe/const/const.dart';
 import 'package:eros_fe/const/eh_palette.dart';
@@ -10,6 +12,7 @@ import 'package:eros_fe/widget/app_update_badge.dart';
 import 'package:eros_fe/widget/eh_sheet.dart';
 import 'package:eros_fe/widget/eh_svg_icon.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' show LinearProgressIndicator;
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
@@ -68,7 +71,8 @@ class UpdateReleaseSheet extends StatelessWidget {
     final palette = ehTheme.palette;
     final dark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
     final currentInfo = updateCtrl.currentVersionInfo;
-    final isIgnored = updateCtrl.isCurrentUpdateIgnored &&
+    final isIgnored =
+        updateCtrl.isCurrentUpdateIgnored &&
         updateCtrl.latestRelease.value?.tagName == release.tagName;
     final channel = release.isPrerelease
         ? AppReleaseChannel.nightly
@@ -78,7 +82,6 @@ class UpdateReleaseSheet extends StatelessWidget {
     final text1 = palette.text1.resolveFrom(context);
     final text2 = palette.text2.resolveFrom(context);
     final accent = EhPalette.accent.resolveFrom(context);
-    final onAccent = EhPalette.onAccent.resolveFrom(context);
     final fill = palette.fill.resolveFrom(context);
     final baseStyle = CupertinoTheme.of(context).textTheme.textStyle;
     final launchUrl = urlLauncher ?? _defaultLaunchExternalUrl;
@@ -283,135 +286,229 @@ class UpdateReleaseSheet extends StatelessWidget {
             ),
           ),
         ),
-        // Action footer: 46pt primary CTA + 44pt secondary row
-        Padding(
+        _ReleaseActions(
+          controller: updateCtrl,
+          release: release,
+          isIgnored: isIgnored,
+          launchUrl: launchUrl,
+        ),
+      ],
+    );
+  }
+}
+
+class _ReleaseActions extends StatelessWidget {
+  const _ReleaseActions({
+    required this.controller,
+    required this.release,
+    required this.isIgnored,
+    required this.launchUrl,
+  });
+  final UpdateController controller;
+  final UpdateReleaseInfo release;
+  final bool isIgnored;
+  final UpdateUrlLauncher launchUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final installer = controller.installer;
+    final host = PlatformCapabilities.hostPlatform;
+    final desktop = PlatformCapabilities.isDesktop;
+    final supported = desktop || host == TargetPlatform.android;
+    final l10n = L10n.of(context);
+    final palette = ehTheme.palette;
+    void dismiss() => Navigator.of(context).pop();
+    void manual() {
+      dismiss();
+      unawaited(launchUrl(sanitizeReleaseHtmlUrl(release.htmlUrl)));
+    }
+
+    void download() => unawaited(
+      installer.download(
+        tag: release.tagName,
+        version: release.version,
+        prerelease: release.isPrerelease,
+        assets: release.assets,
+      ),
+    );
+    void install(String mode) =>
+        unawaited(installer.install(release.tagName, mode));
+    void ignore() {
+      if (isIgnored) {
+        controller.clearIgnoredRelease();
+      } else {
+        controller.ignoreRelease(release);
+      }
+      dismiss();
+    }
+
+    Widget button(
+      String key,
+      String label,
+      VoidCallback? action, {
+      bool primary = false,
+      IconData? icon,
+    }) => SizedBox(
+      height: primary ? 46 : 44,
+      child: CupertinoButton(
+        key: ValueKey('update-sheet-$key-button'),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        borderRadius: BorderRadius.circular(primary ? 16 : 14),
+        color: primary
+            ? EhPalette.accent.resolveFrom(context)
+            : palette.fill.resolveFrom(context),
+        onPressed: action,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (icon != null) ...[
+              ExcludeSemantics(
+                child: EhSvgIcon(
+                  icon,
+                  size: 16,
+                  color: primary
+                      ? EhPalette.onAccent.resolveFrom(context)
+                      : palette.text2.resolveFrom(context),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: primary ? 15 : 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: primary && action != null
+                      ? EhPalette.onAccent.resolveFrom(context)
+                      : palette.text1.resolveFrom(context),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    return ListenableBuilder(
+      listenable: installer,
+      builder: (context, _) {
+        final same = supported && installer.tag == release.tagName;
+        final phase = same ? installer.phase : InstallPhase.idle;
+        final otherBusy = supported && !same && installer.busy;
+        final manualOnly = !supported || phase == InstallPhase.unavailable;
+        final fraction = installer.fraction;
+        final progress = fraction == null
+            ? ''
+            : ' ${(fraction * 100).floor()}%';
+        final (label, action) = switch (phase) {
+          _ when otherBusy => (
+            '${installer.tag} · ${l10n.fav_batch_working}',
+            null,
+          ),
+          _ when manualOnly => (l10n.update_download_github, manual),
+          InstallPhase.downloading => ('${l10n.downloading}$progress', null),
+          InstallPhase.installing => (l10n.update_installing, null),
+          InstallPhase.ready ||
+          InstallPhase.installerOpened ||
+          InstallPhase.deferred =>
+            desktop
+                ? (l10n.update_restart_now, () => install('now'))
+                : (l10n.update_install, () => install('installer')),
+          InstallPhase.restartRequested => (l10n.update_restarting, null),
+          InstallPhase.failed => (
+            l10n.retry,
+            () {
+              final mode = installer.retryInstallMode;
+              if (mode == null) {
+                download();
+              } else {
+                install(mode);
+              }
+            },
+          ),
+          _ => (l10n.download, download),
+        };
+        final status = switch (phase) {
+          InstallPhase.failed => installer.error ?? l10n.update_failed,
+          InstallPhase.unavailable =>
+            installer.error ?? l10n.update_manual_required,
+          InstallPhase.deferred => l10n.update_on_exit,
+          InstallPhase.installerOpened => l10n.update_installer_opened,
+          _ => null,
+        };
+        final canDefer = desktop && phase == InstallPhase.ready;
+        return Padding(
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              SizedBox(
-                height: 46,
-                child: CupertinoButton(
-                  key: const ValueKey<String>('update-sheet-download-button'),
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  borderRadius: BorderRadius.circular(16),
-                  color: accent,
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                    unawaited(
-                      launchUrl(sanitizeReleaseHtmlUrl(release.htmlUrl)),
-                    );
-                  },
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: <Widget>[
-                      ExcludeSemantics(
-                        child: EhSvgIcon(
-                          CupertinoIcons.arrow_up_right_square,
-                          size: 16,
-                          color: onAccent,
-                        ),
-                      ),
-                      const SizedBox(width: 7),
-                      Flexible(
-                        child: Text(
-                          l10n.update_download_github,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: baseStyle.copyWith(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: onAccent,
-                          ),
-                        ),
-                      ),
-                    ],
+            children: [
+              if (status != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    status,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
                   ),
                 ),
+              if (phase == InstallPhase.downloading)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: LinearProgressIndicator(
+                    value: fraction,
+                    semanticsLabel: l10n.downloading,
+                    color: EhPalette.accent.resolveFrom(context),
+                    backgroundColor: palette.fill.resolveFrom(context),
+                  ),
+                ),
+              button(
+                'download',
+                label,
+                action,
+                primary: true,
+                icon: manualOnly ? CupertinoIcons.arrow_up_right_square : null,
               ),
               const SizedBox(height: 8),
               Row(
-                children: <Widget>[
-                  Expanded(
-                    child: SizedBox(
-                      height: 44,
-                      child: CupertinoButton(
-                        key: const ValueKey<String>(
-                          'update-sheet-ignore-button',
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        borderRadius: BorderRadius.circular(14),
-                        color: fill,
-                        onPressed: () {
-                          if (isIgnored) {
-                            updateCtrl.clearIgnoredRelease();
-                          } else {
-                            updateCtrl.ignoreRelease(release);
-                          }
-                          Navigator.of(context).pop();
-                        },
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: <Widget>[
-                            ExcludeSemantics(
-                              child: EhSvgIcon(
-                                CupertinoIcons.bell_slash,
-                                size: 15,
-                                color: text2,
-                              ),
+                children: [
+                  if (phase == InstallPhase.idle ||
+                      phase == InstallPhase.failed ||
+                      phase == InstallPhase.unavailable) ...[
+                    Expanded(
+                      child: phase == InstallPhase.failed
+                          ? button(
+                              'manual',
+                              l10n.update_download_github,
+                              manual,
+                            )
+                          : button(
+                              'ignore',
+                              isIgnored
+                                  ? l10n.update_unignore_version
+                                  : l10n.update_ignore_this_version,
+                              ignore,
+                              icon: CupertinoIcons.bell_slash,
                             ),
-                            const SizedBox(width: 5),
-                            Flexible(
-                              child: Text(
-                                isIgnored
-                                    ? l10n.update_unignore_version
-                                    : l10n.update_ignore_this_version,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: baseStyle.copyWith(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w500,
-                                  color: text2,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
+                    const SizedBox(width: 8),
+                  ],
                   Expanded(
-                    child: SizedBox(
-                      height: 44,
-                      child: CupertinoButton(
-                        key: const ValueKey<String>(
-                          'update-sheet-later-button',
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        borderRadius: BorderRadius.circular(14),
-                        color: fill,
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: Text(
-                          l10n.update_later,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: baseStyle.copyWith(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w500,
-                            color: text1,
-                          ),
-                        ),
-                      ),
+                    child: button(
+                      'later',
+                      canDefer ? l10n.update_restart_later : l10n.update_later,
+                      canDefer ? () => install('later') : dismiss,
                     ),
                   ),
                 ],
               ),
             ],
           ),
-        ),
-      ],
+        );
+      },
     );
   }
 }
