@@ -2344,6 +2344,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "update_download_github": MessageLookupByLibrary.simpleMessage(
       "Скачать на GitHub Release",
     ),
+    "update_failed": MessageLookupByLibrary.simpleMessage(
+      "Не удалось обновить приложение. Попробуйте ещё раз.",
+    ),
     "update_ignore_this_version": MessageLookupByLibrary.simpleMessage(
       "Пропустить версию",
     ),
@@ -2351,9 +2354,24 @@ class MessageLookup extends MessageLookupByLibrary {
       "Уведомления скрыты · Нажмите для просмотра",
     ),
     "update_ignored_version": m109,
+    "update_install": MessageLookupByLibrary.simpleMessage(
+      "Открыть установщик",
+    ),
+    "update_installer_opened": MessageLookupByLibrary.simpleMessage(
+      "Системный установщик открыт.",
+    ),
+    "update_installing": MessageLookupByLibrary.simpleMessage(
+      "Подготовка к установке…",
+    ),
     "update_later": MessageLookupByLibrary.simpleMessage("Позже"),
+    "update_manual_required": MessageLookupByLibrary.simpleMessage(
+      "Скачайте эту версию с GitHub и обновите приложение вручную.",
+    ),
     "update_no_release_notes": MessageLookupByLibrary.simpleMessage(
       "Описание изменений отсутствует. Подробности на GitHub Release.",
+    ),
+    "update_on_exit": MessageLookupByLibrary.simpleMessage(
+      "Обновление будет установлено при выходе из приложения.",
     ),
     "update_published_on": m110,
     "update_receive_nightly": MessageLookupByLibrary.simpleMessage(
@@ -2374,6 +2392,13 @@ class MessageLookup extends MessageLookupByLibrary {
       "Список изменений",
     ),
     "update_released_subtitle": m111,
+    "update_restart_later": MessageLookupByLibrary.simpleMessage(
+      "Перезапустить позже",
+    ),
+    "update_restart_now": MessageLookupByLibrary.simpleMessage(
+      "Перезапустить сейчас",
+    ),
+    "update_restarting": MessageLookupByLibrary.simpleMessage("Перезапуск…"),
     "update_retry": MessageLookupByLibrary.simpleMessage("Повторить"),
     "update_sheet_ignored_title": MessageLookupByLibrary.simpleMessage(
       "Пропущенное обновление",

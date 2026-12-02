@@ -33,6 +33,9 @@ target 'Runner' do
   use_frameworks!
   use_modular_headers!
 
+  # Sparkle's updater and EdDSA-verified appcast support for macOS releases.
+  pod 'Sparkle', '2.9.6'
+
   flutter_install_all_macos_pods File.dirname(File.realpath(__FILE__))
 end
 

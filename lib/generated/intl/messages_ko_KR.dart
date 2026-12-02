@@ -1948,6 +1948,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "update_download_github": MessageLookupByLibrary.simpleMessage(
       "GitHub Release에서 다운로드",
     ),
+    "update_failed": MessageLookupByLibrary.simpleMessage(
+      "업데이트에 실패했습니다. 다시 시도하세요.",
+    ),
     "update_ignore_this_version": MessageLookupByLibrary.simpleMessage(
       "이 버전 무시",
     ),
@@ -1955,9 +1958,20 @@ class MessageLookup extends MessageLookupByLibrary {
       "알림 꺼짐 · 탭하여 확인 또는 복원",
     ),
     "update_ignored_version": m109,
+    "update_install": MessageLookupByLibrary.simpleMessage("설치 프로그램 열기"),
+    "update_installer_opened": MessageLookupByLibrary.simpleMessage(
+      "시스템 설치 프로그램을 열었습니다.",
+    ),
+    "update_installing": MessageLookupByLibrary.simpleMessage("설치 준비 중…"),
     "update_later": MessageLookupByLibrary.simpleMessage("나중에"),
+    "update_manual_required": MessageLookupByLibrary.simpleMessage(
+      "GitHub에서 이 버전을 다운로드하여 수동으로 업데이트하세요.",
+    ),
     "update_no_release_notes": MessageLookupByLibrary.simpleMessage(
       "상세 릴리스 노트가 없습니다. GitHub Release에서 확인하세요.",
+    ),
+    "update_on_exit": MessageLookupByLibrary.simpleMessage(
+      "앱을 종료하면 업데이트가 적용됩니다.",
     ),
     "update_published_on": m110,
     "update_receive_nightly": MessageLookupByLibrary.simpleMessage(
@@ -1976,6 +1990,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "update_recheck": MessageLookupByLibrary.simpleMessage("다시 확인"),
     "update_release_notes": MessageLookupByLibrary.simpleMessage("릴리스 노트"),
     "update_released_subtitle": m111,
+    "update_restart_later": MessageLookupByLibrary.simpleMessage("나중에 다시 시작"),
+    "update_restart_now": MessageLookupByLibrary.simpleMessage("지금 다시 시작"),
+    "update_restarting": MessageLookupByLibrary.simpleMessage("다시 시작하는 중…"),
     "update_retry": MessageLookupByLibrary.simpleMessage("재시도"),
     "update_sheet_ignored_title": MessageLookupByLibrary.simpleMessage(
       "무시된 업데이트",

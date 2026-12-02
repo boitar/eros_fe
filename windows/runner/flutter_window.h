@@ -27,6 +27,8 @@ class FlutterWindow : public Win32Window {
 
  private:
   void RegisterAppIconChannel();
+  void RegisterUpdateChannel();
+  void ApplyDeferredUpdate();
   bool ApplyAppIcon(const std::string& style,
                     std::string* error_code,
                     std::string* error_message);
@@ -39,6 +41,8 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       app_icon_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      update_channel_;
   std::string current_icon_style_ = "auto";
   HICON custom_big_icon_ = nullptr;
   HICON custom_small_icon_ = nullptr;

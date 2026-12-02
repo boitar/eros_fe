@@ -46,6 +46,15 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 # Application build
 add_subdirectory("runner")
 
+set(VELOPACK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/velopack")
+if(EXISTS "${VELOPACK_ROOT}/include/Velopack.hpp" AND
+   EXISTS "${VELOPACK_ROOT}/lib/velopack_libc_win_x64_msvc.dll.lib")
+  target_include_directories(${BINARY_NAME} PRIVATE "${VELOPACK_ROOT}/include")
+  target_link_libraries(${BINARY_NAME} PRIVATE
+    "${VELOPACK_ROOT}/lib/velopack_libc_win_x64_msvc.dll.lib")
+  target_compile_definitions(${BINARY_NAME} PRIVATE FEH_ENABLE_VELOPACK)
+endif()
+
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
 include(flutter/generated_plugins.cmake)

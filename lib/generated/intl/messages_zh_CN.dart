@@ -1726,15 +1726,25 @@ class MessageLookup extends MessageLookupByLibrary {
     "update_download_github": MessageLookupByLibrary.simpleMessage(
       "前往下载（GitHub Release）",
     ),
+    "update_failed": MessageLookupByLibrary.simpleMessage("更新失败，请重试。"),
     "update_ignore_this_version": MessageLookupByLibrary.simpleMessage("忽略此版本"),
     "update_ignored_subtitle": MessageLookupByLibrary.simpleMessage(
       "已静音提醒 · 点按查看或恢复",
     ),
     "update_ignored_version": m109,
+    "update_install": MessageLookupByLibrary.simpleMessage("打开安装器"),
+    "update_installer_opened": MessageLookupByLibrary.simpleMessage(
+      "已打开系统安装器。",
+    ),
+    "update_installing": MessageLookupByLibrary.simpleMessage("正在准备安装…"),
     "update_later": MessageLookupByLibrary.simpleMessage("稍后"),
+    "update_manual_required": MessageLookupByLibrary.simpleMessage(
+      "请前往 GitHub 下载此版本并手动更新。",
+    ),
     "update_no_release_notes": MessageLookupByLibrary.simpleMessage(
       "暂无详细更新说明，可前往 GitHub Release 查看完整变更。",
     ),
+    "update_on_exit": MessageLookupByLibrary.simpleMessage("退出应用时将安装更新。"),
     "update_published_on": m110,
     "update_receive_nightly": MessageLookupByLibrary.simpleMessage(
       "接收测试版（Nightly）更新",
@@ -1752,6 +1762,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "update_recheck": MessageLookupByLibrary.simpleMessage("重新检查"),
     "update_release_notes": MessageLookupByLibrary.simpleMessage("更新日志"),
     "update_released_subtitle": m111,
+    "update_restart_later": MessageLookupByLibrary.simpleMessage("稍后重启"),
+    "update_restart_now": MessageLookupByLibrary.simpleMessage("立即重启"),
+    "update_restarting": MessageLookupByLibrary.simpleMessage("正在重启…"),
     "update_retry": MessageLookupByLibrary.simpleMessage("重试"),
     "update_sheet_ignored_title": MessageLookupByLibrary.simpleMessage(
       "已忽略的更新",

@@ -7,13 +7,26 @@ import android.os.Build
 import android.os.Bundle
 import androidx.annotation.NonNull
 import androidx.core.view.WindowCompat
-import io.flutter.embedding.android.FlutterFragmentActivity
+import android.content.Intent
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugins.GeneratedPluginRegistrant
 import dev.darttools.flutter_android_volume_keydown.FlutterAndroidVolumeKeydownFragmentActivity
 
 class MainActivity: FlutterAndroidVolumeKeydownFragmentActivity() {
+    private var updater: AndroidUpdater? = null
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == AndroidUpdater.SOURCE_SETTINGS) updater?.onSourceSettingsReturned()
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        updater?.close()
+        updater = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
 
         if (intent.getIntExtra("org.chromium.chrome.extra.TASK_ID", -1) == this.taskId) {
@@ -36,6 +49,7 @@ class MainActivity: FlutterAndroidVolumeKeydownFragmentActivity() {
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         GeneratedPluginRegistrant.registerWith(flutterEngine)
+        updater = AndroidUpdater(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "eros/app_icon"

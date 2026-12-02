@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:eros_fe/common/model/app_version_info.dart';
 import 'package:eros_fe/common/service/ehsetting_service.dart';
+import 'package:eros_fe/common/service/release_installer.dart';
 import 'package:eros_fe/network/request.dart';
 import 'package:eros_fe/utils/logger.dart';
 import 'package:flutter/foundation.dart';
@@ -67,8 +68,10 @@ class UpdateReleaseInfo {
     required this.htmlUrl,
     required this.isPrerelease,
     this.publishedAt,
+    this.assets = const [],
   });
 
+  final List<String> assets;
   final String tagName;
   final String version;
   final String name;
@@ -115,6 +118,21 @@ class UpdateReleaseInfo {
     final prereleaseFlag = json['prerelease'] == true || parsedVer.isPrerelease;
 
     return UpdateReleaseInfo(
+      assets: List.unmodifiable(switch (json['assets']) {
+        final List assets =>
+          assets
+              .whereType<Map>()
+              .map((a) => a['name'])
+              .whereType<String>()
+              .where(
+                (name) =>
+                    name.isNotEmpty &&
+                    !name.contains(RegExp(r'[/\\]')) &&
+                    name != '.' &&
+                    name != '..',
+              ),
+        _ => <String>[],
+      }),
       tagName: rawTag,
       version: parsedVer.displayString,
       name: name.isNotEmpty ? name : rawTag,
@@ -131,6 +149,7 @@ class UpdateReleaseInfo {
       return true;
     }
     return other is UpdateReleaseInfo &&
+        listEquals(other.assets, assets) &&
         other.tagName == tagName &&
         other.version == version &&
         other.name == name &&
@@ -142,6 +161,7 @@ class UpdateReleaseInfo {
 
   @override
   int get hashCode => Object.hash(
+    Object.hashAll(assets),
     tagName,
     version,
     name,
@@ -218,6 +238,8 @@ class UpdateController extends GetxController {
   final GithubReleasesListFetcher _fetchReleaseList;
   final EhSettingService? _settingServiceOverride;
   final DateTime Function() _clock;
+
+  final installer = ReleaseInstaller();
 
   final Rx<UpdateCheckState> checkState = UpdateCheckState.idle.obs;
   final Rx<UpdateReleaseInfo?> latestRelease = Rx<UpdateReleaseInfo?>(null);

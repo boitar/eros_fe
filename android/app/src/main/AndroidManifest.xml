@@ -10,6 +10,7 @@
             android:label="Eros-FE"
             android:icon="@mipmap/ic_launcher"
             android:localeConfig="@xml/locales_config" tools:targetApi="r">
+        <receiver android:name=".InstallStatusReceiver" android:exported="false" />
         <activity
                 android:name=".MainActivity"
                 android:exported="true"
@@ -150,6 +151,8 @@
         </provider>
 
     </application>
+
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- 允许全部网络访问 -->
     <uses-permission android:name="android.permission.INTERNET" tools:ignore="ManifestOrder"/>
