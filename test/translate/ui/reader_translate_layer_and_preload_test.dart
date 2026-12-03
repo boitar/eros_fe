@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/common/service/locale_service.dart';
@@ -299,6 +301,237 @@ void main() {
       },
     );
   });
+
+  group('ReaderTranslateBridge patch ui.Image ownership and eviction', () {
+    Future<ui.Image> makeTinyImage() async {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.drawRect(
+        const Rect.fromLTWH(0, 0, 4, 4),
+        Paint()..color = const Color(0xFFFFFFFF),
+      );
+      final picture = recorder.endRecording();
+      try {
+        return await picture.toImage(4, 4);
+      } finally {
+        picture.dispose();
+      }
+    }
+
+    testWidgets(
+      'evicts and disposes cloned patch outside current group ±1 window without disposing controller handle',
+      (tester) async {
+        final origPage1 = await tester.runAsync(makeTinyImage);
+        final origPage2 = await tester.runAsync(makeTinyImage);
+        addTearDown(() {
+          if (!origPage1!.debugDisposed) {
+            origPage1.dispose();
+          }
+          if (!origPage2!.debugDisposed) {
+            origPage2.dispose();
+          }
+        });
+
+        final host = FakeImageTranslateHost();
+        final ctrl = FakeReaderTranslateController()
+          ..patches[(1, 'b1')] = origPage1!
+          ..patches[(2, 'b1')] = origPage2!;
+        final bridge = ReaderTranslateBridge(host: host, controller: ctrl);
+        addTearDown(bridge.dispose);
+
+        // Current page is 1 (window: 0..2) -> load patches for pages 1 and 2.
+        expect(bridge.cachedPatchImage(1, 'b1'), isNull);
+        expect(bridge.cachedPatchImage(2, 'b1'), isNull);
+        await tester.pump();
+
+        final clone1 = bridge.debugCachedPatchImage(1, 'b1');
+        final clone2 = bridge.debugCachedPatchImage(2, 'b1');
+        expect(clone1, isNotNull);
+        expect(clone2, isNotNull);
+        expect(identical(clone1, origPage1), isFalse);
+        expect(clone1!.debugDisposed, isFalse);
+        expect(origPage1.debugDisposed, isFalse);
+
+        // Move visible page to 3 (window: 2..4) -> page 1 leaves window.
+        ctrl.onVisibleGroupChanged(const [3], jump: false);
+        await tester.pump();
+
+        expect(bridge.debugCachedPatchImage(1, 'b1'), isNull);
+        expect(clone1.debugDisposed, isTrue);
+        // Controller's original handle MUST remain intact.
+        expect(origPage1.debugDisposed, isFalse);
+        // Page 2 is still inside window [2..4].
+        expect(bridge.debugCachedPatchImage(2, 'b1'), same(clone2));
+        expect(clone2!.debugDisposed, isFalse);
+      },
+    );
+
+    testWidgets(
+      'bridge.dispose() explicitly disposes all cached cloned patch images',
+      (tester) async {
+        final orig = await tester.runAsync(makeTinyImage);
+        addTearDown(() {
+          if (!orig!.debugDisposed) {
+            orig.dispose();
+          }
+        });
+
+        final host = FakeImageTranslateHost();
+        final ctrl = FakeReaderTranslateController()
+          ..patches[(1, 'b1')] = orig!;
+        final bridge = ReaderTranslateBridge(host: host, controller: ctrl);
+
+        expect(bridge.cachedPatchImage(1, 'b1'), isNull);
+        await tester.pump();
+
+        final clone = bridge.debugCachedPatchImage(1, 'b1')!;
+        expect(clone.debugDisposed, isFalse);
+
+        bridge.dispose();
+        expect(clone.debugDisposed, isTrue);
+        expect(bridge.cachedPatchImageCount, 0);
+        // Controller's handle stays untouched.
+        expect(orig.debugDisposed, isFalse);
+      },
+    );
+
+    testWidgets(
+      'async patchImage completing after bridge.dispose() does not leak or cache',
+      (tester) async {
+        final orig = await tester.runAsync(makeTinyImage);
+        addTearDown(() {
+          if (!orig!.debugDisposed) {
+            orig.dispose();
+          }
+        });
+
+        final completer = Completer<ui.Image?>();
+        final host = FakeImageTranslateHost();
+        final ctrl = _DelayedPatchController(completer);
+        final bridge = ReaderTranslateBridge(host: host, controller: ctrl);
+
+        expect(bridge.cachedPatchImage(1, 'b1'), isNull);
+        bridge.dispose();
+
+        completer.complete(orig);
+        await tester.pump();
+
+        expect(bridge.cachedPatchImageCount, 0);
+        expect(orig!.debugDisposed, isFalse);
+      },
+    );
+
+    testWidgets(
+      'changing bubble patchFile evicts and disposes old clone then loads replacement',
+      (tester) async {
+        final origV1 = await tester.runAsync(makeTinyImage);
+        final origV2 = await tester.runAsync(makeTinyImage);
+        addTearDown(() {
+          if (!origV1!.debugDisposed) {
+            origV1.dispose();
+          }
+          if (!origV2!.debugDisposed) {
+            origV2.dispose();
+          }
+        });
+
+        final host = FakeImageTranslateHost();
+        final ctrl = FakeReaderTranslateController()
+          ..patches[(1, 'b1')] = origV1!;
+        final bridge = ReaderTranslateBridge(host: host, controller: ctrl);
+        addTearDown(bridge.dispose);
+
+        await ctrl.setEnabled(true);
+        ctrl.setPage(
+          1,
+          const PageTranslateState(
+            ser: 1,
+            phase: PageTranslatePhase.ready,
+            progress: 1.0,
+            fromCache: true,
+            bubbles: [
+              BubbleRender(
+                bubbleId: 'b1',
+                order: 0,
+                textBox: Rect.fromLTWH(0.2, 0.2, 0.3, 0.3),
+                text: '第一版',
+                sourceText: '原文',
+                glyphs: [],
+                inkArgb: 0xFF111111,
+                resultKey: 'system:v1:-:zh-Hans',
+                version: 0,
+                versionCount: 1,
+                patchFile: 'patch_v1.png',
+              ),
+            ],
+          ),
+        );
+
+        expect(
+          bridge.cachedPatchImage(1, 'b1', patchFile: 'patch_v1.png'),
+          isNull,
+        );
+        await tester.pump();
+
+        final cloneV1 = bridge.debugCachedPatchImage(1, 'b1')!;
+        expect(cloneV1.debugDisposed, isFalse);
+
+        // Re-OCR generates a new patchFile -> old clone is disposed and replaced.
+        ctrl.patches[(1, 'b1')] = origV2!;
+        ctrl.setPage(
+          1,
+          const PageTranslateState(
+            ser: 1,
+            phase: PageTranslatePhase.ready,
+            progress: 1.0,
+            fromCache: true,
+            bubbles: [
+              BubbleRender(
+                bubbleId: 'b1',
+                order: 0,
+                textBox: Rect.fromLTWH(0.2, 0.2, 0.3, 0.3),
+                text: '第二版',
+                sourceText: '原文修',
+                glyphs: [],
+                inkArgb: 0xFF111111,
+                resultKey: 'system:v1:-:zh-Hans',
+                version: 1,
+                versionCount: 2,
+                patchFile: 'patch_v2.png',
+              ),
+            ],
+          ),
+        );
+
+        expect(cloneV1.debugDisposed, isTrue);
+        expect(origV1.debugDisposed, isFalse);
+        expect(bridge.debugCachedPatchImage(1, 'b1'), isNull);
+
+        expect(
+          bridge.cachedPatchImage(1, 'b1', patchFile: 'patch_v2.png'),
+          isNull,
+        );
+        await tester.pump();
+
+        final cloneV2 = bridge.debugCachedPatchImage(1, 'b1')!;
+        expect(cloneV2.debugDisposed, isFalse);
+        expect(identical(cloneV2, cloneV1), isFalse);
+        expect(identical(cloneV2, origV2), isFalse);
+
+        bridge.dispose();
+        expect(cloneV2.debugDisposed, isTrue);
+      },
+    );
+  });
+}
+
+class _DelayedPatchController extends FakeReaderTranslateController {
+  _DelayedPatchController(this._completer);
+
+  final Completer<ui.Image?> _completer;
+
+  @override
+  Future<ui.Image?> patchImage(int ser, String bubbleId) => _completer.future;
 }
 
 class _TestReader extends ViewExtController {

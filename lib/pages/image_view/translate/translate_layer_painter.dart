@@ -172,7 +172,11 @@ abstract final class TranslateLayerPainter {
       if (p <= 0.005) {
         continue;
       }
-      final patch = bridge.cachedPatchImage(ser, bubble.bubbleId);
+      final patch = bridge.cachedPatchImage(
+        ser,
+        bubble.bubbleId,
+        patchFile: bubble.patchFile,
+      );
       final isHiding = anim?.isHiding ?? false;
       final elapsedAfterEnd = anim == null
           ? ReaderTranslateBridge.accentFadeMs + 1

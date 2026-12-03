@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:collection';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:eros_fe/translate/translate.dart';
@@ -6,6 +8,13 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'translate_shaders.dart';
+
+class _CachedPatchImage {
+  _CachedPatchImage(this.image, this.patchFile);
+
+  final ui.Image image;
+  final String? patchFile;
+}
 
 /// Animation record for a single bubble on a page.
 class BubbleAnimRecord {
@@ -88,8 +97,10 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
   final Map<int, List<BubbleRender>> _retainedBubbles =
       <int, List<BubbleRender>>{};
   final Set<String> _bubbleShowOriginal = <String>{};
-  final Map<(int, String), ui.Image> _patchImages = <(int, String), ui.Image>{};
-  final Set<(int, String)> _loadingPatches = <(int, String)>{};
+  final LinkedHashMap<(int, String), _CachedPatchImage> _patchImages =
+      LinkedHashMap<(int, String), _CachedPatchImage>();
+  final Map<(int, String), int> _loadingPatchTokens = <(int, String), int>{};
+  int _patchLoadSerial = 0;
   final Map<String, ui.Picture> _pictureCache = <String, ui.Picture>{};
   final Map<int, VoidCallback> _pageListeners = <int, VoidCallback>{};
 
@@ -110,6 +121,7 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
   static const int hideDurationMs = 240;
   static const int staggerMs = 70;
   static const int accentFadeMs = 300;
+  static const int maxCachedPatchImages = 48;
 
   ReaderTranslateSnapshot get snapshot => controller.snapshot.value;
 
@@ -216,32 +228,141 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
   BubbleAnimRecord? animationFor(int ser, String bubbleId) =>
       _bubbleAnims[(ser, bubbleId)];
 
-  ui.Image? cachedPatchImage(int ser, String bubbleId) {
+  @visibleForTesting
+  int get cachedPatchImageCount => _patchImages.length;
+
+  @visibleForTesting
+  ui.Image? debugCachedPatchImage(int ser, String bubbleId) =>
+      _patchImages[(ser, bubbleId)]?.image;
+
+  ui.Image? cachedPatchImage(int ser, String bubbleId, {String? patchFile}) {
+    if (_disposed) {
+      return null;
+    }
     final key = (ser, bubbleId);
+    final effectivePatchFile = patchFile ?? _currentPatchFileFor(ser, bubbleId);
     final existing = _patchImages[key];
     if (existing != null) {
-      return existing;
+      if (existing.image.debugDisposed) {
+        _patchImages.remove(key);
+      } else if (existing.patchFile != effectivePatchFile) {
+        _disposePatchEntry(_patchImages.remove(key));
+        _loadingPatchTokens.remove(key);
+      } else {
+        // Refresh LRU recency.
+        _patchImages.remove(key);
+        _patchImages[key] = existing;
+        return existing.image;
+      }
     }
-    if (!_loadingPatches.contains(key)) {
-      _loadingPatches.add(key);
-      unawaited(_loadPatch(ser, bubbleId));
+    if (_isSerInPatchWindow(ser) && !_loadingPatchTokens.containsKey(key)) {
+      final token = ++_patchLoadSerial;
+      _loadingPatchTokens[key] = token;
+      unawaited(_loadPatch(ser, bubbleId, effectivePatchFile, token));
     }
     return null;
   }
 
-  Future<void> _loadPatch(int ser, String bubbleId) async {
+  Future<void> _loadPatch(
+    int ser,
+    String bubbleId,
+    String? expectedPatchFile,
+    int token,
+  ) async {
     final key = (ser, bubbleId);
     try {
       final image = await controller.patchImage(ser, bubbleId);
-      if (_disposed) {
+      if (_disposed ||
+          _loadingPatchTokens[key] != token ||
+          image == null ||
+          image.debugDisposed ||
+          !_isSerInPatchWindow(ser)) {
         return;
       }
-      if (image != null) {
-        _patchImages[key] = image;
-        _bumpRepaint();
+      final latestPatchFile = _currentPatchFileFor(ser, bubbleId);
+      if (latestPatchFile != expectedPatchFile) {
+        return;
       }
+      // Clone creates an independent zero-copy GPU handle owned exclusively by
+      // this bridge so disposing here never invalidates the controller's cache.
+      final cloned = image.clone();
+      _disposePatchEntry(_patchImages.remove(key));
+      _patchImages[key] = _CachedPatchImage(cloned, expectedPatchFile);
+      _enforcePatchLruLimit();
+      _bumpRepaint();
     } finally {
-      _loadingPatches.remove(key);
+      if (_loadingPatchTokens[key] == token) {
+        _loadingPatchTokens.remove(key);
+      }
+    }
+  }
+
+  bool _isSerInPatchWindow(int ser) {
+    final currentSers = snapshot.currentSers;
+    if (currentSers.isEmpty) {
+      return true;
+    }
+    var minSer = currentSers.first;
+    var maxSer = currentSers.first;
+    for (final s in currentSers.skip(1)) {
+      if (s < minSer) {
+        minSer = s;
+      }
+      if (s > maxSer) {
+        maxSer = s;
+      }
+    }
+    final groupMargin = math.max(1, currentSers.length);
+    return ser >= minSer - groupMargin && ser <= maxSer + groupMargin;
+  }
+
+  void _evictPatchImagesOutsideWindow() {
+    final outsideKeys = <(int, String)>[
+      for (final key in _patchImages.keys)
+        if (!_isSerInPatchWindow(key.$1)) key,
+    ];
+    for (final key in outsideKeys) {
+      _disposePatchEntry(_patchImages.remove(key));
+    }
+    _loadingPatchTokens.removeWhere((key, _) => !_isSerInPatchWindow(key.$1));
+  }
+
+  void _enforcePatchLruLimit() {
+    while (_patchImages.length > maxCachedPatchImages) {
+      final oldestKey = _patchImages.keys.first;
+      _disposePatchEntry(_patchImages.remove(oldestKey));
+    }
+  }
+
+  void _evictIfPatchFileChanged(int ser, BubbleRender bubble) {
+    final key = (ser, bubble.bubbleId);
+    final existing = _patchImages[key];
+    if (existing != null && existing.patchFile != bubble.patchFile) {
+      _disposePatchEntry(_patchImages.remove(key));
+      _loadingPatchTokens.remove(key);
+    }
+  }
+
+  String? _currentPatchFileFor(int ser, String bubbleId) {
+    for (final b in controller.page(ser).value.bubbles) {
+      if (b.bubbleId == bubbleId) {
+        return b.patchFile;
+      }
+    }
+    final retained = _retainedBubbles[ser];
+    if (retained != null) {
+      for (final b in retained) {
+        if (b.bubbleId == bubbleId) {
+          return b.patchFile;
+        }
+      }
+    }
+    return null;
+  }
+
+  static void _disposePatchEntry(_CachedPatchImage? entry) {
+    if (entry != null && !entry.image.debugDisposed) {
+      entry.image.dispose();
     }
   }
 
@@ -289,6 +410,7 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
     }
     final snap = controller.snapshot.value;
     _bindVisiblePages(snap.currentSers);
+    _evictPatchImagesOutsideWindow();
 
     if (snap.enabled != _lastEnabled) {
       _lastEnabled = snap.enabled;
@@ -432,6 +554,9 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
     final ordered = List<BubbleRender>.from(state.bubbles)
       ..sort((a, b) => a.order.compareTo(b.order));
     _retainedBubbles[ser] = ordered;
+    for (final bubble in ordered) {
+      _evictIfPatchFileChanged(ser, bubble);
+    }
 
     if (!snapshot.enabled) {
       return;
@@ -501,6 +626,7 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
       list.add(match);
     }
     _retainedBubbles[ser] = list;
+    _evictIfPatchFileChanged(ser, match);
     final key = (ser, bubbleId);
     final prev = _bubbleAnims[key]?.bubble;
     final t = nowMs;
@@ -602,7 +728,9 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
       pic.dispose();
     }
     _pictureCache.clear();
+    _patchImages.values.forEach(_disposePatchEntry);
     _patchImages.clear();
+    _loadingPatchTokens.clear();
     peekOriginal.dispose();
     confirmCheckmark.dispose();
     recentlyCompleted.dispose();
