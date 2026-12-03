@@ -49,6 +49,9 @@ import flutter_downloader
         ErosAdaptiveEnvironmentPlugin.register(with: engineBridge.pluginRegistry.registrar(
             forPlugin: "ErosAdaptiveEnvironment"
         )!)
+        if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ErosTranslateNative") {
+            ErosTranslateNativePlugin.register(with: registrar)
+        }
     }
 
     @objc func step(displaylink: CADisplayLink) {

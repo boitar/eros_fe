@@ -19,6 +19,7 @@
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		A75F47A70F20CE09F24B900B /* LiquidGlassPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3301E49B3D264BF110A738CE /* LiquidGlassPlugin.swift */; };
 		D0A1D2E3F4A5B6C700000001 /* DuoAdaptivePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1D2E3F4A5B6C700000002 /* DuoAdaptivePlugin.swift */; };
+		E1A2B3C4D5E6F70800000001 /* ErosTranslateNativePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A2B3C4D5E6F70800000002 /* ErosTranslateNativePlugin.swift */; };
 		D0A1D2E3F4A5B6C700000003 /* NativeNavigationShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1D2E3F4A5B6C700000004 /* NativeNavigationShell.swift */; };
 		D0A1D2E3F4A5B6C700000011 /* NativeSheetPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1D2E3F4A5B6C700000012 /* NativeSheetPlugin.swift */; };
 		D0A1D2E3F4A5B6C700000013 /* BackgroundDownloadPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1D2E3F4A5B6C700000014 /* BackgroundDownloadPlugin.swift */; };
@@ -102,6 +103,7 @@
 		BAFF47E02AFC7152008C4C27 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		D54F227E16543C455729F0B3 /* HapticsPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HapticsPlugin.swift; sourceTree = "<group>"; };
 		D0A1D2E3F4A5B6C700000002 /* DuoAdaptivePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DuoAdaptivePlugin.swift; sourceTree = "<group>"; };
+		E1A2B3C4D5E6F70800000002 /* ErosTranslateNativePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ErosTranslateNativePlugin.swift; sourceTree = "<group>"; };
 		D0A1D2E3F4A5B6C700000004 /* NativeNavigationShell.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeNavigationShell.swift; sourceTree = "<group>"; };
 		D0A1D2E3F4A5B6C700000012 /* NativeSheetPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeSheetPlugin.swift; sourceTree = "<group>"; };
 		D0A1D2E3F4A5B6C700000014 /* BackgroundDownloadPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BackgroundDownloadPlugin.swift; sourceTree = "<group>"; };
@@ -176,6 +178,7 @@
 				448D1F32CE0B739E2D09223F /* LiquidGlassViews.swift */,
 				3301E49B3D264BF110A738CE /* LiquidGlassPlugin.swift */,
 				D0A1D2E3F4A5B6C700000002 /* DuoAdaptivePlugin.swift */,
+				E1A2B3C4D5E6F70800000002 /* ErosTranslateNativePlugin.swift */,
 				D0A1D2E3F4A5B6C700000004 /* NativeNavigationShell.swift */,
 				D0A1D2E3F4A5B6C700000012 /* NativeSheetPlugin.swift */,
 				D0A1D2E3F4A5B6C700000014 /* BackgroundDownloadPlugin.swift */,
@@ -410,6 +413,7 @@
 				E949856F3923E96AFA508C2F /* LiquidGlassViews.swift in Sources */,
 				A75F47A70F20CE09F24B900B /* LiquidGlassPlugin.swift in Sources */,
 				D0A1D2E3F4A5B6C700000001 /* DuoAdaptivePlugin.swift in Sources */,
+				E1A2B3C4D5E6F70800000001 /* ErosTranslateNativePlugin.swift in Sources */,
 				D0A1D2E3F4A5B6C700000003 /* NativeNavigationShell.swift in Sources */,
 				D0A1D2E3F4A5B6C700000011 /* NativeSheetPlugin.swift in Sources */,
 				D0A1D2E3F4A5B6C700000013 /* BackgroundDownloadPlugin.swift in Sources */,

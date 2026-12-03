@@ -1,0 +1,210 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' show Rect;
+
+import 'package:eros_fe/translate/store/layer_repository.dart';
+import 'package:eros_fe/translate/store/patch_store.dart';
+import 'package:eros_fe/translate/store/secret_store.dart';
+import 'package:eros_fe/translate/store/settings_store.dart';
+import 'package:eros_fe/translate/translate.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _box = Rect.fromLTRB(0.2, 0.2, 0.6, 0.6);
+
+TranslationLayer _sampleLayer({DateTime? updatedAt}) => TranslationLayer(
+  imageKey: 'eh:0123456789',
+  gid: '42',
+  ser: 1,
+  imageWidth: 800,
+  imageHeight: 1200,
+  detectorId: 'ogkalu-rtdetr-v4s-int8',
+  ocrId: 'manga-ocr-onnx-v1',
+  sourceLang: 'ja',
+  bubbles: const [
+    TranslationBubble(
+      id: 'b0',
+      order: 0,
+      kind: BubbleKind.dialogue,
+      textBox: _box,
+      orientation: TextOrientation.vertical,
+      sourceText: 'おはよう',
+    ),
+    TranslationBubble(
+      id: 'b1',
+      order: 1,
+      kind: BubbleKind.narration,
+      textBox: _box,
+      orientation: TextOrientation.horizontal,
+      sourceText: '朝',
+    ),
+  ],
+  updatedAt: updatedAt ?? DateTime.utc(2026, 12, 3),
+);
+
+void main() {
+  test('LayerRepository separates keys, preserves history, rollback and pin protection', () async {
+    final repo = InMemoryLayerRepository();
+    await repo.saveLayer(_sampleLayer());
+
+    const sysKey = 'system:v1:-:zh-Hans';
+    const gooKey = 'google:v1:-:zh-Hans';
+
+    await repo.upsertSourceVersion(
+      'eh:0123456789',
+      resultKey: sysKey,
+      sourceId: 'system',
+      version: TranslationVersion(
+        texts: const {'b0': '早安 v1', 'b1': '早晨 v1'},
+        createdAt: DateTime.utc(2026, 12, 3, 1),
+        ocrRevisions: const {'b0': 0, 'b1': 0},
+      ),
+    );
+    await repo.upsertSourceVersion(
+      'eh:0123456789',
+      resultKey: sysKey,
+      sourceId: 'system',
+      version: TranslationVersion(
+        texts: const {'b0': '早安 v2', 'b1': '早晨 v2'},
+        createdAt: DateTime.utc(2026, 12, 3, 2),
+        ocrRevisions: const {'b0': 0, 'b1': 0},
+      ),
+    );
+    await repo.upsertSourceVersion(
+      'eh:0123456789',
+      resultKey: gooKey,
+      sourceId: 'google',
+      version: TranslationVersion(
+        texts: const {'b0': '谷歌早安', 'b1': '谷歌早晨'},
+        createdAt: DateTime.utc(2026, 12, 3, 3),
+        ocrRevisions: const {'b0': 0, 'b1': 0},
+      ),
+    );
+
+    // Pin b0 with user edit; verify page retranslate/switch does not overwrite it.
+    await repo.pinBubble(
+      'eh:0123456789',
+      const BubblePin(bubbleId: 'b0', editedText: '手动精修早安'),
+    );
+
+    var layer = (await repo.getLayer('eh:0123456789'))!;
+    expect(layer.results[sysKey]!.versions, hasLength(2));
+    expect(layer.results[sysKey]!.current, 1);
+    expect(layer.textFor('b0', gooKey), '手动精修早安');
+    expect(layer.textFor('b1', gooKey), '谷歌早晨');
+    expect(layer.textFor('b1', sysKey), '早晨 v2');
+
+    // Roll back system result to version 0.
+    await repo.selectSourceVersion(
+      'eh:0123456789',
+      resultKey: sysKey,
+      version: 0,
+    );
+    layer = (await repo.getLayer('eh:0123456789'))!;
+    expect(layer.textFor('b1', sysKey), '早晨 v1');
+
+    // Unpin restores b0 to active source.
+    await repo.unpinBubble('eh:0123456789', 'b0');
+    layer = (await repo.getLayer('eh:0123456789'))!;
+    expect(layer.textFor('b0', sysKey), '早安 v1');
+
+    // OCR re-recognition increments ocrRevision.
+    await repo.updateBubbleOcr(
+      'eh:0123456789',
+      bubbleId: 'b0',
+      sourceText: 'おはようございます',
+    );
+    layer = (await repo.getLayer('eh:0123456789'))!;
+    expect(layer.bubbles.first.ocrRevision, 1);
+    expect(layer.bubbles.first.sourceText, 'おはようございます');
+  });
+
+  test(
+    'LayerRepository prunes expired entries according to retention policy',
+    () async {
+      final repo = InMemoryLayerRepository();
+      final now = DateTime.utc(2026, 12, 20);
+      await repo.saveLayer(_sampleLayer(updatedAt: DateTime.utc(2026, 12, 1)));
+      await repo.saveLayer(
+        _sampleLayer(updatedAt: DateTime.utc(2026, 12, 18))
+            .copyWith(imageKey: 'eh:aaaaaaaaaa', gid: '99'),
+      );
+
+      final foreverPruned = await repo.pruneExpired(
+        CacheRetention.forever,
+        now: now,
+      );
+      expect(foreverPruned, isEmpty);
+
+      final d7Pruned = await repo.pruneExpired(CacheRetention.d7, now: now);
+      expect(d7Pruned, ['42']);
+      expect(await repo.getLayer('eh:0123456789'), isNull);
+      expect(await repo.getLayer('eh:aaaaaaaaaa'), isNotNull);
+    },
+  );
+
+  test(
+    'PatchStore writes PNG patches, rejects traversal, tracks bytes and prunes',
+    () async {
+      final tempDir = await Directory.systemTemp.createTemp('patch_store_test');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final store = PatchStore(tempDir.path);
+      final bytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4]);
+      final rel = await store.savePatch(
+        gid: '42',
+        imageKey: 'eh:0123456789',
+        bubbleId: 'b0',
+        pngBytes: bytes,
+      );
+      expect(rel, endsWith('.png'));
+      expect(await store.readPatchBytes(rel), bytes);
+      expect(await store.totalBytes(), bytes.length);
+
+      expect(() => store.resolvePath('../escape.png'), throwsArgumentError);
+
+      final rel2 = await store.savePatch(
+        gid: '42',
+        imageKey: 'eh:0123456789',
+        bubbleId: 'b1',
+        pngBytes: bytes,
+      );
+      await store.pruneGalleryPatches('42', {rel});
+      expect(await store.readPatchBytes(rel), isNotNull);
+      expect(await store.readPatchBytes(rel2), isNull);
+
+      await store.deleteGallery('42');
+      expect(await store.totalBytes(), 0);
+    },
+  );
+
+  test('SecretStore macOS options disable data protection keychain (R3) and redact secrets', () async {
+    expect(SecureSecretStore.macOsOptions.usesDataProtectionKeychain, isFalse);
+
+    final secrets = InMemorySecretStore();
+    const rawKey = 'sk-super-secret-value-12345';
+    await secrets.write('key:custom-1', rawKey);
+    expect(await secrets.read('key:custom-1'), rawKey);
+
+    final settingsStore = InMemorySettingsStore();
+    await settingsStore.save(
+      ImageTranslateSettings(
+        customSources: [
+          TranslateSourceConfig(
+            id: 'custom:1',
+            kind: TranslateSourceKind.openAiCompatible,
+            displayName: 'Test LLM',
+            builtin: false,
+            cost: TranslateCostTier.paid,
+            endpoint: Uri.https('api.example.test', '/v1'),
+            secretRef: 'key:custom-1',
+          ),
+        ],
+      ),
+    );
+    expect(settingsStore.lastSavedJson, isNot(contains(rawKey)));
+    expect(
+      redactSecrets('Auth error for $rawKey on host', [rawKey]),
+      'Auth error for [REDACTED] on host',
+    );
+  });
+}

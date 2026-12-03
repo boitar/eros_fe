@@ -1,0 +1,202 @@
+import 'dart:isolate';
+import 'dart:typed_data';
+import 'dart:ui' show Rect;
+
+import 'package:image/image.dart' as img;
+
+import '../contract/settings.dart';
+import 'chamfer_field.dart';
+import 'contour_typesetter.dart';
+import 'layout_models.dart';
+
+/// Pure-Dart Isolate runner for bubble contour analysis, PNG background patch
+/// synthesis (B5), and contour-aware typesetting.
+///
+/// Only [TransferableTypedData] and plain Map/primitive payloads cross isolate
+/// boundaries; `ui.Image` is never transferred.
+class LayoutIsolateRunner {
+  const LayoutIsolateRunner({this.useIsolate = true});
+
+  final bool useIsolate;
+
+  Future<List<BubbleLayoutOutput>> runPageLayout(PageLayoutInput input) async {
+    if (input.bubbles.isEmpty) {
+      return const [];
+    }
+    if (!useIsolate) {
+      return computePageLayoutSync(input);
+    }
+
+    final encodedTransfer = input.encodedImageBytes == null
+        ? null
+        : TransferableTypedData.fromList([input.encodedImageBytes!]);
+    final payload = <String, Object?>{
+      'imageWidth': input.imageWidth,
+      'imageHeight': input.imageHeight,
+      'fontSizePolicy': input.fontSizePolicy.index,
+      'horizontalPolicy': input.horizontalPolicy.index,
+      'generatePatches': input.generatePatches,
+      'bubbles': [for (final b in input.bubbles) b.toMap()],
+      'imageData': encodedTransfer,
+    };
+
+    final rawResponse = await Isolate.run<Map<String, Object?>>(
+      () => _isolateEntry(payload),
+    );
+    return _decodeResponse(rawResponse);
+  }
+
+  /// Synchronous entry point useful in unit tests and direct calls.
+  static List<BubbleLayoutOutput> computePageLayoutSync(PageLayoutInput input) {
+    if (input.bubbles.isEmpty) {
+      return const [];
+    }
+    const analyzer = BubbleRoiAnalyzer();
+    const typesetter = ContourTypesetter();
+
+    img.Image? decoded;
+    if (input.encodedImageBytes != null &&
+        input.encodedImageBytes!.isNotEmpty) {
+      decoded = img.decodeImage(input.encodedImageBytes!);
+    }
+
+    final imgW = decoded?.width ?? input.imageWidth;
+    final imgH = decoded?.height ?? input.imageHeight;
+
+    final unifiedFontSize = input.fontSizePolicy == FontSizePolicy.unifyPage
+        ? typesetter.computeUnifiedPageFontSize(
+            bubbles: [
+              for (final b in input.bubbles)
+                (
+                  text: b.translatedText,
+                  textBox: b.textBox,
+                  bubbleBox: b.bubbleBox,
+                ),
+            ],
+            imageWidth: imgW,
+            imageHeight: imgH,
+          )
+        : null;
+
+    final outputs = <BubbleLayoutOutput>[];
+    for (final bubble in input.bubbles) {
+      final BubbleContourField field;
+      Uint8List? patchPngBytes;
+      Rect? patchRect;
+
+      if (decoded != null) {
+        final analyzed = analyzer.analyzeAndPatch(
+          sourceImage: decoded,
+          textBox: bubble.textBox,
+          bubbleBox: bubble.bubbleBox,
+          generatePatch: input.generatePatches,
+        );
+        field = analyzed.field;
+        patchPngBytes = analyzed.patchPngBytes;
+        patchRect = patchPngBytes != null ? field.roiNorm : null;
+      } else {
+        field = analyzer.buildSyntheticContour(
+          textBox: bubble.textBox,
+          bubbleBox: bubble.bubbleBox,
+          imageWidth: imgW,
+          imageHeight: imgH,
+        );
+      }
+
+      if (field.falsePositive) {
+        outputs.add(
+          BubbleLayoutOutput(
+            bubbleId: bubble.bubbleId,
+            glyphs: const [],
+            inkArgb: field.inkArgb,
+            usedFontSize: 0,
+            falsePositive: true,
+          ),
+        );
+        continue;
+      }
+
+      final orientation = typesetter.resolveOrientation(
+        bubble.orientation,
+        input.horizontalPolicy,
+      );
+      final layout = typesetter.typeset(
+        text: bubble.translatedText,
+        textBox: bubble.textBox,
+        bubbleBox: bubble.bubbleBox,
+        field: field,
+        orientation: orientation,
+        imageWidth: imgW,
+        imageHeight: imgH,
+        baseFontSizeOverride: unifiedFontSize,
+      );
+
+      outputs.add(
+        BubbleLayoutOutput(
+          bubbleId: bubble.bubbleId,
+          glyphs: layout.glyphs,
+          inkArgb: field.inkArgb,
+          usedFontSize: layout.usedFontSize,
+          patchPngBytes: patchPngBytes,
+          patchRect: patchRect,
+          overflowFallback: layout.overflowFallback,
+        ),
+      );
+    }
+
+    return outputs;
+  }
+
+  static Map<String, Object?> _isolateEntry(Map<String, Object?> payload) {
+    final transfer = payload['imageData'] as TransferableTypedData?;
+    final bytes = transfer?.materialize().asUint8List();
+    final rawBubbles = payload['bubbles'] as List<Object?>;
+    final bubbles = [
+      for (final item in rawBubbles)
+        BubbleLayoutInput.fromMap(item as Map<String, Object?>),
+    ];
+
+    final input = PageLayoutInput(
+      imageWidth: payload['imageWidth'] as int,
+      imageHeight: payload['imageHeight'] as int,
+      bubbles: bubbles,
+      encodedImageBytes: bytes,
+      fontSizePolicy: FontSizePolicy.values[payload['fontSizePolicy'] as int],
+      horizontalPolicy:
+          HorizontalTextPolicy.values[payload['horizontalPolicy'] as int],
+      generatePatches: payload['generatePatches'] as bool,
+    );
+
+    final outputs = computePageLayoutSync(input);
+    final metas = <Map<String, Object?>>[];
+    final patches = <TransferableTypedData?>[];
+    for (final out in outputs) {
+      metas.add(out.toMetaMap());
+      patches.add(
+        out.patchPngBytes == null
+            ? null
+            : TransferableTypedData.fromList([out.patchPngBytes!]),
+      );
+    }
+    return {'metas': metas, 'patches': patches};
+  }
+
+  static List<BubbleLayoutOutput> _decodeResponse(
+    Map<String, Object?> response,
+  ) {
+    final metas = response['metas'] as List<Object?>;
+    final patches = response['patches'] as List<Object?>;
+    final result = <BubbleLayoutOutput>[];
+    for (var i = 0; i < metas.length; i++) {
+      final patchTransfer = patches[i] as TransferableTypedData?;
+      final patchBytes = patchTransfer?.materialize().asUint8List();
+      result.add(
+        BubbleLayoutOutput.fromMap(
+          metas[i] as Map<String, Object?>,
+          patchBytes: patchBytes,
+        ),
+      );
+    }
+    return result;
+  }
+}

@@ -1,0 +1,1274 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+
+import '../contract/engine_ports.dart';
+import '../contract/models.dart';
+import '../contract/reader_translate_controller.dart';
+import '../contract/settings.dart';
+import '../contract/source.dart';
+import '../providers/cancel_token_impl.dart';
+import '../providers/provider_registry.dart';
+import '../scheduler/reading_pace.dart';
+import '../scheduler/translate_scheduler.dart';
+import '../store/layer_repository.dart';
+import '../store/patch_store.dart';
+
+/// Production implementation of [ReaderTranslateController].
+class ReaderTranslateControllerImpl extends ReaderTranslateController {
+  ReaderTranslateControllerImpl({
+    required this.session,
+    required this.settingsListenable,
+    required this.updateSettings,
+    required this.modelStateListenable,
+    required this.registry,
+    required this.repository,
+    required this.patchStore,
+    required this.scheduler,
+    required this.deviceCondition,
+    required this.shouldShowButton,
+    required this.modelExpectedBytes,
+    this.requireModelsReadyOnDevice = true,
+    ReadingPace? pace,
+  }) : _pace = pace ?? ReadingPace(),
+       _patchCache = PatchImageLruCache(store: patchStore) {
+    final initialSers = session.images.fileCount == 0
+        ? const <int>[]
+        : List<int>.unmodifiable(session.images.groupOf(1));
+    final providers = registry.orderedProviders(_settings);
+    final defaultSourceId = providers.isEmpty
+        ? 'google'
+        : providers.first.config.id;
+
+    _snapshot = ValueNotifier(
+      ReaderTranslateSnapshot(
+        available: shouldShowButton,
+        enabled: false,
+        activeSourceId: defaultSourceId,
+        currentSers: initialSers,
+        currentProgress: 0,
+        sources: _buildSourceEntries(
+          providers,
+          null,
+          activeIdOverride: defaultSourceId,
+          currentSersOverride: initialSers,
+        ),
+        modelState: modelStateListenable.value,
+      ),
+    );
+
+    settingsListenable.addListener(_onSettingsChanged);
+    modelStateListenable.addListener(_onModelStateChanged);
+    _conditionSub = deviceCondition.changes.listen(_onDeviceConditionChanged);
+    unawaited(_initializeOpenState());
+  }
+
+  final ReaderTranslateSession session;
+  final ValueListenable<ImageTranslateSettings> settingsListenable;
+  final Future<void> Function(
+    ImageTranslateSettings Function(ImageTranslateSettings),
+  )
+  updateSettings;
+  final ValueListenable<ModelDownloadState> modelStateListenable;
+  final ProviderRegistry registry;
+  final LayerRepository repository;
+  final PatchStore patchStore;
+  final TranslateScheduler scheduler;
+  final DeviceConditionProbe deviceCondition;
+  final bool shouldShowButton;
+  final int modelExpectedBytes;
+  final bool requireModelsReadyOnDevice;
+
+  final ReadingPace _pace;
+  final PatchImageLruCache _patchCache;
+  final Map<int, ValueNotifier<PageTranslateState>> _pages = {};
+  final Map<int, ImageKey> _serToImageKey = {};
+  final Map<int, Future<void>> _inFlightPages = {};
+  final Set<int> _readSers = {};
+  final StreamController<ReaderTranslateEvent> _events =
+      StreamController<ReaderTranslateEvent>.broadcast();
+
+  late final ValueNotifier<ReaderTranslateSnapshot> _snapshot;
+  StreamSubscription<DeviceCondition>? _conditionSub;
+  bool _foreground = true;
+  bool _disposed = false;
+  int _generation = 0;
+
+  ImageTranslateSettings get _settings => settingsListenable.value;
+
+  String get _sourceLang =>
+      TranslateScheduler.normalizeGalleryLanguage(session.galleryLanguage);
+
+  @override
+  ValueListenable<ReaderTranslateSnapshot> get snapshot => _snapshot;
+
+  @override
+  ValueNotifier<PageTranslateState> page(int ser) => _pages.putIfAbsent(
+    ser,
+    () => ValueNotifier(
+      PageTranslateState(ser: ser, phase: PageTranslatePhase.idle),
+    ),
+  );
+
+  @override
+  Stream<ReaderTranslateEvent> get events => _events.stream;
+
+  @override
+  int get requiredPreloadCount {
+    final snap = _snapshot.value;
+    if (!snap.enabled) {
+      return 0;
+    }
+    final provider = registry.findById(snap.activeSourceId, _settings);
+    final isOffline = provider?.config.cost == TranslateCostTier.offline;
+    final k = _pace.effectiveWindow(
+      policy: _settings.prefetch,
+      condition: deviceCondition.current,
+      pauseOnLowPower: _settings.pauseOnLowPower,
+      wifiOnly: _settings.wifiOnly,
+      isOfflineSource: isOffline,
+      foreground: _foreground,
+    );
+    final groupSize = math.max(1, snap.currentSers.length);
+    return (k + 1) * groupSize;
+  }
+
+  Future<void> _initializeOpenState() async {
+    final pref = await repository.getGalleryPref(session.gid);
+    if (_disposed) {
+      return;
+    }
+    final providers = registry.orderedProviders(_settings);
+    var activeId = _snapshot.value.activeSourceId;
+    if (pref?.sourceId != null &&
+        providers.any((p) => p.config.id == pref!.sourceId)) {
+      activeId = pref!.sourceId!;
+    }
+
+    var shouldEnable = false;
+    final activeProvider = registry.findById(activeId, _settings);
+    switch (_settings.onOpen) {
+      case OpenGalleryBehavior.rememberPerGallery:
+        shouldEnable =
+            (pref?.enabled ?? false) &&
+            (activeProvider?.config.autoAllowed ?? false);
+      case OpenGalleryBehavior.alwaysOriginal:
+        shouldEnable = false;
+      case OpenGalleryBehavior.autoWhenNotChinese:
+        final notChinese = !_isChineseLanguage(session.galleryLanguage);
+        shouldEnable =
+            notChinese && (activeProvider?.config.autoAllowed ?? false);
+    }
+
+    _updateSnapshot(
+      activeSourceId: activeId,
+      sources: _buildSourceEntries(providers, null),
+    );
+
+    if (shouldEnable) {
+      await setEnabled(true, sourceId: activeId);
+    } else if (_snapshot.value.currentSers.isNotEmpty) {
+      unawaited(_refreshSourceStatusesForCurrentPage());
+    }
+  }
+
+  @override
+  Future<void> toggle() => setEnabled(!_snapshot.value.enabled);
+
+  @override
+  Future<void> setEnabled(bool on, {String? sourceId}) async {
+    if (_disposed) {
+      return;
+    }
+    final old = _snapshot.value;
+    final nextSourceId = sourceId ?? old.activeSourceId;
+    final sourceChanged = nextSourceId != old.activeSourceId;
+    final enabledChanged = on != old.enabled;
+
+    ReaderTranslateNotice? notice = old.notice;
+    if (on) {
+      if (_settings.recognition == RecognitionMode.onDevice &&
+          requireModelsReadyOnDevice &&
+          modelStateListenable.value.phase != ModelPhase.ready) {
+        notice = ModelDownloadRequired(modelExpectedBytes);
+      } else if (!_settings.longPressDiscovered && notice == null) {
+        notice = const FirstUseLongPressHint();
+      }
+    } else {
+      // Turning off cancels queued (not-started) prefetch tasks.
+      scheduler.lanes.cancelQueuedWhere(_isReaderTag);
+    }
+
+    _updateSnapshot(
+      enabled: on,
+      activeSourceId: nextSourceId,
+      notice: notice,
+      clearNotice: !on && old.notice is FirstUseLongPressHint,
+    );
+
+    await repository.saveGalleryPref(
+      GalleryTranslatePref(
+        gid: session.gid,
+        enabled: on,
+        sourceId: nextSourceId,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+
+    if (sourceChanged) {
+      _emit(SourceSwitched(old.activeSourceId, nextSourceId));
+    }
+    if (enabledChanged) {
+      _emit(TranslateToggled(on));
+    }
+
+    if (on) {
+      _scheduleCurrentAndPrefetch(jump: false);
+    }
+  }
+
+  @override
+  Future<void> switchSource(String sourceId) async {
+    if (_disposed) {
+      return;
+    }
+    final old = _snapshot.value;
+    if (old.activeSourceId == sourceId) {
+      return;
+    }
+    final provider = registry.findById(sourceId, _settings);
+    if (provider == null) {
+      return;
+    }
+
+    // Cancel queued prefetch tasks for the previous source.
+    scheduler.lanes.cancelQueuedWhere(_isPrefetchTag);
+
+    _updateSnapshot(
+      activeSourceId: sourceId,
+      clearNotice:
+          old.notice is SuggestSwitchSource ||
+          old.notice is ConfirmPaidBulkRetranslate,
+    );
+
+    await repository.saveGalleryPref(
+      GalleryTranslatePref(
+        gid: session.gid,
+        enabled: old.enabled,
+        sourceId: sourceId,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+
+    _emit(SourceSwitched(old.activeSourceId, sourceId));
+
+    // NOTE: Already-read pages are NOT eagerly re-translated when switching
+    // source. Only currently visible pages (and future pages as visited) load
+    // the new source; revisited pages immediately show their previous cached
+    // result while refreshing in the background.
+    if (_snapshot.value.enabled) {
+      for (final ser in _snapshot.value.currentSers) {
+        unawaited(
+          _translatePageInternal(
+            ser,
+            priority: TranslateScheduler.priorityVisible,
+            isPrefetch: false,
+            allowCachedFallback: true,
+          ),
+        );
+      }
+      _schedulePrefetch();
+    } else {
+      await _refreshSourceStatusesForCurrentPage();
+    }
+  }
+
+  @override
+  Future<void> retranslatePage(int ser) async {
+    if (_disposed) {
+      return;
+    }
+    await _translatePageInternal(
+      ser,
+      priority: TranslateScheduler.priorityVisible,
+      isPrefetch: false,
+      forceRetranslate: true,
+      allowCachedFallback: false,
+    );
+  }
+
+  @override
+  Future<void> retranslateGallery({bool confirmed = false}) async {
+    if (_disposed) {
+      return;
+    }
+    final snap = _snapshot.value;
+    final provider = registry.findById(snap.activeSourceId, _settings);
+    if (provider == null) {
+      return;
+    }
+
+    if (provider.config.cost == TranslateCostTier.paid && !confirmed) {
+      final estimate = await _estimateGalleryCostCny(provider);
+      _updateSnapshot(notice: ConfirmPaidBulkRetranslate(estimate));
+      return;
+    }
+
+    if (snap.notice is ConfirmPaidBulkRetranslate) {
+      _updateSnapshot(clearNotice: true);
+    }
+
+    final total = session.images.fileCount;
+    final currentSet = snap.currentSers.toSet();
+    for (final ser in snap.currentSers) {
+      unawaited(
+        _translatePageInternal(
+          ser,
+          priority: TranslateScheduler.priorityVisible,
+          isPrefetch: false,
+          forceRetranslate: true,
+        ),
+      );
+    }
+    for (var ser = 1; ser <= total; ser++) {
+      if (currentSet.contains(ser)) {
+        continue;
+      }
+      unawaited(
+        _translatePageInternal(
+          ser,
+          priority: TranslateScheduler.priorityPrefetchBase + ser,
+          isPrefetch: true,
+          forceRetranslate: true,
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> retranslateBubble(
+    int ser,
+    String bubbleId, {
+    String? sourceId,
+  }) async {
+    if (_disposed) {
+      return;
+    }
+    final layer = await _loadLayerForSer(ser);
+    if (layer == null) {
+      return;
+    }
+    final targetSourceId = sourceId ?? _snapshot.value.activeSourceId;
+    final provider = registry.findById(targetSourceId, _settings);
+    if (provider == null) {
+      return;
+    }
+    final targetLang = _settings.targetLang;
+    final resultKey = provider.resultKeyFor(targetLang);
+
+    try {
+      var updated = await scheduler.translateLayer(
+        layer: layer,
+        provider: provider,
+        targetLang: targetLang,
+        priority: TranslateScheduler.priorityVisible,
+        tag: _visibleTag(ser),
+        forceRetranslate: true,
+        onlyBubbleIds: [bubbleId],
+      );
+      final newResult = updated.results[resultKey];
+      if (sourceId != null &&
+          sourceId != _snapshot.value.activeSourceId &&
+          newResult != null) {
+        updated =
+            await repository.pinBubble(
+              updated.imageKey,
+              BubblePin(
+                bubbleId: bubbleId,
+                resultKey: resultKey,
+                version: newResult.current,
+              ),
+            ) ??
+            updated;
+      }
+      await _rerenderAndPublish(ser, updated);
+    } on TranslateFailure catch (failure) {
+      _handleProviderFailure(ser, provider.config.id, failure);
+    }
+  }
+
+  @override
+  Future<void> rerecognizeBubble(int ser, String bubbleId) async {
+    if (_disposed) {
+      return;
+    }
+    final layer = await _loadLayerForSer(ser);
+    final imageRef = await session.images.resolve(ser);
+    if (layer == null || imageRef == null) {
+      return;
+    }
+    final updated = await scheduler.rerecognizeSingleBubble(
+      layer: layer,
+      bubbleId: bubbleId,
+      imageRef: imageRef,
+      tag: _visibleTag(ser),
+    );
+    if (updated == null) {
+      return;
+    }
+    await retranslateBubble(ser, bubbleId);
+  }
+
+  @override
+  Future<void> editBubble(int ser, String bubbleId, String text) async {
+    if (_disposed) {
+      return;
+    }
+    final layer = await _loadLayerForSer(ser);
+    if (layer == null) {
+      return;
+    }
+    final updated = await repository.pinBubble(
+      layer.imageKey,
+      BubblePin(bubbleId: bubbleId, editedText: text),
+    );
+    if (updated != null) {
+      await _rerenderAndPublish(ser, updated);
+    }
+  }
+
+  @override
+  Future<void> restoreBubble(int ser, String bubbleId) async {
+    if (_disposed) {
+      return;
+    }
+    final layer = await _loadLayerForSer(ser);
+    if (layer == null) {
+      return;
+    }
+    final updated = await repository.unpinBubble(layer.imageKey, bubbleId);
+    if (updated != null) {
+      await _rerenderAndPublish(ser, updated);
+    }
+  }
+
+  @override
+  Future<void> selectVersion(int ser, String bubbleId, int version) async {
+    if (_disposed) {
+      return;
+    }
+    final layer = await _loadLayerForSer(ser);
+    if (layer == null) {
+      return;
+    }
+    final provider = registry.findById(
+      _snapshot.value.activeSourceId,
+      _settings,
+    );
+    if (provider == null) {
+      return;
+    }
+    final resultKey = provider.resultKeyFor(_settings.targetLang);
+    final existingPin = layer.pins[bubbleId];
+    final targetKey = existingPin?.resultKey ?? resultKey;
+    final sourceResult = layer.results[targetKey];
+    if (sourceResult == null ||
+        version < 0 ||
+        version >= sourceResult.versions.length) {
+      return;
+    }
+    final updated = await repository.pinBubble(
+      layer.imageKey,
+      BubblePin(bubbleId: bubbleId, resultKey: targetKey, version: version),
+    );
+    if (updated != null) {
+      await _rerenderAndPublish(ser, updated);
+    }
+  }
+
+  @override
+  BubbleHit? hitTest(int ser, ui.Offset normalizedPoint) {
+    if (!_snapshot.value.enabled) {
+      return null;
+    }
+    final state = page(ser).value;
+    for (final bubble in state.bubbles.reversed) {
+      if (bubble.textBox.contains(normalizedPoint)) {
+        return BubbleHit(ser, bubble, bubble.textBox);
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<ui.Image?> patchImage(int ser, String bubbleId) async {
+    if (_disposed) {
+      return null;
+    }
+    final bubble = page(ser).value.bubbles
+        .where((b) => b.bubbleId == bubbleId)
+        .firstOrNull;
+    final patchFile = bubble?.patchFile;
+    if (patchFile == null || patchFile.isEmpty) {
+      return null;
+    }
+    return _patchCache.getOrLoad(ser, patchFile);
+  }
+
+  @override
+  void onVisibleGroupChanged(List<int> sers, {required bool jump}) {
+    if (_disposed) {
+      return;
+    }
+    final nextGroup = List<int>.unmodifiable(sers);
+    final prevSers = _snapshot.value.currentSers;
+    if (prevSers.isNotEmpty && nextGroup.isNotEmpty) {
+      _pace.recordTurn(fromSer: prevSers.first, toSer: nextGroup.first);
+    }
+    _readSers.addAll(nextGroup);
+    _updateSnapshot(currentSers: nextGroup);
+    _retainNearbyPatchImages(nextGroup);
+
+    if (jump) {
+      _generation++;
+      // Cancel all queued (not-started) prefetch tasks; running tasks complete
+      // and write their results into cache.
+      scheduler.lanes.cancelQueuedWhere(_isPrefetchTag);
+    }
+
+    if (_snapshot.value.enabled) {
+      _scheduleCurrentAndPrefetch(jump: jump);
+    } else {
+      unawaited(_refreshSourceStatusesForCurrentPage());
+    }
+  }
+
+  @override
+  void onForeground(bool foreground) {
+    if (_disposed || _foreground == foreground) {
+      return;
+    }
+    _foreground = foreground;
+    if (!foreground) {
+      scheduler.lanes.cancelQueuedWhere(_isPrefetchTag);
+    } else if (_snapshot.value.enabled) {
+      _schedulePrefetch();
+    }
+  }
+
+  @override
+  void dismissNotice(String id) {
+    if (_disposed) {
+      return;
+    }
+    if (_snapshot.value.notice?.id == id) {
+      _updateSnapshot(clearNotice: true);
+    }
+  }
+
+  @override
+  void markLongPressDiscovered() {
+    if (_disposed) {
+      return;
+    }
+    if (_snapshot.value.notice is FirstUseLongPressHint) {
+      _updateSnapshot(clearNotice: true);
+    }
+    if (!_settings.longPressDiscovered) {
+      unawaited(
+        updateSettings((old) => old.copyWith(longPressDiscovered: true)),
+      );
+    }
+  }
+
+  @override
+  Future<void> dispose() async {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
+    scheduler.lanes.cancelQueuedWhere(_isReaderTag);
+    settingsListenable.removeListener(_onSettingsChanged);
+    modelStateListenable.removeListener(_onModelStateChanged);
+    await _conditionSub?.cancel();
+    _patchCache.clear();
+    for (final notifier in _pages.values) {
+      notifier.dispose();
+    }
+    _pages.clear();
+    _snapshot.dispose();
+    await _events.close();
+  }
+
+  void _scheduleCurrentAndPrefetch({required bool jump}) {
+    final group = _snapshot.value.currentSers;
+    // All pages in the visible group (including both pages on iPad spread)
+    // share top priority 0.
+    for (final ser in group) {
+      final isRevisit = _readSers.contains(ser);
+      unawaited(
+        _translatePageInternal(
+          ser,
+          priority: TranslateScheduler.priorityVisible,
+          isPrefetch: false,
+          allowCachedFallback: isRevisit || !jump,
+        ),
+      );
+    }
+    _schedulePrefetch();
+  }
+
+  void _schedulePrefetch() {
+    if (_disposed || !_snapshot.value.enabled || !_foreground) {
+      return;
+    }
+    final group = _snapshot.value.currentSers;
+    if (group.isEmpty) {
+      return;
+    }
+    final provider = registry.findById(
+      _snapshot.value.activeSourceId,
+      _settings,
+    );
+    if (provider == null) {
+      return;
+    }
+    // Never auto-prefetch using a paid source!
+    if (!provider.config.autoAllowed) {
+      return;
+    }
+
+    final k = _pace.effectiveWindow(
+      policy: _settings.prefetch,
+      condition: deviceCondition.current,
+      pauseOnLowPower: _settings.pauseOnLowPower,
+      wifiOnly: _settings.wifiOnly,
+      isOfflineSource: provider.config.cost == TranslateCostTier.offline,
+      foreground: _foreground,
+    );
+    if (k <= 0) {
+      return;
+    }
+
+    final fileCount = session.images.fileCount;
+    final dir = _pace.direction;
+    var anchor = dir >= 0 ? group.reduce(math.max) : group.reduce(math.min);
+    final scheduled = group.toSet();
+
+    for (var step = 1; step <= k; step++) {
+      final nextSeed = anchor + dir;
+      if (nextSeed < 1 || nextSeed > fileCount) {
+        break;
+      }
+      final nextGroup = session.images.groupOf(nextSeed);
+      for (final ser in nextGroup) {
+        if (ser < 1 || ser > fileCount || !scheduled.add(ser)) {
+          continue;
+        }
+        unawaited(
+          _translatePageInternal(
+            ser,
+            priority: TranslateScheduler.priorityPrefetchBase + step,
+            isPrefetch: true,
+            allowCachedFallback: false,
+          ),
+        );
+      }
+      anchor = dir >= 0
+          ? nextGroup.reduce(math.max)
+          : nextGroup.reduce(math.min);
+    }
+  }
+
+  Future<void> _translatePageInternal(
+    int ser, {
+    required int priority,
+    required bool isPrefetch,
+    bool forceRetranslate = false,
+    bool allowCachedFallback = true,
+  }) async {
+    if (_disposed || ser < 1 || ser > session.images.fileCount) {
+      return;
+    }
+    final existingFlight = _inFlightPages[ser];
+    if (existingFlight != null && !forceRetranslate) {
+      return existingFlight;
+    }
+    final future = _runPagePipeline(
+      ser,
+      priority: priority,
+      isPrefetch: isPrefetch,
+      forceRetranslate: forceRetranslate,
+      allowCachedFallback: allowCachedFallback,
+    );
+    _inFlightPages[ser] = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_inFlightPages[ser], future)) {
+        _inFlightPages.remove(ser);
+      }
+    }
+  }
+
+  Future<void> _runPagePipeline(
+    int ser, {
+    required int priority,
+    required bool isPrefetch,
+    required bool forceRetranslate,
+    required bool allowCachedFallback,
+  }) async {
+    final gen = _generation;
+    final activeSourceId = _snapshot.value.activeSourceId;
+    final provider = registry.findById(activeSourceId, _settings);
+    if (provider == null) {
+      return;
+    }
+
+    // Respect Wi-Fi-only policy for online providers.
+    if (_settings.wifiOnly &&
+        !deviceCondition.current.wifi &&
+        provider.config.cost != TranslateCostTier.offline) {
+      return;
+    }
+
+    final targetLang = _settings.targetLang;
+    final targetResultKey = provider.resultKeyFor(targetLang);
+    final tag = isPrefetch ? _prefetchTag(ser) : _visibleTag(ser);
+    final cancel = SimpleCancelToken();
+
+    try {
+      final imageRef = await session.images.resolve(ser, cancel: cancel);
+      if (_disposed || imageRef == null) {
+        return;
+      }
+      _serToImageKey[ser] = imageRef.imageKey;
+
+      // Fast path: check cached layer first.
+      final cachedLayer = await repository.getLayer(imageRef.imageKey);
+      if (cachedLayer != null && !forceRetranslate) {
+        if (cachedLayer.results.containsKey(targetResultKey)) {
+          final rendered = await scheduler.renderLayer(
+            layer: cachedLayer,
+            resultKey: targetResultKey,
+            settings: _settings,
+            priority: priority,
+            tag: tag,
+            loadBytesIfNeeded: imageRef.loadBytes,
+          );
+          if (_disposed) {
+            return;
+          }
+          _setPageState(
+            ser,
+            PageTranslateState(
+              ser: ser,
+              phase: PageTranslatePhase.ready,
+              progress: 1.0,
+              resultKey: targetResultKey,
+              fromCache: true,
+              bubbles: rendered.renders,
+              detectedBoxes: [
+                for (final b in rendered.layer.bubbles) b.textBox,
+              ],
+              revision: page(ser).value.revision + 1,
+            ),
+          );
+          _emit(PageRevealed(ser, animate: false));
+          await _refreshSourceStatusesForCurrentPage();
+          return;
+        }
+
+        // Source-switch revisit path: immediately display any prior cached
+        // source result, then translate the new source in the background.
+        if (allowCachedFallback && cachedLayer.results.isNotEmpty) {
+          final fallbackKey = cachedLayer.results.keys.last;
+          final fallbackRendered = await scheduler.renderLayer(
+            layer: cachedLayer,
+            resultKey: fallbackKey,
+            settings: _settings,
+            priority: priority,
+            tag: tag,
+            loadBytesIfNeeded: imageRef.loadBytes,
+          );
+          if (!_disposed) {
+            _setPageState(
+              ser,
+              PageTranslateState(
+                ser: ser,
+                phase: PageTranslatePhase.translating,
+                progress: 0.6,
+                resultKey: fallbackKey,
+                showingFallbackSource: true,
+                fromCache: true,
+                bubbles: fallbackRendered.renders,
+                detectedBoxes: [
+                  for (final b in fallbackRendered.layer.bubbles) b.textBox,
+                ],
+                revision: page(ser).value.revision + 1,
+              ),
+            );
+          }
+        }
+      }
+
+      if (!_disposed && page(ser).value.bubbles.isEmpty) {
+        _setPageState(
+          ser,
+          PageTranslateState(
+            ser: ser,
+            phase: PageTranslatePhase.detecting,
+            progress: 0.1,
+            revision: page(ser).value.revision + 1,
+          ),
+        );
+      }
+
+      final detected = await scheduler.ensureDetectedLayer(
+        gid: session.gid,
+        imageRef: imageRef,
+        sourceLang: _sourceLang,
+        priority: priority,
+        tag: tag,
+        cancel: cancel,
+        onStage:
+            (
+              phase, {
+              progress = 0,
+              detectedBoxes,
+              partialBubbles,
+              revealedBubbleId,
+            }) {
+              if (_disposed) {
+                return;
+              }
+              final prev = page(ser).value;
+              _setPageState(
+                ser,
+                PageTranslateState(
+                  ser: ser,
+                  phase: phase,
+                  progress: progress,
+                  resultKey: prev.resultKey,
+                  showingFallbackSource: prev.showingFallbackSource,
+                  fromCache: prev.fromCache,
+                  bubbles: prev.bubbles,
+                  detectedBoxes: detectedBoxes ?? prev.detectedBoxes,
+                  revision: prev.revision + 1,
+                ),
+              );
+            },
+      );
+
+      if (_disposed) {
+        return;
+      }
+
+      final prevContext = await _previousPageContext(ser);
+      final translatedLayer = await scheduler.translateLayer(
+        layer: detected.layer,
+        provider: provider,
+        targetLang: targetLang,
+        priority: allowCachedFallback && cachedLayer != null
+            ? TranslateScheduler.priorityRevisitRefresh
+            : priority,
+        tag: tag,
+        forceRetranslate: forceRetranslate,
+        context: prevContext,
+        cancel: cancel,
+        onChunk: (bubbleId, _, progress) {
+          if (_disposed) {
+            return;
+          }
+          final prev = page(ser).value;
+          _setPageState(
+            ser,
+            PageTranslateState(
+              ser: ser,
+              phase: PageTranslatePhase.translating,
+              progress: progress,
+              resultKey: prev.resultKey,
+              showingFallbackSource: prev.showingFallbackSource,
+              fromCache: prev.fromCache,
+              bubbles: prev.bubbles,
+              detectedBoxes: prev.detectedBoxes,
+              revision: prev.revision + 1,
+            ),
+          );
+          _emit(BubbleRevealed(ser, bubbleId));
+        },
+      );
+
+      if (_disposed) {
+        return;
+      }
+
+      final rendered = await scheduler.renderLayer(
+        layer: translatedLayer,
+        resultKey: targetResultKey,
+        settings: _settings,
+        priority: priority,
+        tag: tag,
+        imageBytes: detected.imageBytes,
+        loadBytesIfNeeded: imageRef.loadBytes,
+      );
+
+      if (_disposed) {
+        return;
+      }
+
+      // Always publish if still targeting this source (even if user jumped away,
+      // the layer is already cached in LayerRepository!).
+      if (gen == _generation || _snapshot.value.currentSers.contains(ser)) {
+        _setPageState(
+          ser,
+          PageTranslateState(
+            ser: ser,
+            phase: PageTranslatePhase.ready,
+            progress: 1.0,
+            resultKey: targetResultKey,
+            showingFallbackSource: false,
+            fromCache: false,
+            bubbles: rendered.renders,
+            detectedBoxes: [for (final b in rendered.layer.bubbles) b.textBox],
+            revision: page(ser).value.revision + 1,
+          ),
+        );
+        _emit(PageRevealed(ser, animate: !isPrefetch));
+        await _refreshSourceStatusesForCurrentPage();
+      }
+    } on TranslateCancelled {
+      // Expected on jump or toggle-off; leave cached/idle state intact.
+    } on TranslateFailure catch (failure) {
+      if (!_disposed) {
+        _handleProviderFailure(ser, activeSourceId, failure);
+      }
+    } catch (error) {
+      if (!_disposed) {
+        _handleProviderFailure(
+          ser,
+          activeSourceId,
+          SourceUnavailable(error.toString()),
+        );
+      }
+    }
+  }
+
+  void _handleProviderFailure(
+    int ser,
+    String failedSourceId,
+    TranslateFailure failure,
+  ) {
+    final prev = page(ser).value;
+    _setPageState(
+      ser,
+      PageTranslateState(
+        ser: ser,
+        phase: prev.bubbles.isNotEmpty
+            ? PageTranslatePhase.ready
+            : PageTranslatePhase.failed,
+        progress: prev.bubbles.isNotEmpty ? 1.0 : 0.0,
+        resultKey: prev.resultKey,
+        showingFallbackSource: prev.showingFallbackSource,
+        fromCache: prev.fromCache,
+        bubbles: prev.bubbles,
+        detectedBoxes: prev.detectedBoxes,
+        failure: failure,
+        revision: prev.revision + 1,
+      ),
+    );
+
+    if (failure is LanguagePackMissing) {
+      _updateSnapshot(notice: LanguagePackRequired(failure.from, failure.to));
+      return;
+    }
+
+    if (failure is SourceUnavailable &&
+        failure.reason.contains('ONNX Runtime')) {
+      // Never silently upload images to cloud OCR; surface suggestion notice.
+      _updateSnapshot(notice: const CloudRecognitionSuggested());
+      return;
+    }
+
+    if (failure is RateLimited ||
+        failure is NetworkFailed ||
+        failure is SourceUnavailable) {
+      final fallback = registry.suggestFreeFallback(
+        failedId: failedSourceId,
+        settings: _settings,
+      );
+      if (fallback == null) {
+        return;
+      }
+      if (_settings.onSourceError == SourceErrorPolicy.autoNextFree &&
+          fallback.config.autoAllowed) {
+        unawaited(switchSource(fallback.config.id));
+      } else {
+        _updateSnapshot(
+          notice: SuggestSwitchSource(failedSourceId, fallback.config.id),
+        );
+      }
+    }
+  }
+
+  Future<void> _rerenderAndPublish(int ser, TranslationLayer layer) async {
+    final provider = registry.findById(
+      _snapshot.value.activeSourceId,
+      _settings,
+    );
+    if (provider == null) {
+      return;
+    }
+    final resultKey = provider.resultKeyFor(_settings.targetLang);
+    final rendered = await scheduler.renderLayer(
+      layer: layer,
+      resultKey: resultKey,
+      settings: _settings,
+      priority: TranslateScheduler.priorityVisible,
+      tag: _visibleTag(ser),
+    );
+    if (_disposed) {
+      return;
+    }
+    _setPageState(
+      ser,
+      PageTranslateState(
+        ser: ser,
+        phase: PageTranslatePhase.ready,
+        progress: 1.0,
+        resultKey: resultKey,
+        bubbles: rendered.renders,
+        detectedBoxes: [for (final b in rendered.layer.bubbles) b.textBox],
+        revision: page(ser).value.revision + 1,
+      ),
+    );
+    await _refreshSourceStatusesForCurrentPage();
+  }
+
+  Future<TranslationLayer?> _loadLayerForSer(int ser) async {
+    final cachedKey = _serToImageKey[ser];
+    if (cachedKey != null) {
+      return repository.getLayer(cachedKey);
+    }
+    final imageRef = await session.images.resolve(ser);
+    if (imageRef == null) {
+      return null;
+    }
+    _serToImageKey[ser] = imageRef.imageKey;
+    return repository.getLayer(imageRef.imageKey);
+  }
+
+  Future<List<String>> _previousPageContext(int ser) async {
+    if (ser <= 1) {
+      return const [];
+    }
+    final prevLayer = await _loadLayerForSer(ser - 1);
+    if (prevLayer == null) {
+      return const [];
+    }
+    return prevLayer.bubbles.take(4).map((b) => b.sourceText).toList();
+  }
+
+  Future<double?> _estimateGalleryCostCny(TranslateProvider provider) async {
+    final sampleReq = TranslatePageRequest(
+      gid: session.gid,
+      ser: 1,
+      from: _sourceLang,
+      to: _settings.targetLang,
+      segments: const [
+        SourceSegment('b0', 'サンプルテキストです。漫画のセリフ。', BubbleKind.dialogue),
+        SourceSegment('b1', '次のコマのセリフです。', BubbleKind.dialogue),
+        SourceSegment('b2', 'ナレーションの説明文です。', BubbleKind.narration),
+      ],
+    );
+    final perPage = await provider.estimateCostCny(sampleReq);
+    if (perPage == null) {
+      return null;
+    }
+    return perPage * math.max(1, session.images.fileCount);
+  }
+
+  void _retainNearbyPatchImages(List<int> currentGroup) {
+    if (currentGroup.isEmpty) {
+      return;
+    }
+    final retained = <int>{...currentGroup};
+    final minSer = currentGroup.reduce(math.min);
+    final maxSer = currentGroup.reduce(math.max);
+    if (minSer > 1) {
+      retained.addAll(session.images.groupOf(minSer - 1));
+    }
+    if (maxSer < session.images.fileCount) {
+      retained.addAll(session.images.groupOf(maxSer + 1));
+    }
+    _patchCache.retainPages(retained);
+  }
+
+  Future<void> _refreshSourceStatusesForCurrentPage() async {
+    if (_disposed) {
+      return;
+    }
+    final providers = registry.orderedProviders(_settings);
+    final currentSer = _snapshot.value.currentSers.firstOrNull;
+    final layer = currentSer == null
+        ? null
+        : await _loadLayerForSer(currentSer);
+    if (_disposed) {
+      return;
+    }
+    _updateSnapshot(sources: _buildSourceEntries(providers, layer));
+  }
+
+  List<SourceMenuEntry> _buildSourceEntries(
+    List<TranslateProvider> providers,
+    TranslationLayer? currentLayer, {
+    String? activeIdOverride,
+    List<int>? currentSersOverride,
+  }) {
+    final activeId = activeIdOverride ?? _snapshot.value.activeSourceId;
+    final targetLang = _settings.targetLang;
+    final currentSers = currentSersOverride ?? _snapshot.value.currentSers;
+    final currentSer = currentSers.firstOrNull;
+    final currentPageState = currentSer == null
+        ? null
+        : _pages[currentSer]?.value;
+
+    return [
+      for (final p in providers)
+        SourceMenuEntry(
+          p.config,
+          _statusForProvider(
+            p,
+            activeId,
+            targetLang,
+            currentLayer,
+            currentPageState,
+          ),
+        ),
+    ];
+  }
+
+  SourcePageStatus _statusForProvider(
+    TranslateProvider provider,
+    String activeId,
+    String targetLang,
+    TranslationLayer? layer,
+    PageTranslateState? pageState,
+  ) {
+    final key = provider.resultKeyFor(targetLang);
+    if (provider.config.id == activeId) {
+      if (pageState?.failure != null && pageState!.bubbles.isEmpty) {
+        return SourcePageStatus.failed;
+      }
+      if (pageState?.resultKey == key && !pageState!.showingFallbackSource) {
+        return SourcePageStatus.showing;
+      }
+    }
+    if (layer != null && layer.results.containsKey(key)) {
+      return SourcePageStatus.cached;
+    }
+    return SourcePageStatus.notYet;
+  }
+
+  void _setPageState(int ser, PageTranslateState state) {
+    page(ser).value = state;
+    _recomputeCurrentProgress();
+  }
+
+  void _recomputeCurrentProgress() {
+    final sers = _snapshot.value.currentSers;
+    if (sers.isEmpty) {
+      return;
+    }
+    var sum = 0.0;
+    var busy = false;
+    for (final ser in sers) {
+      final st = page(ser).value;
+      sum += st.progress;
+      if (st.phase == PageTranslatePhase.detecting ||
+          st.phase == PageTranslatePhase.recognizing ||
+          st.phase == PageTranslatePhase.translating ||
+          st.phase == PageTranslatePhase.rendering) {
+        busy = true;
+      }
+    }
+    _updateSnapshot(currentProgress: sum / sers.length, busy: busy);
+  }
+
+  void _updateSnapshot({
+    bool? available,
+    bool? enabled,
+    String? activeSourceId,
+    List<int>? currentSers,
+    double? currentProgress,
+    List<SourceMenuEntry>? sources,
+    ModelDownloadState? modelState,
+    ReaderTranslateNotice? notice,
+    bool clearNotice = false,
+    bool? busy,
+  }) {
+    final old = _snapshot.value;
+    _snapshot.value = ReaderTranslateSnapshot(
+      available: available ?? old.available,
+      enabled: enabled ?? old.enabled,
+      activeSourceId: activeSourceId ?? old.activeSourceId,
+      currentSers: currentSers ?? old.currentSers,
+      currentProgress: currentProgress ?? old.currentProgress,
+      sources: sources ?? old.sources,
+      modelState: modelState ?? old.modelState,
+      notice: clearNotice ? null : notice ?? old.notice,
+      busy: busy ?? old.busy,
+    );
+  }
+
+  void _onSettingsChanged() {
+    if (_disposed) {
+      return;
+    }
+    unawaited(_refreshSourceStatusesForCurrentPage());
+  }
+
+  void _onModelStateChanged() {
+    if (_disposed) {
+      return;
+    }
+    final state = modelStateListenable.value;
+    _updateSnapshot(
+      modelState: state,
+      clearNotice:
+          state.phase == ModelPhase.ready &&
+          _snapshot.value.notice is ModelDownloadRequired,
+    );
+  }
+
+  void _onDeviceConditionChanged(DeviceCondition _) {
+    if (_disposed) {
+      return;
+    }
+    if (_snapshot.value.enabled) {
+      _schedulePrefetch();
+    }
+  }
+
+  void _emit(ReaderTranslateEvent event) {
+    if (!_disposed && !_events.isClosed) {
+      _events.add(event);
+    }
+  }
+
+  String _visibleTag(int ser) => 'reader:${session.gid}:visible:$ser';
+
+  String _prefetchTag(int ser) => 'reader:${session.gid}:prefetch:$ser';
+
+  bool _isReaderTag(String tag) => tag.startsWith('reader:${session.gid}:');
+
+  bool _isPrefetchTag(String tag) =>
+      tag.startsWith('reader:${session.gid}:prefetch:');
+
+  static bool _isChineseLanguage(String? lang) {
+    final lower = (lang ?? '').trim().toLowerCase();
+    return lower.startsWith('zh') || lower.contains('chinese');
+  }
+}
