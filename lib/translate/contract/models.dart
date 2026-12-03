@@ -1,0 +1,412 @@
+import 'dart:ui';
+
+import 'package:flutter/foundation.dart';
+
+/// v1 只处理对白框和旁白框；拟声词不处理。
+enum BubbleKind { dialogue, narration }
+
+enum TextOrientation { vertical, horizontal }
+
+enum DetectedClass { bubble, textBubble, textFree }
+
+/// 图片标识。优先用 `eh:<imgkey10>`（从 href `/s/<imgkey>/<gid>-<ser>` 解析，即原图 SHA-1 前 10 位，
+/// 不受重采样影响），解析不出时用 `sha1:<40hex>`（对实际解码的字节计算）。
+typedef ImageKey = String;
+
+/// `<sourceId>:<engineVersion>:<promptVersion>:<targetLang>`，例如 `google:v1:-:zh-Hans`
+typedef ResultKey = String;
+
+@immutable
+class TranslationBubble {
+  const TranslationBubble({
+    required this.id,
+    required this.order,
+    required this.kind,
+    required this.textBox,
+    this.bubbleBox,
+    required this.orientation,
+    required this.sourceText,
+    this.ocrRevision = 0,
+    this.inkArgb,
+    this.patchFile,
+    this.patchRect,
+  });
+
+  factory TranslationBubble.fromJson(Map<String, Object?> json) =>
+      TranslationBubble(
+        id: json['id'] as String,
+        order: json['order'] as int,
+        kind: BubbleKind.values.byName(json['kind'] as String),
+        textBox: _readRect(json['textBox'] as Map<String, Object?>),
+        bubbleBox: json['bubbleBox'] == null
+            ? null
+            : _readRect(json['bubbleBox'] as Map<String, Object?>),
+        orientation: TextOrientation.values.byName(
+          json['orientation'] as String,
+        ),
+        sourceText: json['sourceText'] as String,
+        ocrRevision: json['ocrRevision'] as int? ?? 0,
+        inkArgb: json['inkArgb'] as int?,
+        patchFile: json['patchFile'] as String?,
+        patchRect: json['patchRect'] == null
+            ? null
+            : _readRect(json['patchRect'] as Map<String, Object?>),
+      );
+
+  final String id;
+  final int order;
+  final BubbleKind kind;
+
+  /// Normalized to the full image, as are bubble and patch rectangles.
+  final Rect textBox;
+  final Rect? bubbleBox;
+  final TextOrientation orientation;
+  final String sourceText;
+  final int ocrRevision;
+  final int? inkArgb;
+
+  /// PNG path relative to the patch store.
+  final String? patchFile;
+  final Rect? patchRect;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'order': order,
+    'kind': kind.name,
+    'textBox': _rectJson(textBox),
+    'bubbleBox': bubbleBox == null ? null : _rectJson(bubbleBox!),
+    'orientation': orientation.name,
+    'sourceText': sourceText,
+    'ocrRevision': ocrRevision,
+    'inkArgb': inkArgb,
+    'patchFile': patchFile,
+    'patchRect': patchRect == null ? null : _rectJson(patchRect!),
+  };
+}
+
+@immutable
+class TranslationVersion {
+  const TranslationVersion({
+    required this.texts,
+    required this.createdAt,
+    required this.ocrRevisions,
+    this.costCny,
+    this.model,
+  });
+
+  factory TranslationVersion.fromJson(Map<String, Object?> json) =>
+      TranslationVersion(
+        texts: Map<String, String>.from(json['texts'] as Map<String, Object?>),
+        createdAt: DateTime.parse(json['createdAt'] as String),
+        ocrRevisions: Map<String, int>.from(
+          json['ocrRevisions'] as Map<String, Object?>,
+        ),
+        costCny: (json['costCny'] as num?)?.toDouble(),
+        model: json['model'] as String?,
+      );
+
+  final Map<String, String> texts;
+  final Map<String, int> ocrRevisions;
+  final DateTime createdAt;
+  final double? costCny;
+  final String? model;
+
+  Map<String, Object?> toJson() => {
+    'texts': texts,
+    'createdAt': createdAt.toUtc().toIso8601String(),
+    'ocrRevisions': ocrRevisions,
+    'costCny': costCny,
+    'model': model,
+  };
+}
+
+@immutable
+class TranslationSourceResult {
+  TranslationSourceResult({
+    required this.resultKey,
+    required this.sourceId,
+    required List<TranslationVersion> versions,
+    required this.current,
+  }) : versions = List.unmodifiable(versions) {
+    if (versions.isEmpty) {
+      throw ArgumentError.value(versions, 'versions', 'Must contain a version');
+    }
+    RangeError.checkValidIndex(current, this.versions, 'current');
+  }
+
+  factory TranslationSourceResult.fromJson(Map<String, Object?> json) =>
+      TranslationSourceResult(
+        resultKey: json['resultKey'] as ResultKey,
+        sourceId: json['sourceId'] as String,
+        versions: (json['versions'] as List<Object?>)
+            .cast<Map<String, Object?>>()
+            .map(TranslationVersion.fromJson)
+            .toList(),
+        current: json['current'] as int,
+      );
+
+  final ResultKey resultKey;
+  final String sourceId;
+  final List<TranslationVersion> versions;
+  final int current;
+  TranslationVersion get currentVersion => versions[current];
+
+  Map<String, Object?> toJson() => {
+    'resultKey': resultKey,
+    'sourceId': sourceId,
+    'versions': versions.map((item) => item.toJson()).toList(),
+    'current': current,
+  };
+}
+
+/// 单句钉住：整页重译、整页换来源都不覆盖，除非「恢复成整页来源」。
+@immutable
+class BubblePin {
+  const BubblePin({
+    required this.bubbleId,
+    this.resultKey,
+    this.version,
+    this.editedText,
+  });
+
+  factory BubblePin.fromJson(Map<String, Object?> json) => BubblePin(
+    bubbleId: json['bubbleId'] as String,
+    resultKey: json['resultKey'] as ResultKey?,
+    version: json['version'] as int?,
+    editedText: json['editedText'] as String?,
+  );
+
+  final String bubbleId;
+  final ResultKey? resultKey;
+  final int? version;
+  final String? editedText;
+
+  Map<String, Object?> toJson() => {
+    'bubbleId': bubbleId,
+    'resultKey': resultKey,
+    'version': version,
+    'editedText': editedText,
+  };
+}
+
+@immutable
+class TranslationLayer {
+  const TranslationLayer({
+    required this.imageKey,
+    required this.gid,
+    required this.ser,
+    required this.imageWidth,
+    required this.imageHeight,
+    required this.detectorId,
+    required this.ocrId,
+    required this.sourceLang,
+    required this.bubbles,
+    this.results = const {},
+    this.pins = const {},
+    required this.updatedAt,
+  });
+
+  factory TranslationLayer.fromJson(Map<String, Object?> json) =>
+      TranslationLayer(
+        imageKey: json['imageKey'] as ImageKey,
+        gid: json['gid'] as String,
+        ser: json['ser'] as int,
+        imageWidth: json['imageWidth'] as int,
+        imageHeight: json['imageHeight'] as int,
+        detectorId: json['detectorId'] as String,
+        ocrId: json['ocrId'] as String,
+        sourceLang: json['sourceLang'] as String,
+        bubbles: (json['bubbles'] as List<Object?>)
+            .cast<Map<String, Object?>>()
+            .map(TranslationBubble.fromJson)
+            .toList(),
+        results: (json['results'] as Map<String, Object?>? ?? const {}).map(
+          (id, item) => MapEntry(
+            id,
+            TranslationSourceResult.fromJson(item as Map<String, Object?>),
+          ),
+        ),
+        pins: (json['pins'] as Map<String, Object?>? ?? const {}).map(
+          (id, item) =>
+              MapEntry(id, BubblePin.fromJson(item as Map<String, Object?>)),
+        ),
+        updatedAt: DateTime.parse(json['updatedAt'] as String),
+      );
+
+  final ImageKey imageKey;
+  final String gid;
+  final int ser;
+  final int imageWidth, imageHeight;
+  final String detectorId;
+  final String ocrId;
+  final String sourceLang;
+  final List<TranslationBubble> bubbles;
+  final Map<ResultKey, TranslationSourceResult> results;
+  final Map<String, BubblePin> pins;
+  final DateTime updatedAt;
+
+  /// 决议顺序：pin.editedText > pin(resultKey,version) > results[resultKey].current > null
+  String? textFor(String bubbleId, ResultKey resultKey) {
+    final pin = pins[bubbleId];
+    if (pin?.editedText case final text?) {
+      return text;
+    }
+    final pinnedResult = results[pin?.resultKey ?? resultKey];
+    final version = pin?.version;
+    if (pinnedResult != null) {
+      if (version != null &&
+          version >= 0 &&
+          version < pinnedResult.versions.length) {
+        final pinnedText = pinnedResult.versions[version].texts[bubbleId];
+        if (pinnedText != null) {
+          return pinnedText;
+        }
+      } else if (pin?.resultKey != null && version == null) {
+        final pinnedText = pinnedResult.currentVersion.texts[bubbleId];
+        if (pinnedText != null) {
+          return pinnedText;
+        }
+      }
+    }
+    return results[resultKey]?.currentVersion.texts[bubbleId];
+  }
+
+  TranslationLayer copyWith({
+    ImageKey? imageKey,
+    String? gid,
+    int? ser,
+    int? imageWidth,
+    int? imageHeight,
+    String? detectorId,
+    String? ocrId,
+    String? sourceLang,
+    List<TranslationBubble>? bubbles,
+    Map<ResultKey, TranslationSourceResult>? results,
+    Map<String, BubblePin>? pins,
+    DateTime? updatedAt,
+  }) => TranslationLayer(
+    imageKey: imageKey ?? this.imageKey,
+    gid: gid ?? this.gid,
+    ser: ser ?? this.ser,
+    imageWidth: imageWidth ?? this.imageWidth,
+    imageHeight: imageHeight ?? this.imageHeight,
+    detectorId: detectorId ?? this.detectorId,
+    ocrId: ocrId ?? this.ocrId,
+    sourceLang: sourceLang ?? this.sourceLang,
+    bubbles: bubbles ?? this.bubbles,
+    results: results ?? this.results,
+    pins: pins ?? this.pins,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+
+  Map<String, Object?> toJson() => {
+    'imageKey': imageKey,
+    'gid': gid,
+    'ser': ser,
+    'imageWidth': imageWidth,
+    'imageHeight': imageHeight,
+    'detectorId': detectorId,
+    'ocrId': ocrId,
+    'sourceLang': sourceLang,
+    'bubbles': bubbles.map((item) => item.toJson()).toList(),
+    'results': results.map((id, item) => MapEntry(id, item.toJson())),
+    'pins': pins.map((id, item) => MapEntry(id, item.toJson())),
+    'updatedAt': updatedAt.toUtc().toIso8601String(),
+  };
+}
+
+/// 按画廊记住开关状态和来源。
+@immutable
+class GalleryTranslatePref {
+  const GalleryTranslatePref({
+    required this.gid,
+    this.enabled,
+    this.sourceId,
+    required this.updatedAt,
+  });
+
+  factory GalleryTranslatePref.fromJson(Map<String, Object?> json) =>
+      GalleryTranslatePref(
+        gid: json['gid'] as String,
+        enabled: json['enabled'] as bool?,
+        sourceId: json['sourceId'] as String?,
+        updatedAt: DateTime.parse(json['updatedAt'] as String),
+      );
+
+  final String gid;
+  final bool? enabled;
+  final String? sourceId;
+  final DateTime updatedAt;
+
+  Map<String, Object?> toJson() => {
+    'gid': gid,
+    'enabled': enabled,
+    'sourceId': sourceId,
+    'updatedAt': updatedAt.toUtc().toIso8601String(),
+  };
+}
+
+/// 给绘制器用的排版结果（纯数据，坐标归一化）。
+@immutable
+class GlyphPlacement {
+  const GlyphPlacement(
+    this.char,
+    this.center,
+    this.fontSize, {
+    this.rotate90 = false,
+  });
+  final String char;
+  final Offset center;
+  final double fontSize;
+  final bool rotate90;
+}
+
+@immutable
+class BubbleRender {
+  const BubbleRender({
+    required this.bubbleId,
+    required this.order,
+    required this.textBox,
+    required this.text,
+    required this.sourceText,
+    required this.glyphs,
+    required this.inkArgb,
+    required this.resultKey,
+    required this.version,
+    required this.versionCount,
+    this.patchFile,
+    this.patchRect,
+    this.pinned = false,
+    this.overflowFallback = false,
+  });
+  final String bubbleId;
+  final int order;
+
+  /// Normalized to the full image, as are bubble and patch rectangles.
+  final Rect textBox;
+  final String text, sourceText;
+  final List<GlyphPlacement> glyphs;
+  final int inkArgb;
+  final ResultKey resultKey;
+  final int version, versionCount;
+
+  /// PNG path relative to the patch store.
+  final String? patchFile;
+  final Rect? patchRect;
+  final bool pinned;
+  final bool overflowFallback;
+}
+
+Map<String, double> _rectJson(Rect rect) => {
+  'left': rect.left,
+  'top': rect.top,
+  'right': rect.right,
+  'bottom': rect.bottom,
+};
+
+Rect _readRect(Map<String, Object?> json) => Rect.fromLTRB(
+  (json['left'] as num).toDouble(),
+  (json['top'] as num).toDouble(),
+  (json['right'] as num).toDouble(),
+  (json['bottom'] as num).toDouble(),
+);
