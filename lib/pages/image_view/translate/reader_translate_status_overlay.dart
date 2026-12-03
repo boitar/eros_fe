@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/pages/image_view/controller/view_controller.dart';
+import 'package:eros_fe/pages/setting/image_translate/image_translate_setting_page.dart';
 import 'package:eros_fe/translate/translate.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:get/get.dart';
@@ -62,6 +63,9 @@ class ReaderTranslateStatusOverlay extends StatelessWidget {
             final showNotice =
                 notice != null && notice is! FirstUseLongPressHint;
             final hint = bridge.transientHint.value;
+            final thumbOpen = barsVisible && logic.vState.showThumbList;
+            final bottomOffset =
+                padding.bottom + (barsVisible ? (thumbOpen ? 216 : 128) : 24);
 
             if (!showCapsule && !showNotice && hint == null) {
               return const SizedBox.shrink();
@@ -88,7 +92,7 @@ class ReaderTranslateStatusOverlay extends StatelessWidget {
                   Positioned(
                     left: padding.left + 16,
                     right: padding.right + 16,
-                    bottom: padding.bottom + (barsVisible ? 128 : 24),
+                    bottom: bottomOffset,
                     child: Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 460),
@@ -225,7 +229,9 @@ class _NoticeCard extends StatelessWidget {
         final suggested = bridge.snapshot.sources
             .where((s) => s.config.id == suggestedSourceId)
             .firstOrNull;
-        final name = suggested?.config.displayName ?? suggestedSourceId;
+        final name = suggested != null
+            ? resolveTranslateSourceDisplayName(context, suggested.config)
+            : defaultSourceDisplayName(context, suggestedSourceId);
         message = l10n.img_tr_notice_switch_source;
         actionLabel = l10n.img_tr_notice_switch_action(name);
         onAction = () {

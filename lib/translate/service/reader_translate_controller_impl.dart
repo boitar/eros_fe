@@ -213,7 +213,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       enabled: on,
       activeSourceId: nextSourceId,
       notice: notice,
-      clearNotice: !on && old.notice is FirstUseLongPressHint,
+      clearNotice: !on,
     );
 
     await repository.saveGalleryPref(

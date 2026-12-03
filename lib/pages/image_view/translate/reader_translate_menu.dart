@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:eros_fe/component/setting/setting_menu.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/pages/image_view/controller/view_controller.dart';
+import 'package:eros_fe/pages/setting/image_translate/image_translate_setting_page.dart';
 import 'package:eros_fe/route/routes.dart';
 import 'package:eros_fe/translate/translate.dart';
 import 'package:flutter/cupertino.dart';
@@ -15,6 +16,15 @@ import 'reader_translate_bridge.dart';
 
 /// Where the floating translate menu pops relative to the button.
 enum TranslateMenuDirection { topLeft, top }
+
+/// Resolves a localized display name for built-in sources while preserving
+/// user-defined names for custom sources.
+String resolveTranslateSourceDisplayName(
+  BuildContext context,
+  TranslateSourceConfig config,
+) => config.builtin
+    ? defaultSourceDisplayName(context, config.id)
+    : config.displayName;
 
 /// Formats the source cost/tier summary for menus and settings.
 String formatTranslateSourceTier(BuildContext context, SourceMenuEntry entry) {
@@ -104,7 +114,7 @@ Future<bool> showNativeReaderTranslateMenu({
     final tier = formatTranslateSourceTier(context, entry);
     final subtitle = status.isEmpty ? tier : '$tier · $status';
     items.add(<String, Object?>{
-      'title': entry.config.displayName,
+      'title': resolveTranslateSourceDisplayName(context, entry.config),
       'subtitle': subtitle,
       'checked': snap.enabled && entry.config.id == snap.activeSourceId,
     });
@@ -170,7 +180,7 @@ List<Widget> buildCupertinoTranslateMenuChildren({
           ].where((s) => s.isNotEmpty).join(' · '),
         ),
         onPressed: () => unawaited(_selectSource(bridge, entry.config.id)),
-        child: Text(entry.config.displayName),
+        child: Text(resolveTranslateSourceDisplayName(context, entry.config)),
       ),
     CupertinoMenuItem(
       onPressed: () => unawaited(bridge.controller.retranslatePage(currentSer)),
@@ -651,7 +661,7 @@ class _ReaderTranslateOverlayMenuWidget extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   Text(
-                    entry.config.displayName,
+                    resolveTranslateSourceDisplayName(context, entry.config),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(

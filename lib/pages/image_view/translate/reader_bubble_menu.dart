@@ -7,6 +7,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:get/get.dart';
 
 import 'reader_translate_bridge.dart';
+import 'reader_translate_menu.dart';
 
 /// Displays the per-bubble long-press action menu (peek original, switch source
 /// for this bubble, retranslate, re-recognize OCR, manual edit, version
@@ -163,7 +164,9 @@ Future<void> _showBubbleSourcePicker({
                   ),
                 );
               },
-              child: Text(entry.config.displayName),
+              child: Text(
+                resolveTranslateSourceDisplayName(context, entry.config),
+              ),
             ),
         ],
         cancelButton: CupertinoActionSheetAction(

@@ -173,7 +173,7 @@ void main() {
           contains('markLongPressDiscovered'),
         );
 
-        await tester.tap(find.text('Google'));
+        await tester.tap(find.text('谷歌翻译'));
         await tester.pump(const Duration(milliseconds: 200));
 
         expect(
@@ -435,7 +435,7 @@ void main() {
           find.byKey(const ValueKey('reader-translate-notice-suggest-switch')),
           findsOneWidget,
         );
-        await tester.tap(find.text('改用Google'));
+        await tester.tap(find.text('改用谷歌翻译'));
         await tester.pump();
         expect(
           fakeCtrl.calls.any(
@@ -544,6 +544,8 @@ class _TestState extends Fake implements ViewExtState {
   ViewColumnMode columnMode = ViewColumnMode.single;
   @override
   bool showBar = true;
+  @override
+  bool showThumbList = false;
   @override
   int currentItemIndex = 0;
   @override
