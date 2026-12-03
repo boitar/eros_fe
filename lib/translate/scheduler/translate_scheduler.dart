@@ -190,15 +190,22 @@ class TranslateScheduler {
     void Function(String bubbleId, String text, double progress)? onChunk,
   }) async {
     final resultKey = provider.resultKeyFor(targetLang);
-    if (!forceRetranslate &&
-        onlyBubbleIds == null &&
-        layer.results.containsKey(resultKey)) {
-      return layer;
+    List<TranslationBubble> targetBubbles;
+    if (onlyBubbleIds != null) {
+      targetBubbles = layer.bubbles
+          .where((b) => onlyBubbleIds.contains(b.id))
+          .toList();
+    } else if (!forceRetranslate && layer.results.containsKey(resultKey)) {
+      final staleIds = staleBubbleIdsFor(layer, resultKey);
+      if (staleIds.isEmpty) {
+        return layer;
+      }
+      targetBubbles = layer.bubbles
+          .where((b) => staleIds.contains(b.id))
+          .toList();
+    } else {
+      targetBubbles = layer.bubbles;
     }
-
-    final targetBubbles = onlyBubbleIds == null
-        ? layer.bubbles
-        : layer.bubbles.where((b) => onlyBubbleIds.contains(b.id)).toList();
     if (targetBubbles.isEmpty) {
       return layer;
     }
@@ -285,7 +292,7 @@ class TranslateScheduler {
 
             final inputs = <BubbleLayoutInput>[];
             for (final b in layer.bubbles) {
-              final text = layer.textFor(b.id, resultKey);
+              final text = resolveFreshBubbleText(layer, b, resultKey);
               if (text == null || text.isEmpty) {
                 continue;
               }
@@ -374,15 +381,29 @@ class TranslateScheduler {
             final renders = <BubbleRender>[];
             for (final bubble in finalLayer.bubbles) {
               final out = outputById[bubble.id];
-              final resolvedText = finalLayer.textFor(bubble.id, resultKey);
+              final resolvedText = resolveFreshBubbleText(
+                finalLayer,
+                bubble,
+                resultKey,
+              );
               if (out == null || out.falsePositive || resolvedText == null) {
                 continue;
               }
               final pin = finalLayer.pins[bubble.id];
-              final effectiveKey = pin?.resultKey ?? resultKey;
+              final pinValid = _isPinActiveForBubble(
+                finalLayer,
+                bubble,
+                pin,
+                resultKey,
+              );
+              final effectiveKey = pinValid
+                  ? (pin?.resultKey ?? resultKey)
+                  : resultKey;
               final sourceResult = finalLayer.results[effectiveKey];
               final versionCount = sourceResult?.versions.length ?? 1;
-              final version = pin?.version ?? sourceResult?.current ?? 0;
+              final version = pinValid
+                  ? (pin?.version ?? sourceResult?.current ?? 0)
+                  : (sourceResult?.current ?? 0);
 
               renders.add(
                 BubbleRender(
@@ -398,7 +419,7 @@ class TranslateScheduler {
                   versionCount: versionCount,
                   patchFile: bubble.patchFile,
                   patchRect: bubble.patchRect,
-                  pinned: pin != null,
+                  pinned: pinValid,
                   overflowFallback: out.overflowFallback,
                 ),
               );
@@ -484,6 +505,30 @@ class TranslateScheduler {
       },
     );
     return handle.future;
+  }
+
+  static bool _isPinActiveForBubble(
+    TranslationLayer layer,
+    TranslationBubble bubble,
+    BubblePin? pin,
+    ResultKey defaultResultKey,
+  ) {
+    if (pin == null) {
+      return false;
+    }
+    if (pin.editedText != null) {
+      return true;
+    }
+    final key = pin.resultKey ?? defaultResultKey;
+    final res = layer.results[key];
+    if (res == null) {
+      return false;
+    }
+    final idx = pin.version ?? res.current;
+    if (idx < 0 || idx >= res.versions.length) {
+      return false;
+    }
+    return isVersionFreshForBubble(res.versions[idx], bubble);
   }
 
   static String normalizeGalleryLanguage(String? galleryLanguage) {

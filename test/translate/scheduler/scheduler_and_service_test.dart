@@ -589,4 +589,351 @@ void main() {
     expect(layer.bubbles.every((b) => b.patchFile == null), isTrue);
     expect(await patchStore.totalBytes(), 0);
   });
+
+  test('Switching source while translation is in-flight starts new source immediately and never lets stale source overwrite UI', () async {
+    final tempDir = await Directory.systemTemp.createTemp('race_test');
+    addTearDown(() => tempDir.delete(recursive: true));
+
+    final repo = InMemoryLayerRepository();
+    final patchStore = PatchStore('${tempDir.path}/patches');
+    final condition = FakeDeviceConditionProbe();
+    addTearDown(condition.dispose);
+
+    // Gate source A (system) and source B (google) independently.
+    final sourceAStarted = Completer<void>();
+    final sourceAGate = Completer<void>();
+    final sourceBStarted = Completer<void>();
+    final sourceBGate = Completer<void>();
+
+    final gatedBridge = _GatedBridge(
+      onStart: () {
+        if (!sourceAStarted.isCompleted) {
+          sourceAStarted.complete();
+        }
+      },
+      gate: () => sourceAGate.future,
+    );
+    final googleProvider = GoogleProvider(
+      translateFn: (text, {required from, required to}) async {
+        if (!sourceBStarted.isCompleted) {
+          sourceBStarted.complete();
+        }
+        await sourceBGate.future;
+        return '谷歌新源:$text';
+      },
+    );
+
+    final service = ImageTranslateService(
+      settingsStore: InMemorySettingsStore(
+        const ImageTranslateSettings(prefetch: PrefetchPolicy.p1),
+      ),
+      secretStore: InMemorySecretStore(),
+      repository: repo,
+      patchStore: patchStore,
+      modelAssets: ModelAssetsManager(
+        modelsDir: '${tempDir.path}/models',
+        specs: const [],
+      ),
+      nativeBridge: gatedBridge,
+      deviceCondition: condition,
+      registry: ProviderRegistry(
+        nativeBridge: gatedBridge,
+        secretStore: InMemorySecretStore(),
+        googleProvider: googleProvider,
+        isWindowsOverride: false,
+      ),
+      scheduler: TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _StubDetector(),
+        ocr: _StubOcr(),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      ),
+      initialSettings: const ImageTranslateSettings(
+        prefetch: PrefetchPolicy.p1,
+      ),
+      requireModelsReadyOnDevice: false,
+    );
+    addTearDown(service.dispose);
+
+    final controller = service.createReaderController(
+      ReaderTranslateSession(
+        gid: '400',
+        galleryLanguage: 'japanese',
+        images: _StubImages(count: 1),
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    // Start translating page 1 with source A ('system'); wait until A is in-flight.
+    await controller.setEnabled(true);
+    await sourceAStarted.future;
+
+    // Switch to source B ('google') WHILE A is still in-flight.
+    await controller.switchSource('google');
+    await sourceBStarted.future;
+
+    // Case 1: B completes BEFORE A; then A completes later.
+    sourceBGate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(controller.page(1).value.resultKey, 'google:v1:-:zh-Hans');
+    expect(controller.page(1).value.bubbles.first.text, '谷歌新源:原文b0');
+
+    // Now let stale source A finish AFTER B already rendered.
+    sourceAGate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+
+    // Page UI MUST still display B (never overwritten by stale A).
+    expect(controller.page(1).value.resultKey, 'google:v1:-:zh-Hans');
+    expect(controller.page(1).value.bubbles.first.text, '谷歌新源:原文b0');
+    // Stale A's completed translation is still preserved in cache.
+    final cached = await repo.getLayer('eh:0000000001');
+    expect(cached!.results.containsKey('system:v1:-:zh-Hans'), isTrue);
+    expect(cached.results.containsKey('google:v1:-:zh-Hans'), isTrue);
+  });
+
+  test('Switching source mid-flight when stale A finishes BEFORE B still never lets A overwrite B', () async {
+    final tempDir = await Directory.systemTemp.createTemp('race_a_before_b');
+    addTearDown(() => tempDir.delete(recursive: true));
+
+    final repo = InMemoryLayerRepository();
+    final patchStore = PatchStore('${tempDir.path}/patches');
+    final condition = FakeDeviceConditionProbe();
+    addTearDown(condition.dispose);
+
+    final sourceAStarted = Completer<void>();
+    final sourceAGate = Completer<void>();
+    final sourceBStarted = Completer<void>();
+    final sourceBGate = Completer<void>();
+
+    final gatedBridge = _GatedBridge(
+      onStart: () {
+        if (!sourceAStarted.isCompleted) {
+          sourceAStarted.complete();
+        }
+      },
+      gate: () => sourceAGate.future,
+    );
+    final googleProvider = GoogleProvider(
+      translateFn: (text, {required from, required to}) async {
+        if (!sourceBStarted.isCompleted) {
+          sourceBStarted.complete();
+        }
+        await sourceBGate.future;
+        return '谷歌最终:$text';
+      },
+    );
+
+    final service = ImageTranslateService(
+      settingsStore: InMemorySettingsStore(
+        const ImageTranslateSettings(prefetch: PrefetchPolicy.p1),
+      ),
+      secretStore: InMemorySecretStore(),
+      repository: repo,
+      patchStore: patchStore,
+      modelAssets: ModelAssetsManager(
+        modelsDir: '${tempDir.path}/models',
+        specs: const [],
+      ),
+      nativeBridge: gatedBridge,
+      deviceCondition: condition,
+      registry: ProviderRegistry(
+        nativeBridge: gatedBridge,
+        secretStore: InMemorySecretStore(),
+        googleProvider: googleProvider,
+        isWindowsOverride: false,
+      ),
+      scheduler: TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _StubDetector(),
+        ocr: _StubOcr(),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      ),
+      initialSettings: const ImageTranslateSettings(
+        prefetch: PrefetchPolicy.p1,
+      ),
+      requireModelsReadyOnDevice: false,
+    );
+    addTearDown(service.dispose);
+
+    final controller = service.createReaderController(
+      ReaderTranslateSession(
+        gid: '401',
+        galleryLanguage: 'japanese',
+        images: _StubImages(count: 1),
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await controller.setEnabled(true);
+    await sourceAStarted.future;
+
+    await controller.switchSource('google');
+    await sourceBStarted.future;
+
+    // Case 2: Stale A finishes WHILE B is still in-flight.
+    sourceAGate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(controller.page(1).value.resultKey, isNot('system:v1:-:zh-Hans'));
+
+    // Now B finishes -> UI displays B cleanly.
+    sourceBGate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(controller.page(1).value.resultKey, 'google:v1:-:zh-Hans');
+    expect(controller.page(1).value.bubbles.first.text, '谷歌最终:原文b0');
+  });
+
+  test('rerecognizeBubble increments ocrRevision and invalidates stale translations across source switches and version selection while preserving manual edit', () async {
+    final tempDir = await Directory.systemTemp.createTemp('ocr_rev_test');
+    addTearDown(() => tempDir.delete(recursive: true));
+
+    final repo = InMemoryLayerRepository();
+    final patchStore = PatchStore('${tempDir.path}/patches');
+    final condition = FakeDeviceConditionProbe();
+    addTearDown(condition.dispose);
+    final ocr = _MutableOcr('旧台词');
+    final bridge = _StubBridge();
+
+    final service = ImageTranslateService(
+      settingsStore: InMemorySettingsStore(
+        const ImageTranslateSettings(prefetch: PrefetchPolicy.p1),
+      ),
+      secretStore: InMemorySecretStore(),
+      repository: repo,
+      patchStore: patchStore,
+      modelAssets: ModelAssetsManager(
+        modelsDir: '${tempDir.path}/models',
+        specs: const [],
+      ),
+      nativeBridge: bridge,
+      deviceCondition: condition,
+      registry: ProviderRegistry(
+        nativeBridge: bridge,
+        secretStore: InMemorySecretStore(),
+        googleProvider: GoogleProvider(
+          translateFn: (text, {required from, required to}) async => '谷歌:$text',
+        ),
+        isWindowsOverride: false,
+      ),
+      scheduler: TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _StubDetector(),
+        ocr: ocr,
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      ),
+      initialSettings: const ImageTranslateSettings(
+        prefetch: PrefetchPolicy.p1,
+      ),
+      requireModelsReadyOnDevice: false,
+    );
+    addTearDown(service.dispose);
+
+    final controller = service.createReaderController(
+      ReaderTranslateSession(
+        gid: '500',
+        galleryLanguage: 'japanese',
+        images: _StubImages(count: 1),
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    // Translate page 1 with system (ocrRevision 0 -> '系统译:旧台词') and google ('谷歌:旧台词').
+    await controller.setEnabled(true);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(controller.page(1).value.bubbles.first.text, '系统译:旧台词');
+
+    await controller.switchSource('google');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(controller.page(1).value.bubbles.first.text, '谷歌:旧台词');
+
+    // Re-recognize bubble b0 with updated OCR -> ocrRevision becomes 1.
+    ocr.currentText = '新台词';
+    await controller.rerecognizeBubble(1, 'b0');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(controller.page(1).value.bubbles.first.sourceText, '新台词');
+    expect(controller.page(1).value.bubbles.first.text, '谷歌:新台词');
+
+    // Attempting to select stale google version 0 (ocrRevision 0) MUST NOT display '谷歌:旧台词'.
+    await controller.selectVersion(1, 'b0', 0);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(controller.page(1).value.bubbles.first.text, '谷歌:新台词');
+
+    // Switching back to 'system' MUST NOT serve stale '系统译:旧台词'; it re-translates new OCR!
+    await controller.switchSource('system');
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    expect(controller.page(1).value.bubbles.first.text, '系统译:新台词');
+
+    // Manual edit pin still overrides everything even if OCR increments again.
+    await controller.editBubble(1, 'b0', '用户手改最高优先级');
+    ocr.currentText = '第三次台词';
+    await repo.updateBubbleOcr(
+      'eh:0000000001',
+      bubbleId: 'b0',
+      sourceText: '第三次台词',
+    );
+    await controller.switchSource('google');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(controller.page(1).value.bubbles.first.text, '用户手改最高优先级');
+  });
+}
+
+class _GatedBridge implements NativeTranslateBridge {
+  _GatedBridge({required this.onStart, required this.gate});
+
+  final void Function() onStart;
+  final Future<void> Function() gate;
+
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Future<TranslateAvailability> availability(String from, String to) async =>
+      const TranslateAvailability(TranslateAvailabilityStatus.ready);
+
+  @override
+  Future<bool> requestLanguagePack(String from, String to) async => true;
+
+  @override
+  Future<List<String>> translateBatch(
+    String from,
+    String to,
+    List<String> texts,
+  ) async {
+    onStart();
+    await gate();
+    return [for (final t in texts) '系统旧源:$t'];
+  }
+
+  @override
+  Future<void> deleteLanguagePack(String from, String to) async {}
+}
+
+class _MutableOcr implements MangaOcrEngine {
+  _MutableOcr(this.currentText);
+
+  String currentText;
+
+  @override
+  String get id => 'mutable-ocr';
+
+  @override
+  bool get loaded => true;
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  Future<void> unload() async {}
+
+  @override
+  Stream<OcrLine> recognize(List<OcrCrop> crops, {CancelToken? cancel}) async* {
+    for (final c in crops) {
+      yield OcrLine(c.bubbleId, currentText, 0.99);
+    }
+  }
 }

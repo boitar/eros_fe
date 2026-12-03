@@ -47,9 +47,9 @@ class OcrMangaOcr implements MangaOcrEngine {
         'On-device ONNX Runtime unavailable for OcrMangaOcr',
       );
     }
-    final encoderPath = assets.filePathFor('ocr_encoder');
-    final decoderPath = assets.filePathFor('ocr_decoder');
-    final vocabPath = assets.filePathFor('ocr_vocab');
+    final encoderPath = await assets.verifiedFilePathFor('ocr_encoder');
+    final decoderPath = await assets.verifiedFilePathFor('ocr_decoder');
+    final vocabPath = await assets.verifiedFilePathFor('ocr_vocab');
     final vocabFile = File(vocabPath);
     if (!vocabFile.existsSync()) {
       throw const SourceUnavailable('Manga OCR vocabulary file is missing');

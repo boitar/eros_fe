@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		FC2026101800000000000001 /* PhotoLibraryPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC2026101800000000000002 /* PhotoLibraryPlugin.swift */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		252CCB6AC4FF211C0D125EEA /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2E484F12FF97E4360040832A /* Pods_Runner.framework */; };
 		36BD69AF93B43BC825A96022 /* HapticsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D54F227E16543C455729F0B3 /* HapticsPlugin.swift */; };
@@ -18,16 +17,17 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		A75F47A70F20CE09F24B900B /* LiquidGlassPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3301E49B3D264BF110A738CE /* LiquidGlassPlugin.swift */; };
-		D0A1D2E3F4A5B6C700000001 /* DuoAdaptivePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1D2E3F4A5B6C700000002 /* DuoAdaptivePlugin.swift */; };
-		E1A2B3C4D5E6F70800000001 /* ErosTranslateNativePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A2B3C4D5E6F70800000002 /* ErosTranslateNativePlugin.swift */; };
-		D0A1D2E3F4A5B6C700000003 /* NativeNavigationShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1D2E3F4A5B6C700000004 /* NativeNavigationShell.swift */; };
-		D0A1D2E3F4A5B6C700000011 /* NativeSheetPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1D2E3F4A5B6C700000012 /* NativeSheetPlugin.swift */; };
-		D0A1D2E3F4A5B6C700000013 /* BackgroundDownloadPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1D2E3F4A5B6C700000014 /* BackgroundDownloadPlugin.swift */; };
 		BA373B2925D2A11600C042FA /* SecurityBlurEffect.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA373B2825D2A11600C042FA /* SecurityBlurEffect.swift */; };
 		BAABB8182AF59F36009C2DA3 /* libsqlite3.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = BA1D4D5225B3FC6E00264936 /* libsqlite3.tbd */; };
 		BAABB81B2AF5A144009C2DA3 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = BAABB81D2AF5A144009C2DA3 /* InfoPlist.strings */; };
 		BFED4257903270F2E29ACBB6 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 76AED4914C4C6C44220F53A2 /* GoogleService-Info.plist */; };
+		D0A1D2E3F4A5B6C700000001 /* DuoAdaptivePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1D2E3F4A5B6C700000002 /* DuoAdaptivePlugin.swift */; };
+		D0A1D2E3F4A5B6C700000003 /* NativeNavigationShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1D2E3F4A5B6C700000004 /* NativeNavigationShell.swift */; };
+		D0A1D2E3F4A5B6C700000011 /* NativeSheetPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1D2E3F4A5B6C700000012 /* NativeSheetPlugin.swift */; };
+		D0A1D2E3F4A5B6C700000013 /* BackgroundDownloadPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1D2E3F4A5B6C700000014 /* BackgroundDownloadPlugin.swift */; };
+		E1A2B3C4D5E6F70800000001 /* ErosTranslateNativePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A2B3C4D5E6F70800000002 /* ErosTranslateNativePlugin.swift */; };
 		E949856F3923E96AFA508C2F /* LiquidGlassViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 448D1F32CE0B739E2D09223F /* LiquidGlassViews.swift */; };
+		FC2026101800000000000001 /* PhotoLibraryPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC2026101800000000000002 /* PhotoLibraryPlugin.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -54,7 +54,6 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		FC2026101800000000000002 /* PhotoLibraryPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoLibraryPlugin.swift; sourceTree = "<group>"; };
 		0304BC467603E942949DC27D /* SharePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharePlugin.swift; sourceTree = "<group>"; };
 		1119A10ACEC1E0F8ECE47BE0 /* Pods-Runner.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.profile.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.profile.xcconfig"; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
@@ -101,13 +100,14 @@
 		BAFF47DE2AFC7152008C4C27 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/LaunchScreen.strings; sourceTree = "<group>"; };
 		BAFF47DF2AFC7152008C4C27 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/MainInterface.strings; sourceTree = "<group>"; };
 		BAFF47E02AFC7152008C4C27 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
-		D54F227E16543C455729F0B3 /* HapticsPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HapticsPlugin.swift; sourceTree = "<group>"; };
 		D0A1D2E3F4A5B6C700000002 /* DuoAdaptivePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DuoAdaptivePlugin.swift; sourceTree = "<group>"; };
-		E1A2B3C4D5E6F70800000002 /* ErosTranslateNativePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ErosTranslateNativePlugin.swift; sourceTree = "<group>"; };
 		D0A1D2E3F4A5B6C700000004 /* NativeNavigationShell.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeNavigationShell.swift; sourceTree = "<group>"; };
 		D0A1D2E3F4A5B6C700000012 /* NativeSheetPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeSheetPlugin.swift; sourceTree = "<group>"; };
 		D0A1D2E3F4A5B6C700000014 /* BackgroundDownloadPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BackgroundDownloadPlugin.swift; sourceTree = "<group>"; };
+		D54F227E16543C455729F0B3 /* HapticsPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HapticsPlugin.swift; sourceTree = "<group>"; };
+		E1A2B3C4D5E6F70800000002 /* ErosTranslateNativePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ErosTranslateNativePlugin.swift; sourceTree = "<group>"; };
 		F41D3CF3E08C82EC7233BE93 /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
+		FC2026101800000000000002 /* PhotoLibraryPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoLibraryPlugin.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -223,7 +223,6 @@
 				9705A1C41CF9048500538489 /* Embed Frameworks */,
 				3B06AD1E1E4923F5004D2608 /* Thin Binary */,
 				BA0498CA2553F1EA008DE488 /* Embed App Extensions */,
-				95CD7AC50C01DD7235DDE61E /* [CP] Embed Pods Frameworks */,
 				DD3B3EBCA8C60D8AE3DF5046 /* [CP] Copy Pods Resources */,
 			);
 			buildRules = (
@@ -325,23 +324,6 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "if [ \"$CONFIGURATION\" = \"Debug-SimulatorUI\" ]; then\n  /bin/sh \"$SRCROOT/Runner/filter_simulator_plugin_registrant.sh\" \"$SRCROOT/Runner/GeneratedPluginRegistrant.m\"\nfi\n";
-		};
-		95CD7AC50C01DD7235DDE61E /* [CP] Embed Pods Frameworks */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-Runner/Pods-Runner-frameworks-${CONFIGURATION}-input-files.xcfilelist",
-			);
-			name = "[CP] Embed Pods Frameworks";
-			outputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-Runner/Pods-Runner-frameworks-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-Runner/Pods-Runner-frameworks.sh\"\n";
-			showEnvVarsInLog = 0;
 		};
 		9740EEB61CF901F6004384FC /* Run Script */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -518,7 +500,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.6;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = iphoneos;
@@ -615,7 +597,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.6;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -667,7 +649,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.6;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = iphoneos;
@@ -861,7 +843,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.6;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphonesimulator;

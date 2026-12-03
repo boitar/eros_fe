@@ -1,4 +1,4 @@
-platform :osx, '12.1'
+platform :osx, '14.0'
 
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.
 ENV['COCOAPODS_DISABLE_STATS'] = 'true'
@@ -30,11 +30,15 @@ require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelpe
 flutter_macos_podfile_setup
 
 target 'Runner' do
-  use_frameworks!
+  use_frameworks! :linkage => :static
   use_modular_headers!
 
   # Sparkle's updater and EdDSA-verified appcast support for macOS releases.
   pod 'Sparkle', '2.9.6'
+
+  # Use verified GitHub mirrors for ORT 1.28.0 pods while download.onnxruntime.ai is offline.
+  pod 'onnxruntime-c', :podspec => '../ios/Runner/Podspecs/onnxruntime-c.podspec'
+  pod 'onnxruntime-objc', :podspec => '../ios/Runner/Podspecs/onnxruntime-objc.podspec'
 
   flutter_install_all_macos_pods File.dirname(File.realpath(__FILE__))
 end
@@ -43,7 +47,7 @@ post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_macos_build_settings(target)
     target.build_configurations.each do |config|
-        config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '12.1'
+        config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '14.0'
         config.build_settings['SWIFT_VERSION'] = '5.0'
         config.build_settings['ENABLE_BITCODE'] = 'NO'
 

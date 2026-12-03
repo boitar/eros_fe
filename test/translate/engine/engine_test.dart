@@ -150,6 +150,126 @@ void main() {
     expect(badManager.state.value.phase, ModelPhase.failed);
   });
 
+  test('ModelAssetsManager defaultSpecs pin immutable commit URLs and valid SHA-256 and reject empty/invalid hashes in production', () async {
+    final commitUrlPattern = RegExp(r'/resolve/[0-9a-f]{40}/');
+    expect(ModelAssetsManager.defaultSpecs, hasLength(4));
+    for (final spec in ModelAssetsManager.defaultSpecs) {
+      expect(spec.license, 'Apache-2.0');
+      expect(
+        spec.downloadUrl,
+        isNot(contains('/resolve/main/')),
+        reason: '${spec.id} must not point to mutable main branch',
+      );
+      expect(
+        commitUrlPattern.hasMatch(spec.downloadUrl),
+        isTrue,
+        reason: '${spec.id} URL must pin a 40-char commit SHA',
+      );
+      expect(
+        ModelAssetsManager.isValidSha256(spec.sha256),
+        isTrue,
+        reason: '${spec.id} must declare a valid 64-char hex SHA-256',
+      );
+    }
+
+    final tempDir = await Directory.systemTemp.createTemp('strict_sha_test');
+    addTearDown(() => tempDir.delete(recursive: true));
+
+    // Empty SHA-256 MUST be rejected before download or load in production mode.
+    var downloaderCalled = false;
+    final emptyHashManager = ModelAssetsManager(
+      modelsDir: tempDir.path,
+      specs: const [
+        ModelAssetSpec(
+          id: 'ocr_encoder',
+          filename: 'enc.onnx',
+          downloadUrl: 'https://example.test/enc.onnx',
+          sha256: '',
+          expectedBytes: 10,
+          license: 'Apache-2.0',
+        ),
+      ],
+      downloader:
+          ({
+            required url,
+            required savePath,
+            required onProgress,
+            cancel,
+          }) async {
+            downloaderCalled = true;
+          },
+    );
+    addTearDown(emptyHashManager.dispose);
+
+    await expectLater(emptyHashManager.downloadAll(), throwsStateError);
+    expect(downloaderCalled, isFalse);
+    expect(emptyHashManager.state.value.phase, ModelPhase.failed);
+    await expectLater(
+      emptyHashManager.verifiedFilePathFor('ocr_encoder'),
+      throwsStateError,
+    );
+
+    // Malformed SHA-256 MUST also be rejected.
+    final malformedManager = ModelAssetsManager(
+      modelsDir: tempDir.path,
+      specs: const [
+        ModelAssetSpec(
+          id: 'ocr_decoder',
+          filename: 'dec.onnx',
+          downloadUrl: 'https://example.test/dec.onnx',
+          sha256: 'not-a-valid-sha256',
+          expectedBytes: 10,
+          license: 'Apache-2.0',
+        ),
+      ],
+    );
+    addTearDown(malformedManager.dispose);
+    await expectLater(malformedManager.downloadAll(), throwsStateError);
+
+    // Tampered file already on disk MUST be rejected by verifiedFilePathFor.
+    final payload = Uint8List.fromList([1, 2, 3, 4]);
+    final validSha = sha256.convert(payload).toString();
+    final file = File('${tempDir.path}/tamper.onnx');
+    await file.writeAsBytes(Uint8List.fromList([9, 9, 9, 9]));
+    final tamperManager = ModelAssetsManager(
+      modelsDir: tempDir.path,
+      specs: [
+        ModelAssetSpec(
+          id: 'detector_ogkalu',
+          filename: 'tamper.onnx',
+          downloadUrl: 'https://example.test/tamper.onnx',
+          sha256: validSha,
+          expectedBytes: 4,
+          license: 'Apache-2.0',
+        ),
+      ],
+    );
+    addTearDown(tamperManager.dispose);
+    await expectLater(
+      tamperManager.verifiedFilePathFor('detector_ogkalu'),
+      throwsStateError,
+    );
+
+    // Restoring exact bytes passes verifiedFilePathFor.
+    await file.writeAsBytes(payload);
+    expect(
+      await tamperManager.verifiedFilePathFor('detector_ogkalu'),
+      file.path,
+    );
+  });
+
+  test(
+    'FlutterOnnxRuntimePort degrades gracefully when native plugin is absent',
+    () async {
+      final port = FlutterOnnxRuntimePort();
+      expect(await port.isAvailable(), isFalse);
+      await expectLater(
+        port.openSession('/nonexistent/model.onnx'),
+        throwsA(isA<SourceUnavailable>()),
+      );
+    },
+  );
+
   test('DetectorOgkalu parses RT-DETR outputs, sorts manga order and drops standalone SFX', () async {
     final tempDir = await Directory.systemTemp.createTemp('det_test');
     addTearDown(() => tempDir.delete(recursive: true));
@@ -174,8 +294,10 @@ void main() {
       };
     });
 
+    await File('${tempDir.path}/det.onnx').writeAsBytes(const [1, 2, 3]);
     final assets = ModelAssetsManager(
       modelsDir: tempDir.path,
+      allowUnverifiedForTest: true,
       specs: const [
         ModelAssetSpec(
           id: 'detector_ogkalu',
@@ -246,8 +368,11 @@ void main() {
         };
       });
 
+      await File('${tempDir.path}/enc.onnx').writeAsBytes(const [1, 2]);
+      await File('${tempDir.path}/dec.onnx').writeAsBytes(const [3, 4]);
       final assets = ModelAssetsManager(
         modelsDir: tempDir.path,
+        allowUnverifiedForTest: true,
         specs: const [
           ModelAssetSpec(
             id: 'ocr_encoder',

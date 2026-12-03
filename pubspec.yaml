@@ -216,6 +216,7 @@ dependencies:
   path: ^1.9.1
   crypto: ^3.0.6
   flutter_secure_storage: ^10.0.0
+  flutter_onnxruntime: ^1.10.0
 
 dev_dependencies:
   flutter_test:

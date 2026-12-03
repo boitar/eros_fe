@@ -11,7 +11,9 @@ import '../contract/source.dart';
 
 /// Descriptor for a single downloadable on-device model artifact.
 ///
-/// B4/R2 license gate: ONLY Apache-2.0 / MIT assets are permitted in v1.
+/// B4/R2 license gate: ONLY Apache-2.0 / MIT assets are permitted in v1, and
+/// every production artifact MUST pin an immutable commit URL and verified
+/// 64-character lowercase hexadecimal SHA-256 digest.
 @immutable
 class ModelAssetSpec {
   const ModelAssetSpec({
@@ -27,8 +29,7 @@ class ModelAssetSpec {
   final String filename;
   final String downloadUrl;
 
-  /// Full lowercase hex SHA-256 checksum (or empty to skip in dev fixtures only
-  /// when [allowEmptySha256] is set explicitly).
+  /// Required 64-char lowercase hex SHA-256 checksum.
   final String sha256;
   final int expectedBytes;
   final String license;
@@ -42,8 +43,9 @@ typedef ModelFileDownloader = Future<void> Function({
   CancelToken? cancel,
 });
 
-/// Manages on-demand local model assets, SHA-256 verification, iOS iCloud
-/// backup exclusion (R4), 2-minute idle auto-unload, and memory-warning unload.
+/// Manages on-demand local model assets, strict SHA-256 verification, iOS
+/// iCloud backup exclusion (R4), 2-minute idle auto-unload, and memory-warning
+/// unload.
 class ModelAssetsManager {
   ModelAssetsManager({
     required this.modelsDir,
@@ -52,6 +54,7 @@ class ModelAssetsManager {
     ModelFileDownloader? downloader,
     this.idleUnloadDuration = const Duration(minutes: 2),
     this.onUnloadModels,
+    this.allowUnverifiedForTest = false,
   }) : _downloader = downloader ?? _defaultDioDownloader,
        _state = ValueNotifier(
          const ModelDownloadState(ModelPhase.notDownloaded),
@@ -59,13 +62,20 @@ class ModelAssetsManager {
     _refreshInitialState();
   }
 
+  static final RegExp _sha256HexPattern = RegExp(r'^[0-9a-f]{64}$');
+
+  /// Returns whether [digest] is a valid 64-char lowercase hexadecimal SHA-256.
+  static bool isValidSha256(String digest) =>
+      _sha256HexPattern.hasMatch(digest);
+
   /// Compliant Apache-2.0 model manifest (B4/R2: never GPL CTD / CC-BY-NC).
+  /// Every URL is pinned to an immutable 40-char commit SHA and verified LFS
+  /// / blob SHA-256 checksum.
   static const List<ModelAssetSpec> defaultSpecs = [
     ModelAssetSpec(
       id: 'detector_ogkalu',
       filename: 'detector-v4-s_int8.onnx',
-      downloadUrl: 'https://huggingface.co/ogkalu/comic-text-and-bubble-detector/resolve/16e8a622f9/detector-v4-s_int8.onnx',
-      // Verified LFS SHA-256 for ogkalu/comic-text-and-bubble-detector@16e8a622f9.
+      downloadUrl: 'https://huggingface.co/ogkalu/comic-text-and-bubble-detector/resolve/16e8a622f91fabc6b5b65c96d32d1183f8843546/detector-v4-s_int8.onnx',
       sha256:
           '5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79',
       expectedBytes: 11120765,
@@ -74,25 +84,28 @@ class ModelAssetsManager {
     ModelAssetSpec(
       id: 'ocr_encoder',
       filename: 'manga_ocr_encoder_int8.onnx',
-      downloadUrl: 'https://huggingface.co/kha-white/manga-ocr-base/resolve/main/encoder_model_quantized.onnx',
-      sha256: '',
-      expectedBytes: 42 * 1024 * 1024,
+      downloadUrl: 'https://huggingface.co/onnx-community/manga-ocr-base-ONNX/resolve/f9023406bb2f6b17df67bc4a327c56ecd20611f0/onnx/encoder_model_int8.onnx',
+      sha256:
+          'ddd1af56963093795705fa38da6ce7e6567d1658e7c7359db7e13fcd37dbf279',
+      expectedBytes: 86967767,
       license: 'Apache-2.0',
     ),
     ModelAssetSpec(
       id: 'ocr_decoder',
       filename: 'manga_ocr_decoder_int8.onnx',
-      downloadUrl: 'https://huggingface.co/kha-white/manga-ocr-base/resolve/main/decoder_model_quantized.onnx',
-      sha256: '',
-      expectedBytes: 45 * 1024 * 1024,
+      downloadUrl: 'https://huggingface.co/onnx-community/manga-ocr-base-ONNX/resolve/f9023406bb2f6b17df67bc4a327c56ecd20611f0/onnx/decoder_model_int8.onnx',
+      sha256:
+          '2e7177d2b0a59f1c612b694ed70c13971bee765cc2b2bc7bc9376e4753652f27',
+      expectedBytes: 29627936,
       license: 'Apache-2.0',
     ),
     ModelAssetSpec(
       id: 'ocr_vocab',
       filename: 'manga_ocr_vocab.txt',
-      downloadUrl: 'https://huggingface.co/kha-white/manga-ocr-base/resolve/main/vocab.txt',
-      sha256: '',
-      expectedBytes: 64 * 1024,
+      downloadUrl: 'https://huggingface.co/kha-white/manga-ocr-base/resolve/aa6573bd10b0d446cbf622e29c3e084914df9741/vocab.txt',
+      sha256:
+          '344fbb6b8bf18c57839e924e2c9365434697e0227fac00b88bb4899b78aa594d',
+      expectedBytes: 24072,
       license: 'Apache-2.0',
     ),
   ];
@@ -104,6 +117,10 @@ class ModelAssetsManager {
   final Duration idleUnloadDuration;
   final Future<void> Function()? onUnloadModels;
 
+  /// Only set to `true` in isolated unit tests using synthetic dummy fixtures.
+  /// Production defaults to `false` (strict fail-closed SHA-256 verification).
+  final bool allowUnverifiedForTest;
+
   final ValueNotifier<ModelDownloadState> _state;
   Timer? _idleTimer;
   Future<void>? _activeDownload;
@@ -113,16 +130,40 @@ class ModelAssetsManager {
   int get totalExpectedBytes =>
       specs.fold<int>(0, (sum, spec) => sum + spec.expectedBytes);
 
+  ModelAssetSpec _specFor(String assetId) => specs.firstWhere(
+    (s) => s.id == assetId,
+    orElse: () => throw ArgumentError('Unknown model asset: $assetId'),
+  );
+
   String filePathFor(String assetId) {
-    final spec = specs.firstWhere(
-      (s) => s.id == assetId,
-      orElse: () => throw ArgumentError('Unknown model asset: $assetId'),
-    );
+    final spec = _specFor(assetId);
+    _assertChecksumConfigured(spec);
     return p.join(modelsDir, spec.filename);
+  }
+
+  /// Resolves [assetId] and verifies its on-disk SHA-256 checksum before load.
+  Future<String> verifiedFilePathFor(String assetId) async {
+    final spec = _specFor(assetId);
+    _assertChecksumConfigured(spec);
+    final path = p.join(modelsDir, spec.filename);
+    final file = File(path);
+    if (!file.existsSync() || file.lengthSync() == 0) {
+      throw SourceUnavailable('Model asset ${spec.id} is not downloaded');
+    }
+    if (!allowUnverifiedForTest) {
+      final valid = await verifySha256(file, spec.sha256);
+      if (!valid) {
+        throw StateError('SHA-256 verification failed for ${spec.id}');
+      }
+    }
+    return path;
   }
 
   bool get isReadyOnDisk {
     for (final spec in specs) {
+      if (!allowUnverifiedForTest && !isValidSha256(spec.sha256)) {
+        return false;
+      }
       final file = File(p.join(modelsDir, spec.filename));
       if (!file.existsSync() || file.lengthSync() == 0) {
         return false;
@@ -137,6 +178,14 @@ class ModelAssetsManager {
         ModelPhase.ready,
         received: totalExpectedBytes,
         total: totalExpectedBytes,
+      );
+    }
+  }
+
+  void _assertChecksumConfigured(ModelAssetSpec spec) {
+    if (!allowUnverifiedForTest && !isValidSha256(spec.sha256)) {
+      throw StateError(
+        'Model asset ${spec.id} is missing a valid 64-char SHA-256 checksum',
       );
     }
   }
@@ -180,13 +229,13 @@ class ModelAssetsManager {
     if (cancel?.isCancelled == true) {
       throw const TranslateCancelled();
     }
-    if (isReadyOnDisk) {
-      _state.value = ModelDownloadState(
-        ModelPhase.ready,
-        received: totalExpectedBytes,
-        total: totalExpectedBytes,
-      );
-      return;
+
+    // Fail closed before any network or disk I/O if any spec lacks a valid SHA-256.
+    try {
+      specs.forEach(_assertChecksumConfigured);
+    } catch (error) {
+      _state.value = ModelDownloadState(ModelPhase.failed, error: error);
+      rethrow;
     }
 
     final dir = Directory(modelsDir);
@@ -207,8 +256,10 @@ class ModelAssetsManager {
         final targetPath = p.join(modelsDir, spec.filename);
         final targetFile = File(targetPath);
         if (targetFile.existsSync() && targetFile.lengthSync() > 0) {
-          if (spec.sha256.isEmpty ||
-              await verifySha256(targetFile, spec.sha256)) {
+          final existingOk =
+              allowUnverifiedForTest ||
+              await verifySha256(targetFile, spec.sha256);
+          if (existingOk) {
             completedBytes += spec.expectedBytes;
             _state.value = ModelDownloadState(
               ModelPhase.downloading,
@@ -258,7 +309,7 @@ class ModelAssetsManager {
           total: totalBytes,
         );
 
-        if (spec.sha256.isNotEmpty) {
+        if (!allowUnverifiedForTest) {
           final valid = await verifySha256(partFile, spec.sha256);
           if (!valid) {
             await partFile.delete();
@@ -301,11 +352,11 @@ class ModelAssetsManager {
   }
 
   static Future<bool> verifySha256(File file, String expectedHex) async {
-    if (!file.existsSync()) {
+    if (!file.existsSync() || !isValidSha256(expectedHex)) {
       return false;
     }
     final digest = await sha256.bind(file.openRead()).first;
-    return digest.toString().toLowerCase() == expectedHex.toLowerCase();
+    return digest.toString().toLowerCase() == expectedHex;
   }
 
   static Future<void> _defaultDioDownloader({

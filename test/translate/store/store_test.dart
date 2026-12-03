@@ -207,4 +207,89 @@ void main() {
       'Auth error for [REDACTED] on host',
     );
   });
+
+  test('LayerRepository serializes concurrent read-modify-write updates on the same imageKey with zero lost updates', () async {
+    final repo = InMemoryLayerRepository(
+      artificialDelay: const Duration(milliseconds: 15),
+    );
+    await repo.saveLayer(_sampleLayer());
+
+    const sysKey = 'system:v1:-:zh-Hans';
+    const gooKey = 'google:v1:-:zh-Hans';
+
+    // Concurrent upserts of two different sources + pin on the exact same imageKey.
+    await Future.wait([
+      repo.upsertSourceVersion(
+        'eh:0123456789',
+        resultKey: sysKey,
+        sourceId: 'system',
+        version: TranslationVersion(
+          texts: const {'b0': '系统并发译', 'b1': '系统朝'},
+          createdAt: DateTime.utc(2026, 12, 3, 4),
+          ocrRevisions: const {'b0': 0, 'b1': 0},
+        ),
+      ),
+      repo.upsertSourceVersion(
+        'eh:0123456789',
+        resultKey: gooKey,
+        sourceId: 'google',
+        version: TranslationVersion(
+          texts: const {'b0': '谷歌并发译', 'b1': '谷歌朝'},
+          createdAt: DateTime.utc(2026, 12, 3, 5),
+          ocrRevisions: const {'b0': 0, 'b1': 0},
+        ),
+      ),
+      repo.pinBubble(
+        'eh:0123456789',
+        const BubblePin(bubbleId: 'b0', editedText: '并发手改'),
+      ),
+    ]);
+
+    final layer = (await repo.getLayer('eh:0123456789'))!;
+    expect(layer.results.keys, containsAll([sysKey, gooKey]));
+    expect(layer.results[sysKey]!.currentVersion.texts['b0'], '系统并发译');
+    expect(layer.results[gooKey]!.currentVersion.texts['b0'], '谷歌并发译');
+    expect(layer.pins['b0']?.editedText, '并发手改');
+  });
+
+  test('resolveFreshBubbleText invalidates stale ocrRevision while preserving manual editedText', () async {
+    final repo = InMemoryLayerRepository();
+    await repo.saveLayer(_sampleLayer());
+
+    const sysKey = 'system:v1:-:zh-Hans';
+    await repo.upsertSourceVersion(
+      'eh:0123456789',
+      resultKey: sysKey,
+      sourceId: 'system',
+      version: TranslationVersion(
+        texts: const {'b0': '旧OCR译文', 'b1': '旧旁白'},
+        createdAt: DateTime.utc(2026, 12, 3, 1),
+        ocrRevisions: const {'b0': 0, 'b1': 0},
+      ),
+    );
+
+    // Increment ocrRevision for b0.
+    await repo.updateBubbleOcr(
+      'eh:0123456789',
+      bubbleId: 'b0',
+      sourceText: '新OCR原文',
+    );
+    var layer = (await repo.getLayer('eh:0123456789'))!;
+    final b0 = layer.bubbles.firstWhere((b) => b.id == 'b0');
+    final b1 = layer.bubbles.firstWhere((b) => b.id == 'b1');
+
+    // b0 translation from ocrRevision 0 is now stale -> null; b1 remains fresh.
+    expect(resolveFreshBubbleText(layer, b0, sysKey), isNull);
+    expect(resolveFreshBubbleText(layer, b1, sysKey), '旧旁白');
+    expect(staleBubbleIdsFor(layer, sysKey), ['b0']);
+
+    // Manual editedText still takes highest priority even when ocrRevision changed.
+    await repo.pinBubble(
+      'eh:0123456789',
+      const BubblePin(bubbleId: 'b0', editedText: '手动保留译文'),
+    );
+    layer = (await repo.getLayer('eh:0123456789'))!;
+    expect(resolveFreshBubbleText(layer, b0, sysKey), '手动保留译文');
+    expect(staleBubbleIdsFor(layer, sysKey), isEmpty);
+  });
 }

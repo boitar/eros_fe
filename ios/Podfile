@@ -1,5 +1,5 @@
 # source 'https://github.com/CocoaPods/Specs.git'
-$iOSVersion = '15.5'
+$iOSVersion = '16.0'
 platform :ios, $iOSVersion
 # Pod::PICKER_MEDIA = false, Pod::PICKER_AUDIO = false
 
@@ -34,8 +34,12 @@ flutter_ios_podfile_setup
 # pod 'GoogleMLKit/LanguageID'
 
 target 'Runner' do
-  use_frameworks!
+  use_frameworks! :linkage => :static
   use_modular_headers!
+
+  # Use verified GitHub mirrors for ORT 1.28.0 pods while download.onnxruntime.ai is offline.
+  pod 'onnxruntime-c', :podspec => 'Runner/Podspecs/onnxruntime-c.podspec'
+  pod 'onnxruntime-objc', :podspec => 'Runner/Podspecs/onnxruntime-objc.podspec'
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
 end

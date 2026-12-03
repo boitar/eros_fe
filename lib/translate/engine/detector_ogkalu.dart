@@ -48,7 +48,7 @@ class DetectorOgkalu implements BubbleDetector {
         'On-device ONNX Runtime unavailable for DetectorOgkalu',
       );
     }
-    final modelPath = assets.filePathFor('detector_ogkalu');
+    final modelPath = await assets.verifiedFilePathFor('detector_ogkalu');
     _session = await ortPort.openSession(modelPath);
     assets.markUsed();
   }

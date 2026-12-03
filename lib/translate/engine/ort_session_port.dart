@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_onnxruntime/flutter_onnxruntime.dart' as fort;
 
 import '../contract/source.dart';
 
@@ -34,6 +35,13 @@ class OrtTensor {
       return data as Int64List;
     }
     throw StateError('Expected Int64List tensor, got $type');
+  }
+
+  Uint8List get asUint8 {
+    if (data is Uint8List) {
+      return data as Uint8List;
+    }
+    throw StateError('Expected Uint8List tensor, got $type');
   }
 
   int get elementCount => shape.fold<int>(1, (acc, dim) => acc * dim);
@@ -72,32 +80,43 @@ abstract interface class OrtSession {
 /// Pluggable ONNX Runtime backend port.
 ///
 /// Decouples detector & OCR implementations from any specific ORT binding
-/// (MethodChannel, native FFI, or test fakes).
+/// (`flutter_onnxruntime`, test fakes, or custom bridges).
 abstract interface class OrtSessionPort {
   Future<bool> isAvailable();
 
   Future<OrtSession> openSession(String modelPath);
 }
 
-/// MethodChannel-backed [OrtSessionPort] (`eros/ort-session`).
+/// Production [OrtSessionPort] backed by `flutter_onnxruntime` (MIT).
 ///
-/// Gracefully reports unavailable when no native ORT runtime plugin is linked.
-class MethodChannelOrtSessionPort implements OrtSessionPort {
-  MethodChannelOrtSessionPort({MethodChannel? channel})
-    : _channel = channel ?? const MethodChannel(channelName);
+/// Supports iOS 16+, macOS 14+, Android, Windows, and Linux; degrades
+/// gracefully (`isAvailable() == false` -> [SourceUnavailable]) when the native
+/// runtime is unavailable on the host environment.
+class FlutterOnnxRuntimePort implements OrtSessionPort {
+  FlutterOnnxRuntimePort({
+    fort.OnnxRuntime? runtime,
+    this.intraOpNumThreads = 2,
+    this.interOpNumThreads = 1,
+    this.preferredProviders,
+  }) : _runtime = runtime ?? fort.OnnxRuntime();
 
-  static const String channelName = 'eros/ort-session';
-
-  final MethodChannel _channel;
+  final fort.OnnxRuntime _runtime;
+  final int intraOpNumThreads;
+  final int interOpNumThreads;
+  final List<fort.OrtProvider>? preferredProviders;
 
   @override
   Future<bool> isAvailable() async {
     try {
-      final ok = await _channel.invokeMethod<bool>('isAvailable');
-      return ok ?? false;
+      final providers = await _runtime.getAvailableProviders();
+      return providers.isNotEmpty;
     } on MissingPluginException {
       return false;
     } on PlatformException {
+      return false;
+    } on UnsupportedError {
+      return false;
+    } catch (_) {
       return false;
     }
   }
@@ -105,54 +124,98 @@ class MethodChannelOrtSessionPort implements OrtSessionPort {
   @override
   Future<OrtSession> openSession(String modelPath) async {
     try {
-      final sessionId = await _channel.invokeMethod<String>('openSession', {
-        'modelPath': modelPath,
-      });
-      if (sessionId == null || sessionId.isEmpty) {
-        throw const SourceUnavailable('ORT session creation returned null');
-      }
-      return _MethodChannelOrtSession(_channel, sessionId);
+      final providers = preferredProviders ?? await _selectProviders();
+      final options = fort.OrtSessionOptions(
+        intraOpNumThreads: intraOpNumThreads,
+        interOpNumThreads: interOpNumThreads,
+        providers: providers.isEmpty ? null : providers,
+      );
+      final session = await _runtime.createSession(modelPath, options: options);
+      return _FlutterOrtSession(session);
     } on MissingPluginException {
       throw const SourceUnavailable(
-        'On-device ONNX Runtime bridge is not linked on this build',
+        'On-device ONNX Runtime plugin is not registered on this platform',
       );
     } on PlatformException catch (e) {
-      throw SourceUnavailable(e.message ?? 'Failed to open ORT session');
+      throw SourceUnavailable(
+        e.message ?? 'Failed to open ONNX Runtime session (${e.code})',
+      );
+    } on UnsupportedError catch (e) {
+      throw SourceUnavailable(
+        e.message ?? 'On-device ONNX Runtime is unsupported on this platform',
+      );
+    } catch (e) {
+      throw SourceUnavailable('On-device ONNX Runtime unavailable: $e');
+    }
+  }
+
+  Future<List<fort.OrtProvider>> _selectProviders() async {
+    try {
+      final available = await _runtime.getAvailableProviders();
+      if (available.isEmpty) {
+        return const [];
+      }
+      final chosen = <fort.OrtProvider>[];
+      // Prefer hardware acceleration where available, with CPU fallback.
+      for (final candidate in const [
+        fort.OrtProvider.CORE_ML,
+        fort.OrtProvider.NNAPI,
+        fort.OrtProvider.XNNPACK,
+        fort.OrtProvider.CPU,
+      ]) {
+        if (available.contains(candidate)) {
+          chosen.add(candidate);
+        }
+      }
+      return chosen.isEmpty ? available : chosen;
+    } catch (_) {
+      return const [];
     }
   }
 }
 
-class _MethodChannelOrtSession implements OrtSession {
-  _MethodChannelOrtSession(this._channel, this._sessionId);
+class _FlutterOrtSession implements OrtSession {
+  _FlutterOrtSession(this._inner);
 
-  final MethodChannel _channel;
-  final String _sessionId;
+  final fort.OrtSession _inner;
   bool _closed = false;
 
   @override
   Future<Map<String, OrtTensor>> run(Map<String, OrtTensor> inputs) async {
     if (_closed) {
-      throw StateError('ORT session already closed');
+      throw StateError('ONNX Runtime session already closed');
     }
+
+    final ortInputs = <String, fort.OrtValue>{};
+    Map<String, fort.OrtValue>? ortOutputs;
     try {
-      final raw = await _channel.invokeMapMethod<String, Object?>('run', {
-        'sessionId': _sessionId,
-        'inputs': {
-          for (final entry in inputs.entries)
-            entry.key: entry.value.toChannelMap(),
-        },
-      });
-      if (raw == null) {
-        return const {};
+      for (final entry in inputs.entries) {
+        ortInputs[entry.key] = await _toOrtValue(entry.value);
       }
-      return {
-        for (final entry in raw.entries)
-          entry.key: OrtTensor.fromChannelMap(
-            entry.value as Map<Object?, Object?>,
-          ),
-      };
+
+      ortOutputs = await _inner.run(ortInputs);
+      final result = <String, OrtTensor>{};
+      for (final entry in ortOutputs.entries) {
+        result[entry.key] = await _fromOrtValue(entry.value);
+      }
+      return result;
     } on PlatformException catch (e) {
-      throw SourceUnavailable(e.message ?? 'ORT inference failed');
+      throw SourceUnavailable(
+        e.message ?? 'ONNX Runtime inference failed (${e.code})',
+      );
+    } finally {
+      for (final val in ortInputs.values) {
+        try {
+          await val.dispose();
+        } catch (_) {}
+      }
+      if (ortOutputs != null) {
+        for (final val in ortOutputs.values) {
+          try {
+            await val.dispose();
+          } catch (_) {}
+        }
+      }
     }
   }
 
@@ -163,10 +226,58 @@ class _MethodChannelOrtSession implements OrtSession {
     }
     _closed = true;
     try {
-      await _channel.invokeMethod<void>('closeSession', {
-        'sessionId': _sessionId,
-      });
+      await _inner.close();
     } catch (_) {}
+  }
+
+  static Future<fort.OrtValue> _toOrtValue(OrtTensor tensor) async {
+    final Object typed = switch (tensor.type) {
+      OrtTensorType.float32 => tensor.asFloat32,
+      OrtTensorType.int64 => tensor.asInt64,
+      OrtTensorType.uint8 => tensor.asUint8,
+    };
+    return fort.OrtValue.fromList(typed, tensor.shape);
+  }
+
+  static Future<OrtTensor> _fromOrtValue(fort.OrtValue value) async {
+    final flat = await value.asFlattenedList();
+    final shape = List<int>.unmodifiable(value.shape);
+    switch (value.dataType) {
+      case fort.OrtDataType.float32:
+      case fort.OrtDataType.float16:
+      case fort.OrtDataType.bfloat16:
+        final buf = Float32List(flat.length);
+        for (var i = 0; i < flat.length; i++) {
+          buf[i] = (flat[i] as num).toDouble();
+        }
+        return OrtTensor.float32(buf, shape);
+      case fort.OrtDataType.int64:
+      case fort.OrtDataType.int32:
+      case fort.OrtDataType.int16:
+      case fort.OrtDataType.int8:
+      case fort.OrtDataType.uint32:
+      case fort.OrtDataType.uint64:
+      case fort.OrtDataType.uint16:
+        final buf = Int64List(flat.length);
+        for (var i = 0; i < flat.length; i++) {
+          buf[i] = (flat[i] as num).toInt();
+        }
+        return OrtTensor.int64(buf, shape);
+      case fort.OrtDataType.uint8:
+      case fort.OrtDataType.bool:
+        final buf = Uint8List(flat.length);
+        for (var i = 0; i < flat.length; i++) {
+          final item = flat[i];
+          buf[i] = item is bool ? (item ? 1 : 0) : (item as num).toInt();
+        }
+        return OrtTensor.uint8(buf, shape);
+      case fort.OrtDataType.string:
+      case fort.OrtDataType.complex64:
+      case fort.OrtDataType.complex128:
+        throw SourceUnavailable(
+          'Unsupported ONNX Runtime output tensor type: ${value.dataType}',
+        );
+    }
   }
 }
 

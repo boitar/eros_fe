@@ -38,7 +38,7 @@ Future<ImageTranslateService> registerImageTranslateHost({
   final resolvedSecretStore = secretStore ?? SecureSecretStore();
   final resolvedBridge = nativeBridge ?? PlatformNativeTranslateBridge();
   final resolvedCondition = deviceCondition ?? PlatformDeviceConditionProbe();
-  final resolvedOrt = ortPort ?? MethodChannelOrtSessionPort();
+  final resolvedOrt = ortPort ?? FlutterOnnxRuntimePort();
 
   final repository = IsarLayerRepository(isar);
   final patchStore = PatchStore(p.join(cachePath, 'translate_patches'));

@@ -85,7 +85,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   final PatchImageLruCache _patchCache;
   final Map<int, ValueNotifier<PageTranslateState>> _pages = {};
   final Map<int, ImageKey> _serToImageKey = {};
-  final Map<int, Future<void>> _inFlightPages = {};
+  final Map<(int, String, String), Future<void>> _inFlightPages = {};
   final Set<int> _readSers = {};
   final StreamController<ReaderTranslateEvent> _events =
       StreamController<ReaderTranslateEvent>.broadcast();
@@ -479,6 +479,14 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         version >= sourceResult.versions.length) {
       return;
     }
+    final bubble = layer.bubbles.where((b) => b.id == bubbleId).firstOrNull;
+    if (bubble == null) {
+      return;
+    }
+    // Reject stale translation versions generated against an older ocrRevision.
+    if (!isVersionFreshForBubble(sourceResult.versions[version], bubble)) {
+      return;
+    }
     final updated = await repository.pinBubble(
       layer.imageKey,
       BubblePin(bubbleId: bubbleId, resultKey: targetKey, version: version),
@@ -682,6 +690,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
   }
 
+  bool _isCurrentJob(String sourceId, String targetLang) =>
+      !_disposed &&
+      _snapshot.value.activeSourceId == sourceId &&
+      _settings.targetLang == targetLang;
+
   Future<void> _translatePageInternal(
     int ser, {
     required int priority,
@@ -692,37 +705,43 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     if (_disposed || ser < 1 || ser > session.images.fileCount) {
       return;
     }
-    final existingFlight = _inFlightPages[ser];
+    final jobSourceId = _snapshot.value.activeSourceId;
+    final jobTargetLang = _settings.targetLang;
+    final flightKey = (ser, jobSourceId, jobTargetLang);
+    final existingFlight = _inFlightPages[flightKey];
     if (existingFlight != null && !forceRetranslate) {
       return existingFlight;
     }
     final future = _runPagePipeline(
       ser,
+      jobSourceId: jobSourceId,
+      jobTargetLang: jobTargetLang,
       priority: priority,
       isPrefetch: isPrefetch,
       forceRetranslate: forceRetranslate,
       allowCachedFallback: allowCachedFallback,
     );
-    _inFlightPages[ser] = future;
+    _inFlightPages[flightKey] = future;
     try {
       await future;
     } finally {
-      if (identical(_inFlightPages[ser], future)) {
-        _inFlightPages.remove(ser);
+      if (identical(_inFlightPages[flightKey], future)) {
+        _inFlightPages.remove(flightKey);
       }
     }
   }
 
   Future<void> _runPagePipeline(
     int ser, {
+    required String jobSourceId,
+    required String jobTargetLang,
     required int priority,
     required bool isPrefetch,
     required bool forceRetranslate,
     required bool allowCachedFallback,
   }) async {
     final gen = _generation;
-    final activeSourceId = _snapshot.value.activeSourceId;
-    final provider = registry.findById(activeSourceId, _settings);
+    final provider = registry.findById(jobSourceId, _settings);
     if (provider == null) {
       return;
     }
@@ -734,8 +753,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       return;
     }
 
-    final targetLang = _settings.targetLang;
-    final targetResultKey = provider.resultKeyFor(targetLang);
+    final targetResultKey = provider.resultKeyFor(jobTargetLang);
     final tag = isPrefetch ? _prefetchTag(ser) : _visibleTag(ser);
     final cancel = SimpleCancelToken();
 
@@ -746,10 +764,12 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       }
       _serToImageKey[ser] = imageRef.imageKey;
 
-      // Fast path: check cached layer first.
+      // Fast path: check cached layer first (requiring fresh ocrRevision).
       final cachedLayer = await repository.getLayer(imageRef.imageKey);
       if (cachedLayer != null && !forceRetranslate) {
-        if (cachedLayer.results.containsKey(targetResultKey)) {
+        final staleForTarget = staleBubbleIdsFor(cachedLayer, targetResultKey);
+        if (cachedLayer.results.containsKey(targetResultKey) &&
+            staleForTarget.isEmpty) {
           final rendered = await scheduler.renderLayer(
             layer: cachedLayer,
             resultKey: targetResultKey,
@@ -758,7 +778,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             tag: tag,
             loadBytesIfNeeded: imageRef.loadBytes,
           );
-          if (_disposed) {
+          if (!_isCurrentJob(jobSourceId, jobTargetLang)) {
             return;
           }
           _setPageState(
@@ -781,40 +801,48 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           return;
         }
 
-        // Source-switch revisit path: immediately display any prior cached
-        // source result, then translate the new source in the background.
+        // Source-switch revisit path: immediately display a prior cached
+        // source result (only if it has fresh translations matching current
+        // ocrRevision), then translate the new source in the background.
         if (allowCachedFallback && cachedLayer.results.isNotEmpty) {
-          final fallbackKey = cachedLayer.results.keys.last;
-          final fallbackRendered = await scheduler.renderLayer(
-            layer: cachedLayer,
-            resultKey: fallbackKey,
-            settings: _settings,
-            priority: priority,
-            tag: tag,
-            loadBytesIfNeeded: imageRef.loadBytes,
+          final fallbackKey = _pickFreshFallbackResultKey(
+            cachedLayer,
+            excludeKey: targetResultKey,
           );
-          if (!_disposed) {
-            _setPageState(
-              ser,
-              PageTranslateState(
-                ser: ser,
-                phase: PageTranslatePhase.translating,
-                progress: 0.6,
-                resultKey: fallbackKey,
-                showingFallbackSource: true,
-                fromCache: true,
-                bubbles: fallbackRendered.renders,
-                detectedBoxes: [
-                  for (final b in fallbackRendered.layer.bubbles) b.textBox,
-                ],
-                revision: page(ser).value.revision + 1,
-              ),
+          if (fallbackKey != null) {
+            final fallbackRendered = await scheduler.renderLayer(
+              layer: cachedLayer,
+              resultKey: fallbackKey,
+              settings: _settings,
+              priority: priority,
+              tag: tag,
+              loadBytesIfNeeded: imageRef.loadBytes,
             );
+            if (_isCurrentJob(jobSourceId, jobTargetLang) &&
+                fallbackRendered.renders.isNotEmpty) {
+              _setPageState(
+                ser,
+                PageTranslateState(
+                  ser: ser,
+                  phase: PageTranslatePhase.translating,
+                  progress: 0.6,
+                  resultKey: fallbackKey,
+                  showingFallbackSource: true,
+                  fromCache: true,
+                  bubbles: fallbackRendered.renders,
+                  detectedBoxes: [
+                    for (final b in fallbackRendered.layer.bubbles) b.textBox,
+                  ],
+                  revision: page(ser).value.revision + 1,
+                ),
+              );
+            }
           }
         }
       }
 
-      if (!_disposed && page(ser).value.bubbles.isEmpty) {
+      if (_isCurrentJob(jobSourceId, jobTargetLang) &&
+          page(ser).value.bubbles.isEmpty) {
         _setPageState(
           ser,
           PageTranslateState(
@@ -841,7 +869,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
               partialBubbles,
               revealedBubbleId,
             }) {
-              if (_disposed) {
+              if (!_isCurrentJob(jobSourceId, jobTargetLang)) {
                 return;
               }
               final prev = page(ser).value;
@@ -870,7 +898,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       final translatedLayer = await scheduler.translateLayer(
         layer: detected.layer,
         provider: provider,
-        targetLang: targetLang,
+        targetLang: jobTargetLang,
         priority: allowCachedFallback && cachedLayer != null
             ? TranslateScheduler.priorityRevisitRefresh
             : priority,
@@ -879,7 +907,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         context: prevContext,
         cancel: cancel,
         onChunk: (bubbleId, _, progress) {
-          if (_disposed) {
+          if (!_isCurrentJob(jobSourceId, jobTargetLang)) {
             return;
           }
           final prev = page(ser).value;
@@ -901,7 +929,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         },
       );
 
-      if (_disposed) {
+      // If the user switched source or target language while this job was
+      // running, keep the completed translation cached in LayerRepository and
+      // discard the stale UI update so it never overwrites the new source.
+      if (!_isCurrentJob(jobSourceId, jobTargetLang)) {
+        await _refreshSourceStatusesForCurrentPage();
         return;
       }
 
@@ -915,12 +947,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         loadBytesIfNeeded: imageRef.loadBytes,
       );
 
-      if (_disposed) {
+      if (!_isCurrentJob(jobSourceId, jobTargetLang)) {
         return;
       }
 
-      // Always publish if still targeting this source (even if user jumped away,
-      // the layer is already cached in LayerRepository!).
+      // Always publish if still targeting this source & language.
       if (gen == _generation || _snapshot.value.currentSers.contains(ser)) {
         _setPageState(
           ser,
@@ -942,18 +973,36 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     } on TranslateCancelled {
       // Expected on jump or toggle-off; leave cached/idle state intact.
     } on TranslateFailure catch (failure) {
-      if (!_disposed) {
-        _handleProviderFailure(ser, activeSourceId, failure);
+      if (_isCurrentJob(jobSourceId, jobTargetLang)) {
+        _handleProviderFailure(ser, jobSourceId, failure);
       }
     } catch (error) {
-      if (!_disposed) {
+      if (_isCurrentJob(jobSourceId, jobTargetLang)) {
         _handleProviderFailure(
           ser,
-          activeSourceId,
+          jobSourceId,
           SourceUnavailable(error.toString()),
         );
       }
     }
+  }
+
+  ResultKey? _pickFreshFallbackResultKey(
+    TranslationLayer layer, {
+    required ResultKey excludeKey,
+  }) {
+    for (final key in layer.results.keys.toList().reversed) {
+      if (key == excludeKey) {
+        continue;
+      }
+      final hasFresh = layer.bubbles.any(
+        (b) => resolveFreshBubbleText(layer, b, key) != null,
+      );
+      if (hasFresh) {
+        return key;
+      }
+    }
+    return null;
   }
 
   void _handleProviderFailure(
@@ -1014,14 +1063,13 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   }
 
   Future<void> _rerenderAndPublish(int ser, TranslationLayer layer) async {
-    final provider = registry.findById(
-      _snapshot.value.activeSourceId,
-      _settings,
-    );
+    final activeSourceId = _snapshot.value.activeSourceId;
+    final targetLang = _settings.targetLang;
+    final provider = registry.findById(activeSourceId, _settings);
     if (provider == null) {
       return;
     }
-    final resultKey = provider.resultKeyFor(_settings.targetLang);
+    final resultKey = provider.resultKeyFor(targetLang);
     final rendered = await scheduler.renderLayer(
       layer: layer,
       resultKey: resultKey,
@@ -1029,7 +1077,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       priority: TranslateScheduler.priorityVisible,
       tag: _visibleTag(ser),
     );
-    if (_disposed) {
+    if (!_isCurrentJob(activeSourceId, targetLang)) {
       return;
     }
     _setPageState(
@@ -1166,7 +1214,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         return SourcePageStatus.showing;
       }
     }
-    if (layer != null && layer.results.containsKey(key)) {
+    if (layer != null &&
+        layer.results.containsKey(key) &&
+        staleBubbleIdsFor(layer, key).isEmpty) {
       return SourcePageStatus.cached;
     }
     return SourcePageStatus.notYet;
