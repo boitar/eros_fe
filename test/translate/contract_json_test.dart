@@ -134,6 +134,77 @@ void main() {
     },
   );
 
+  test('textFor rejects stale ocrRevision versions while preserving pin.editedText', () {
+    final base = _layer();
+    // Bump bubble 'a' ocrRevision from 2 -> 3 while existing versions still record 2.
+    final bumpedBubbles = [
+      const TranslationBubble(
+        id: 'a',
+        order: 0,
+        kind: BubbleKind.dialogue,
+        textBox: _box,
+        bubbleBox: _box,
+        orientation: TextOrientation.vertical,
+        sourceText: '新しい話',
+        ocrRevision: 3,
+        inkArgb: 0xff332211,
+        patchFile: '123/a.png',
+        patchRect: _box,
+      ),
+      base.bubbles[1],
+    ];
+
+    // 1. pin.editedText still wins even after ocrRevision increments.
+    final editedLayer = base.copyWith(bubbles: bumpedBubbles);
+    expect(editedLayer.textFor('a', _system), '手改');
+
+    // 2. Unpinned stale version returns null (does not leak outdated translation).
+    final unpinnedStale = editedLayer.copyWith(pins: const {});
+    expect(unpinnedStale.textFor('a', _system), isNull);
+    expect(unpinnedStale.textFor('a', _google), isNull);
+
+    // 3. Pinned stale version (ocrRevision 2) is skipped; if fallback target
+    //    has a fresh version (ocrRevision 3), it resolves to the fresh one.
+    final freshGoogle = TranslationSourceResult(
+      resultKey: _google,
+      sourceId: 'google',
+      versions: [
+        TranslationVersion(
+          texts: const {'a': '新谷歌译文'},
+          createdAt: _time,
+          ocrRevisions: const {'a': 3},
+        ),
+      ],
+      current: 0,
+    );
+    final stalePinLayer = editedLayer.copyWith(
+      results: {...editedLayer.results, _google: freshGoogle},
+      pins: const {
+        'a': BubblePin(bubbleId: 'a', resultKey: _system, version: 0),
+      },
+    );
+    expect(stalePinLayer.textFor('a', _system), isNull);
+    expect(stalePinLayer.textFor('a', _google), '新谷歌译文');
+
+    // 4. Version missing bubbleId in ocrRevisions is treated as stale -> null.
+    final missingRevResult = TranslationSourceResult(
+      resultKey: _google,
+      sourceId: 'google',
+      versions: [
+        TranslationVersion(
+          texts: const {'a': '无版本记录'},
+          createdAt: _time,
+          ocrRevisions: const {},
+        ),
+      ],
+      current: 0,
+    );
+    final missingRevLayer = unpinnedStale.copyWith(
+      results: {_google: missingRevResult},
+    );
+    expect(missingRevLayer.textFor('a', _google), isNull);
+  });
+
   test('invalid result version is rejected on construction and decoding', () {
     final history = [_version('one')];
     TranslationSourceResult result(int index) => TranslationSourceResult(

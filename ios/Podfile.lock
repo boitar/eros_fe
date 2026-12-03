@@ -385,7 +385,7 @@ SPEC CHECKSUMS:
   MLKitVision: 45e79d68845a2de77e2dd4d7f07947f0ed157b0e
   nanopb: fad817b59e0457d11a5dfbde799381cd727c1275
   objective_c: 89e720c30d716b036faf9c9684022048eee1eee2
-  onnxruntime-c: 0d2ea09069620dd4a71b44d12367b66442e08c5a
+  onnxruntime-c: 98c2a0a41cd26feb465acc56277cf9b53ce5c1d6
   onnxruntime-objc: 07092bfd4d35f8fb910fa8be044fab8a3d2be863
   open_by_default: 7a3ae9a3cb5e95a5bd7f5c6df0acebf65c2715c0
   open_filex: 432f3cd11432da3e39f47fcc0df2b1603854eff1
@@ -410,6 +410,6 @@ SPEC CHECKSUMS:
   wakelock_plus: e29112ab3ef0b318e58cfa5c32326458be66b556
   webview_cookie_manager_plus: 12fb24c0f41106698164b53accddee92d4570cf8
 
-PODFILE CHECKSUM: 2ae1526fe0ed096103ab44c6685509f974ff6015
+PODFILE CHECKSUM: 9a12d4d0d24c1a9331e85d5195a1f102ea6af3b5
 
 COCOAPODS: 1.16.2

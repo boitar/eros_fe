@@ -50,6 +50,10 @@ post_install do |installer|
         config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '14.0'
         config.build_settings['SWIFT_VERSION'] = '5.0'
         config.build_settings['ENABLE_BITCODE'] = 'NO'
+        if target.name == 'flutter_onnxruntime'
+          config.build_settings['HEADER_SEARCH_PATHS'] =
+            '$(inherited) "${PODS_XCFRAMEWORKS_BUILD_DIR}/onnxruntime-c/Headers/onnxruntime"'
+        end
 
         xcconfig_path = config.base_configuration_reference.real_path
         xcconfig = File.read(xcconfig_path)

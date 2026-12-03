@@ -110,6 +110,64 @@ class ModelAssetsManager {
     ),
   ];
 
+  static bool _licensesRegistered = false;
+
+  /// Registers Apache-2.0 attribution and verified SHA-256 manifests for all
+  /// on-device comic translation models into Flutter's [LicenseRegistry] (R2).
+  static void registerModelLicenses() {
+    if (_licensesRegistered) {
+      return;
+    }
+    _licensesRegistered = true;
+    LicenseRegistry.addLicense(() async* {
+      final detectorSpec = defaultSpecs.firstWhere(
+        (s) => s.id == 'detector_ogkalu',
+      );
+      const apacheNotice =
+          'Licensed under the Apache License, Version 2.0 (the "License"); '
+          'you may not use this file except in compliance with the License. '
+          'You may obtain a copy of the License at '
+          'http://www.apache.org/licenses/LICENSE-2.0';
+      yield LicenseEntryWithLineBreaks(
+        const ['ogkalu/comic-text-and-bubble-detector'],
+        [
+          'Comic Text and Bubble Detector (RT-DETRv4-S INT8 ONNX)',
+          'Upstream: https://huggingface.co/ogkalu/comic-text-and-bubble-detector',
+          'License: ${detectorSpec.license} (Apache License, Version 2.0)',
+          'Pinned Commit: 16e8a622f91fabc6b5b65c96d32d1183f8843546',
+          'Artifact: ${detectorSpec.filename} (${detectorSpec.expectedBytes} bytes)',
+          'Source URL: ${detectorSpec.downloadUrl}',
+          'SHA-256: ${detectorSpec.sha256}',
+          '',
+          apacheNotice,
+        ].join('\n'),
+      );
+
+      final ocrSpecs = defaultSpecs.where((s) => s.id.startsWith('ocr_'));
+      const ocrPinnedCommits =
+          'Pinned Commits: f9023406bb2f6b17df67bc4a327c56ecd20611f0 (ONNX), '
+          'aa6573bd10b0d446cbf622e29c3e084914df9741 (vocab)';
+      yield LicenseEntryWithLineBreaks(
+        const ['manga-ocr (ONNX)'],
+        [
+          'Manga OCR Base (kha-white/manga-ocr & onnx-community/manga-ocr-base-ONNX)',
+          'Upstream: https://github.com/kha-white/manga-ocr',
+          'ONNX Conversion: https://huggingface.co/onnx-community/manga-ocr-base-ONNX',
+          'License: Apache-2.0 (Apache License, Version 2.0)',
+          ocrPinnedCommits,
+          '',
+          for (final spec in ocrSpecs) ...[
+            'Artifact: ${spec.filename} (${spec.expectedBytes} bytes)',
+            'Source URL: ${spec.downloadUrl}',
+            'SHA-256: ${spec.sha256}',
+            '',
+          ],
+          apacheNotice,
+        ].join('\n'),
+      );
+    });
+  }
+
   final String modelsDir;
   final List<ModelAssetSpec> specs;
   final DeviceConditionProbe? deviceConditionProbe;

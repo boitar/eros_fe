@@ -246,29 +246,53 @@ class TranslationLayer {
   final DateTime updatedAt;
 
   /// 决议顺序：pin.editedText > pin(resultKey,version) > results[resultKey].current > null
+  ///
+  /// 除 `pin.editedText`（用户手改永远优先）外，非手改译文必须满足版本的
+  /// `ocrRevisions[bubbleId] == bubble.ocrRevision`，与 `layer_repository.dart`
+  /// 的 `resolveFreshBubbleText` 保持完全一致，不返回过期译文。
   String? textFor(String bubbleId, ResultKey resultKey) {
     final pin = pins[bubbleId];
     if (pin?.editedText case final text?) {
       return text;
     }
+    TranslationBubble? bubble;
+    for (final item in bubbles) {
+      if (item.id == bubbleId) {
+        bubble = item;
+        break;
+      }
+    }
+    bool isFresh(TranslationVersion v) =>
+        bubble == null || v.ocrRevisions[bubbleId] == bubble.ocrRevision;
+
     final pinnedResult = results[pin?.resultKey ?? resultKey];
     final version = pin?.version;
     if (pinnedResult != null) {
       if (version != null &&
           version >= 0 &&
           version < pinnedResult.versions.length) {
-        final pinnedText = pinnedResult.versions[version].texts[bubbleId];
-        if (pinnedText != null) {
-          return pinnedText;
+        final v = pinnedResult.versions[version];
+        if (isFresh(v)) {
+          final pinnedText = v.texts[bubbleId];
+          if (pinnedText != null) {
+            return pinnedText;
+          }
         }
       } else if (pin?.resultKey != null && version == null) {
-        final pinnedText = pinnedResult.currentVersion.texts[bubbleId];
-        if (pinnedText != null) {
-          return pinnedText;
+        final v = pinnedResult.currentVersion;
+        if (isFresh(v)) {
+          final pinnedText = v.texts[bubbleId];
+          if (pinnedText != null) {
+            return pinnedText;
+          }
         }
       }
     }
-    return results[resultKey]?.currentVersion.texts[bubbleId];
+    final currentVersion = results[resultKey]?.currentVersion;
+    if (currentVersion == null || !isFresh(currentVersion)) {
+      return null;
+    }
+    return currentVersion.texts[bubbleId];
   }
 
   TranslationLayer copyWith({

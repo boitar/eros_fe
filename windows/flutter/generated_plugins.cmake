@@ -6,6 +6,8 @@ list(APPEND FLUTTER_PLUGIN_LIST
   bitsdojo_window_windows
   file_selector_windows
   flutter_inappwebview_windows
+  flutter_onnxruntime
+  flutter_secure_storage_windows
   isar_community_flutter_libs
   local_auth_windows
   permission_handler_windows

@@ -292,4 +292,134 @@ void main() {
     expect(resolveFreshBubbleText(layer, b0, sysKey), '手动保留译文');
     expect(staleBubbleIdsFor(layer, sysKey), isEmpty);
   });
+
+  test('saveLayer with stale render snapshot preserves higher ocrRevision while adopting new patch metadata', () async {
+    final repo = InMemoryLayerRepository(
+      artificialDelay: const Duration(milliseconds: 10),
+    );
+    final initial = _sampleLayer(updatedAt: DateTime.utc(2026, 12, 3, 1));
+    await repo.saveLayer(initial);
+
+    // Build a stale render snapshot (ocrRevision 0, old sourceText) that adds patch metadata.
+    final renderSnapshot = initial.copyWith(
+      bubbles: [
+        TranslationBubble(
+          id: initial.bubbles[0].id,
+          order: initial.bubbles[0].order,
+          kind: initial.bubbles[0].kind,
+          textBox: initial.bubbles[0].textBox,
+          orientation: initial.bubbles[0].orientation,
+          sourceText: initial.bubbles[0].sourceText,
+          ocrRevision: 0,
+          patchFile: '42/patch_b0.png',
+          patchRect: const Rect.fromLTRB(0.18, 0.18, 0.62, 0.62),
+        ),
+        initial.bubbles[1],
+      ],
+      updatedAt: DateTime.utc(2026, 12, 3, 1, 30),
+    );
+
+    // Concurrently update OCR (bumping ocrRevision -> 1) and save stale render patch.
+    await Future.wait([
+      repo.updateBubbleOcr(
+        initial.imageKey,
+        bubbleId: 'b0',
+        sourceText: '重新识别的新原文',
+      ),
+      repo.saveLayer(renderSnapshot),
+    ]);
+
+    final merged = (await repo.getLayer(initial.imageKey))!;
+    final b0 = merged.bubbles.firstWhere((b) => b.id == 'b0');
+    expect(b0.ocrRevision, 1);
+    expect(b0.sourceText, '重新识别的新原文');
+    expect(b0.patchFile, '42/patch_b0.png');
+    expect(b0.patchRect, const Rect.fromLTRB(0.18, 0.18, 0.62, 0.62));
+  });
+
+  test('saveLayer with stale snapshot never overwrites newer or longer results for the same resultKey', () async {
+    final repo = InMemoryLayerRepository(
+      artificialDelay: const Duration(milliseconds: 10),
+    );
+    const sysKey = 'system:v1:-:zh-Hans';
+    final initial = _sampleLayer(updatedAt: DateTime.utc(2026, 12, 3, 1));
+    await repo.saveLayer(initial);
+
+    // First version persisted.
+    final afterV1 = (await repo.upsertSourceVersion(
+      initial.imageKey,
+      resultKey: sysKey,
+      sourceId: 'system',
+      version: TranslationVersion(
+        texts: const {'b0': '早安 v1', 'b1': '早晨 v1'},
+        createdAt: DateTime.utc(2026, 12, 3, 2),
+        ocrRevisions: const {'b0': 0, 'b1': 0},
+      ),
+    ))!;
+
+    // Concurrently upsert v2 AND save the older v1 snapshot (e.g., renderLayer).
+    await Future.wait([
+      repo.upsertSourceVersion(
+        initial.imageKey,
+        resultKey: sysKey,
+        sourceId: 'system',
+        version: TranslationVersion(
+          texts: const {'b0': '早安 v2', 'b1': '早晨 v2'},
+          createdAt: DateTime.utc(2026, 12, 3, 3),
+          ocrRevisions: const {'b0': 0, 'b1': 0},
+        ),
+      ),
+      repo.saveLayer(afterV1),
+    ]);
+
+    final merged = (await repo.getLayer(initial.imageKey))!;
+    final res = merged.results[sysKey]!;
+    expect(res.versions, hasLength(2));
+    expect(res.current, 1);
+    expect(res.currentVersion.texts['b0'], '早安 v2');
+
+    // Also verify same-version-count newer timestamp wins over older timestamp.
+    final newerSameCount = initial.copyWith(
+      results: {
+        'google:v1:-:zh-Hans': TranslationSourceResult(
+          resultKey: 'google:v1:-:zh-Hans',
+          sourceId: 'google',
+          versions: [
+            TranslationVersion(
+              texts: const {'b0': '较新谷歌', 'b1': '较新朝'},
+              createdAt: DateTime.utc(2026, 12, 3, 5),
+              ocrRevisions: const {'b0': 0, 'b1': 0},
+            ),
+          ],
+          current: 0,
+        ),
+      },
+      updatedAt: DateTime.utc(2026, 12, 3, 5),
+    );
+    final olderSameCount = initial.copyWith(
+      results: {
+        'google:v1:-:zh-Hans': TranslationSourceResult(
+          resultKey: 'google:v1:-:zh-Hans',
+          sourceId: 'google',
+          versions: [
+            TranslationVersion(
+              texts: const {'b0': '较旧谷歌', 'b1': '较旧朝'},
+              createdAt: DateTime.utc(2026, 12, 3, 4),
+              ocrRevisions: const {'b0': 0, 'b1': 0},
+            ),
+          ],
+          current: 0,
+        ),
+      },
+      updatedAt: DateTime.utc(2026, 12, 3, 4),
+    );
+    await repo.saveLayer(newerSameCount);
+    await repo.saveLayer(olderSameCount);
+
+    final afterSameCount = (await repo.getLayer(initial.imageKey))!;
+    expect(
+      afterSameCount.results['google:v1:-:zh-Hans']!.currentVersion.texts['b0'],
+      '较新谷歌',
+    );
+  });
 }

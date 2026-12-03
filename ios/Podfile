@@ -52,10 +52,12 @@ post_install do |installer|
     MLKitCommon
     MLKitLanguageID
     MLKitNaturalLanguage
+    MLKitTranslate
     MLKitVision
     google_mlkit_barcode_scanning
     google_mlkit_commons
     google_mlkit_language_id
+    google_mlkit_translation
   ]
 
   installer.pods_project.build_configurations.each do |config|
@@ -139,6 +141,10 @@ post_install do |installer|
             'EROS_SIMULATOR_UI_TEST=1',
           ].compact
         end
+      end
+      if target.name == 'flutter_onnxruntime'
+        config.build_settings['HEADER_SEARCH_PATHS'] =
+          '$(inherited) "${PODS_XCFRAMEWORKS_BUILD_DIR}/onnxruntime-c/Headers/onnxruntime"'
       end
     end
   end

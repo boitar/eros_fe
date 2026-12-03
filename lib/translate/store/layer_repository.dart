@@ -568,18 +568,136 @@ class InMemoryLayerRepository implements LayerRepository {
   }
 }
 
-/// Preserves concurrently added `results` and `pins` when `saveLayer` updates
-/// bubble patch metadata on an already-stored layer.
+/// Preserves concurrently updated `bubbles` (higher `ocrRevision` / `sourceText`
+/// alongside newly rendered patch metadata), newer/longer `results`, and `pins`
+/// when `saveLayer` writes a potentially stale layer snapshot.
 TranslationLayer _mergePreservingConcurrentResultsAndPins(
   TranslationLayer existing,
   TranslationLayer incoming,
 ) {
+  final existingBubblesById = <String, TranslationBubble>{
+    for (final b in existing.bubbles) b.id: b,
+  };
+  final mergedBubbles = <TranslationBubble>[
+    for (final inBubble in incoming.bubbles)
+      _mergeBubble(existingBubblesById[inBubble.id], inBubble),
+  ];
+  final incomingIds = {for (final b in incoming.bubbles) b.id};
+  for (final exBubble in existing.bubbles) {
+    if (!incomingIds.contains(exBubble.id)) {
+      mergedBubbles.add(exBubble);
+    }
+  }
+
   final mergedResults = <ResultKey, TranslationSourceResult>{
     ...existing.results,
-    ...incoming.results,
   };
-  final mergedPins = <String, BubblePin>{...existing.pins, ...incoming.pins};
-  return incoming.copyWith(results: mergedResults, pins: mergedPins);
+  for (final entry in incoming.results.entries) {
+    final prior = mergedResults[entry.key];
+    if (prior == null) {
+      mergedResults[entry.key] = entry.value;
+    } else {
+      mergedResults[entry.key] = _pickNewerSourceResult(
+        prior,
+        entry.value,
+        existingUpdatedAt: existing.updatedAt,
+        incomingUpdatedAt: incoming.updatedAt,
+      );
+    }
+  }
+
+  final existingIsNewer = existing.updatedAt.isAfter(incoming.updatedAt);
+  final mergedPins = <String, BubblePin>{...existing.pins};
+  for (final entry in incoming.pins.entries) {
+    if (!mergedPins.containsKey(entry.key) || !existingIsNewer) {
+      mergedPins[entry.key] = entry.value;
+    }
+  }
+
+  final mergedUpdatedAt = existingIsNewer
+      ? existing.updatedAt
+      : incoming.updatedAt;
+
+  return incoming.copyWith(
+    bubbles: mergedBubbles,
+    results: mergedResults,
+    pins: mergedPins,
+    updatedAt: mergedUpdatedAt,
+  );
+}
+
+TranslationBubble _mergeBubble(
+  TranslationBubble? existing,
+  TranslationBubble incoming,
+) {
+  if (existing == null) {
+    return incoming;
+  }
+  if (existing.ocrRevision > incoming.ocrRevision) {
+    // Preserve the newer OCR text & revision while keeping any newly rendered
+    // patch metadata from the concurrent render save.
+    return TranslationBubble(
+      id: existing.id,
+      order: existing.order,
+      kind: existing.kind,
+      textBox: existing.textBox,
+      bubbleBox: existing.bubbleBox,
+      orientation: existing.orientation,
+      sourceText: existing.sourceText,
+      ocrRevision: existing.ocrRevision,
+      inkArgb: existing.inkArgb,
+      patchFile: incoming.patchFile ?? existing.patchFile,
+      patchRect: incoming.patchRect ?? existing.patchRect,
+    );
+  }
+  return TranslationBubble(
+    id: incoming.id,
+    order: incoming.order,
+    kind: incoming.kind,
+    textBox: incoming.textBox,
+    bubbleBox: incoming.bubbleBox,
+    orientation: incoming.orientation,
+    sourceText: incoming.sourceText,
+    ocrRevision: incoming.ocrRevision,
+    inkArgb: incoming.inkArgb,
+    patchFile: incoming.patchFile ?? existing.patchFile,
+    patchRect: incoming.patchRect ?? existing.patchRect,
+  );
+}
+
+TranslationSourceResult _pickNewerSourceResult(
+  TranslationSourceResult existing,
+  TranslationSourceResult incoming, {
+  required DateTime existingUpdatedAt,
+  required DateTime incomingUpdatedAt,
+}) {
+  if (existing.versions.length != incoming.versions.length) {
+    return existing.versions.length > incoming.versions.length
+        ? existing
+        : incoming;
+  }
+  final existingLatest = _latestVersionCreatedAt(existing);
+  final incomingLatest = _latestVersionCreatedAt(incoming);
+  if (existingLatest != null && incomingLatest != null) {
+    if (existingLatest.isAfter(incomingLatest)) {
+      return existing;
+    }
+    if (incomingLatest.isAfter(existingLatest)) {
+      return incoming;
+    }
+  }
+  return existingUpdatedAt.isAfter(incomingUpdatedAt) ? existing : incoming;
+}
+
+DateTime? _latestVersionCreatedAt(TranslationSourceResult result) {
+  DateTime? latest;
+  for (final version in result.versions) {
+    final ts = version.createdAt.toUtc();
+    if (latest == null || ts.isAfter(latest)) {
+      latest = ts;
+    }
+  }
+  return latest;
 }
 
 TranslationLayer? _decodeLayer(String rawJson) {

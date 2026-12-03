@@ -16,6 +16,16 @@ Pod::Spec.new do |s|
     :sha256 => '7e031979787f2da0f3ff45d18431db93c4443033020b210413b287a855870c3c'
   }
   s.platforms        = { :ios => '16.0', :osx => '14.0' }
+  # Normalize per-platform static archive names (libonnxruntime-{macos,ios,sim}.a)
+  # to libonnxruntime.a so CocoaPods emits a single consistent -lonnxruntime flag
+  # across macOS, iOS device, and iOS simulator builds.
+  s.prepare_command  = <<-CMD
+    set -e
+    mv onnxruntime.xcframework/macos-arm64_x86_64/libonnxruntime-macos.a onnxruntime.xcframework/macos-arm64_x86_64/libonnxruntime.a
+    mv onnxruntime.xcframework/ios-arm64/libonnxruntime-ios.a onnxruntime.xcframework/ios-arm64/libonnxruntime.a
+    mv onnxruntime.xcframework/ios-arm64_x86_64-simulator/libonnxruntime-sim.a onnxruntime.xcframework/ios-arm64_x86_64-simulator/libonnxruntime.a
+    sed -i '' 's/libonnxruntime-macos\\.a/libonnxruntime.a/g; s/libonnxruntime-ios\\.a/libonnxruntime.a/g; s/libonnxruntime-sim\\.a/libonnxruntime.a/g' onnxruntime.xcframework/Info.plist
+  CMD
   s.vendored_frameworks = 'onnxruntime.xcframework'
   s.static_framework = true
   s.weak_frameworks  = ['CoreML']

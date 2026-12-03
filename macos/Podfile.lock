@@ -158,7 +158,7 @@ SPEC CHECKSUMS:
   isar_community_flutter_libs: a631ceb5622413b56bcd0a8bf49cb55bf3d8bb2b
   local_auth_darwin: d2e8c53ef0c4f43c646462e3415432c4dab3ae19
   objective_c: ec13431e45ba099cb734eb2829a5c1cd37986cba
-  onnxruntime-c: 0d2ea09069620dd4a71b44d12367b66442e08c5a
+  onnxruntime-c: 98c2a0a41cd26feb465acc56277cf9b53ce5c1d6
   onnxruntime-objc: 07092bfd4d35f8fb910fa8be044fab8a3d2be863
   OrderedSet: e539b66b644ff081c73a262d24ad552a69be3a94
   package_info_plus: f0052d280d17aa382b932f399edf32507174e870
@@ -173,6 +173,6 @@ SPEC CHECKSUMS:
   wakelock_plus: 21ddc249ac4b8d018838dbdabd65c5976c308497
   window_size: 4bd15034e6e3d0720fd77928a7c42e5492cfece9
 
-PODFILE CHECKSUM: 29df4d4d795908ee7a82bc24de4bef70272a92ee
+PODFILE CHECKSUM: 0a4f1ccfcdb29654ea61cbf52232e762a05da876
 
 COCOAPODS: 1.16.2

@@ -59,6 +59,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       ),
     );
 
+    _lastTargetLang = _settings.targetLang;
     settingsListenable.addListener(_onSettingsChanged);
     modelStateListenable.addListener(_onModelStateChanged);
     _conditionSub = deviceCondition.changes.listen(_onDeviceConditionChanged);
@@ -85,7 +86,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   final PatchImageLruCache _patchCache;
   final Map<int, ValueNotifier<PageTranslateState>> _pages = {};
   final Map<int, ImageKey> _serToImageKey = {};
-  final Map<(int, String, String), Future<void>> _inFlightPages = {};
+  final Map<(int, String, String, int), Future<void>> _inFlightPages = {};
+  final Map<int, int> _activePageJobId = {};
   final Set<int> _readSers = {};
   final StreamController<ReaderTranslateEvent> _events =
       StreamController<ReaderTranslateEvent>.broadcast();
@@ -95,6 +97,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   bool _foreground = true;
   bool _disposed = false;
   int _generation = 0;
+  int _sourceGeneration = 0;
+  int _nextJobId = 0;
+  late String _lastTargetLang;
 
   ImageTranslateSettings get _settings => settingsListenable.value;
 
@@ -186,6 +191,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final nextSourceId = sourceId ?? old.activeSourceId;
     final sourceChanged = nextSourceId != old.activeSourceId;
     final enabledChanged = on != old.enabled;
+    if (sourceChanged) {
+      _sourceGeneration++;
+    }
 
     ReaderTranslateNotice? notice = old.notice;
     if (on) {
@@ -244,6 +252,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
 
     // Cancel queued prefetch tasks for the previous source.
+    _sourceGeneration++;
     scheduler.lanes.cancelQueuedWhere(_isPrefetchTag);
 
     _updateSnapshot(
@@ -690,8 +699,22 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
   }
 
-  bool _isCurrentJob(String sourceId, String targetLang) =>
+  int _allocatePageJobId(int ser) {
+    final id = ++_nextJobId;
+    _activePageJobId[ser] = id;
+    return id;
+  }
+
+  bool _isCurrentJob(
+    int ser, {
+    required int jobId,
+    required int sourceGeneration,
+    required String sourceId,
+    required String targetLang,
+  }) =>
       !_disposed &&
+      _activePageJobId[ser] == jobId &&
+      _sourceGeneration == sourceGeneration &&
       _snapshot.value.activeSourceId == sourceId &&
       _settings.targetLang == targetLang;
 
@@ -707,13 +730,17 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
     final jobSourceId = _snapshot.value.activeSourceId;
     final jobTargetLang = _settings.targetLang;
-    final flightKey = (ser, jobSourceId, jobTargetLang);
+    final jobSourceGeneration = _sourceGeneration;
+    final flightKey = (ser, jobSourceId, jobTargetLang, jobSourceGeneration);
     final existingFlight = _inFlightPages[flightKey];
     if (existingFlight != null && !forceRetranslate) {
       return existingFlight;
     }
+    final jobId = _allocatePageJobId(ser);
     final future = _runPagePipeline(
       ser,
+      jobId: jobId,
+      jobSourceGeneration: jobSourceGeneration,
       jobSourceId: jobSourceId,
       jobTargetLang: jobTargetLang,
       priority: priority,
@@ -733,6 +760,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
   Future<void> _runPagePipeline(
     int ser, {
+    required int jobId,
+    required int jobSourceGeneration,
     required String jobSourceId,
     required String jobTargetLang,
     required int priority,
@@ -740,6 +769,14 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     required bool forceRetranslate,
     required bool allowCachedFallback,
   }) async {
+    bool isStillCurrent() => _isCurrentJob(
+      ser,
+      jobId: jobId,
+      sourceGeneration: jobSourceGeneration,
+      sourceId: jobSourceId,
+      targetLang: jobTargetLang,
+    );
+
     final gen = _generation;
     final provider = registry.findById(jobSourceId, _settings);
     if (provider == null) {
@@ -778,7 +815,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             tag: tag,
             loadBytesIfNeeded: imageRef.loadBytes,
           );
-          if (!_isCurrentJob(jobSourceId, jobTargetLang)) {
+          if (!isStillCurrent()) {
             return;
           }
           _setPageState(
@@ -818,8 +855,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
               tag: tag,
               loadBytesIfNeeded: imageRef.loadBytes,
             );
-            if (_isCurrentJob(jobSourceId, jobTargetLang) &&
-                fallbackRendered.renders.isNotEmpty) {
+            if (isStillCurrent() && fallbackRendered.renders.isNotEmpty) {
               _setPageState(
                 ser,
                 PageTranslateState(
@@ -841,8 +877,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         }
       }
 
-      if (_isCurrentJob(jobSourceId, jobTargetLang) &&
-          page(ser).value.bubbles.isEmpty) {
+      if (isStillCurrent() && page(ser).value.bubbles.isEmpty) {
         _setPageState(
           ser,
           PageTranslateState(
@@ -869,7 +904,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
               partialBubbles,
               revealedBubbleId,
             }) {
-              if (!_isCurrentJob(jobSourceId, jobTargetLang)) {
+              if (!isStillCurrent()) {
                 return;
               }
               final prev = page(ser).value;
@@ -907,7 +942,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         context: prevContext,
         cancel: cancel,
         onChunk: (bubbleId, _, progress) {
-          if (!_isCurrentJob(jobSourceId, jobTargetLang)) {
+          if (!isStillCurrent()) {
             return;
           }
           final prev = page(ser).value;
@@ -929,10 +964,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         },
       );
 
-      // If the user switched source or target language while this job was
-      // running, keep the completed translation cached in LayerRepository and
-      // discard the stale UI update so it never overwrites the new source.
-      if (!_isCurrentJob(jobSourceId, jobTargetLang)) {
+      // If this job was superseded by a newer force-retranslate, source switch,
+      // or target language change, keep the completed translation cached in
+      // LayerRepository and discard the stale UI update so it never overwrites
+      // the newer page state or emits stale events.
+      if (!isStillCurrent()) {
         await _refreshSourceStatusesForCurrentPage();
         return;
       }
@@ -947,11 +983,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         loadBytesIfNeeded: imageRef.loadBytes,
       );
 
-      if (!_isCurrentJob(jobSourceId, jobTargetLang)) {
+      if (!isStillCurrent()) {
         return;
       }
 
-      // Always publish if still targeting this source & language.
+      // Always publish if this job is still the active job for this page.
       if (gen == _generation || _snapshot.value.currentSers.contains(ser)) {
         _setPageState(
           ser,
@@ -973,11 +1009,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     } on TranslateCancelled {
       // Expected on jump or toggle-off; leave cached/idle state intact.
     } on TranslateFailure catch (failure) {
-      if (_isCurrentJob(jobSourceId, jobTargetLang)) {
+      if (isStillCurrent()) {
         _handleProviderFailure(ser, jobSourceId, failure);
       }
     } catch (error) {
-      if (_isCurrentJob(jobSourceId, jobTargetLang)) {
+      if (isStillCurrent()) {
         _handleProviderFailure(
           ser,
           jobSourceId,
@@ -1065,6 +1101,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   Future<void> _rerenderAndPublish(int ser, TranslationLayer layer) async {
     final activeSourceId = _snapshot.value.activeSourceId;
     final targetLang = _settings.targetLang;
+    final sourceGeneration = _sourceGeneration;
+    final jobId = _allocatePageJobId(ser);
     final provider = registry.findById(activeSourceId, _settings);
     if (provider == null) {
       return;
@@ -1077,7 +1115,13 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       priority: TranslateScheduler.priorityVisible,
       tag: _visibleTag(ser),
     );
-    if (!_isCurrentJob(activeSourceId, targetLang)) {
+    if (!_isCurrentJob(
+      ser,
+      jobId: jobId,
+      sourceGeneration: sourceGeneration,
+      sourceId: activeSourceId,
+      targetLang: targetLang,
+    )) {
       return;
     }
     _setPageState(
@@ -1276,6 +1320,10 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   void _onSettingsChanged() {
     if (_disposed) {
       return;
+    }
+    if (_settings.targetLang != _lastTargetLang) {
+      _lastTargetLang = _settings.targetLang;
+      _sourceGeneration++;
     }
     unawaited(_refreshSourceStatusesForCurrentPage());
   }

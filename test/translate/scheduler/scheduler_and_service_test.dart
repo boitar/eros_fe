@@ -880,6 +880,273 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(controller.page(1).value.bubbles.first.text, '用户手改最高优先级');
   });
+
+  test('consecutive force retranslate on same page/source guards UI/events/errors by jobId while caching late result', () async {
+    final tempDir = await Directory.systemTemp.createTemp('force_retrans_race');
+    addTearDown(() => tempDir.delete(recursive: true));
+
+    final repo = InMemoryLayerRepository();
+    final patchStore = PatchStore('${tempDir.path}/patches');
+    final condition = FakeDeviceConditionProbe();
+    addTearDown(condition.dispose);
+
+    final firstStarted = Completer<void>();
+    final firstGate = Completer<void>();
+    final secondStarted = Completer<void>();
+    var callIdx = 0;
+
+    final queuedBridge = _SequencedBridge((texts) async {
+      final n = ++callIdx;
+      if (n == 1) {
+        if (!firstStarted.isCompleted) {
+          firstStarted.complete();
+        }
+        await firstGate.future;
+        return [for (final t in texts) '旧重译v1:$t'];
+      }
+      if (!secondStarted.isCompleted) {
+        secondStarted.complete();
+      }
+      return [for (final t in texts) '新重译v2:$t'];
+    });
+
+    final service = ImageTranslateService(
+      settingsStore: InMemorySettingsStore(
+        const ImageTranslateSettings(prefetch: PrefetchPolicy.p1),
+      ),
+      secretStore: InMemorySecretStore(),
+      repository: repo,
+      patchStore: patchStore,
+      modelAssets: ModelAssetsManager(
+        modelsDir: '${tempDir.path}/models',
+        specs: const [],
+      ),
+      nativeBridge: queuedBridge,
+      deviceCondition: condition,
+      registry: ProviderRegistry(
+        nativeBridge: queuedBridge,
+        secretStore: InMemorySecretStore(),
+        isWindowsOverride: false,
+      ),
+      scheduler: TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _StubDetector(),
+        ocr: _StubOcr(),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      ),
+      initialSettings: const ImageTranslateSettings(
+        prefetch: PrefetchPolicy.p1,
+      ),
+      requireModelsReadyOnDevice: false,
+    );
+    addTearDown(service.dispose);
+
+    final controller = service.createReaderController(
+      ReaderTranslateSession(
+        gid: '601',
+        galleryLanguage: 'japanese',
+        images: _StubImages(count: 1),
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    final events = <ReaderTranslateEvent>[];
+    final sub = controller.events.listen(events.add);
+    addTearDown(sub.cancel);
+
+    await controller.setEnabled(true);
+    await firstStarted.future;
+
+    // Trigger a second forced retranslate on the SAME page & SAME source while
+    // job #1 is still in-flight.
+    final secondFuture = controller.retranslatePage(1);
+    await secondStarted.future;
+    await secondFuture;
+
+    expect(controller.page(1).value.phase, PageTranslatePhase.ready);
+    expect(controller.page(1).value.bubbles.first.text, '新重译v2:原文b0');
+    final revealedAfterSecond = events.whereType<PageRevealed>().length;
+    final bubbleRevealedAfterSecond = events.whereType<BubbleRevealed>().length;
+
+    // Now let the older job #1 finish late: it must NOT overwrite page(1) UI
+    // or emit stale reveal events, while still silently persisting into cache.
+    firstGate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    expect(controller.page(1).value.bubbles.first.text, '新重译v2:原文b0');
+    expect(controller.page(1).value.failure, isNull);
+    expect(events.whereType<PageRevealed>().length, revealedAfterSecond);
+    expect(
+      events.whereType<BubbleRevealed>().length,
+      bubbleRevealedAfterSecond,
+    );
+
+    final cachedLayer = (await repo.getLayer('eh:0000000001'))!;
+    final sysResult = cachedLayer.results['system:v1:-:zh-Hans']!;
+    expect(sysResult.versions.length, 2);
+    expect(
+      sysResult.versions.map((v) => v.texts['b0']),
+      containsAll(['旧重译v1:原文b0', '新重译v2:原文b0']),
+    );
+  });
+
+  test('A -> B -> A rapid switch prevents stale A job (or its failure) from overwriting newer A job while caching B silently', () async {
+    final tempDir = await Directory.systemTemp.createTemp('aba_switch_race');
+    addTearDown(() => tempDir.delete(recursive: true));
+
+    final repo = InMemoryLayerRepository();
+    final patchStore = PatchStore('${tempDir.path}/patches');
+    final condition = FakeDeviceConditionProbe();
+    addTearDown(condition.dispose);
+
+    final a1Started = Completer<void>();
+    final a1Gate = Completer<void>();
+    final bStarted = Completer<void>();
+    final bGate = Completer<void>();
+    final a2Finished = Completer<void>();
+    var aCallCount = 0;
+
+    final bridge = _SequencedBridge((texts) async {
+      final n = ++aCallCount;
+      if (n == 1) {
+        if (!a1Started.isCompleted) {
+          a1Started.complete();
+        }
+        await a1Gate.future;
+        // Simulate stale A job failing late to ensure errors are also dropped!
+        throw const NetworkFailed();
+      }
+      final res = [for (final t in texts) 'A新任务:$t'];
+      if (!a2Finished.isCompleted) {
+        a2Finished.complete();
+      }
+      return res;
+    });
+
+    final googleProvider = GoogleProvider(
+      translateFn: (text, {required from, required to}) async {
+        if (!bStarted.isCompleted) {
+          bStarted.complete();
+        }
+        await bGate.future;
+        return 'B后台落缓存:$text';
+      },
+    );
+
+    final service = ImageTranslateService(
+      settingsStore: InMemorySettingsStore(
+        const ImageTranslateSettings(prefetch: PrefetchPolicy.p1),
+      ),
+      secretStore: InMemorySecretStore(),
+      repository: repo,
+      patchStore: patchStore,
+      modelAssets: ModelAssetsManager(
+        modelsDir: '${tempDir.path}/models',
+        specs: const [],
+      ),
+      nativeBridge: bridge,
+      deviceCondition: condition,
+      registry: ProviderRegistry(
+        nativeBridge: bridge,
+        secretStore: InMemorySecretStore(),
+        googleProvider: googleProvider,
+        isWindowsOverride: false,
+      ),
+      scheduler: TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _StubDetector(),
+        ocr: _StubOcr(),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      ),
+      initialSettings: const ImageTranslateSettings(
+        prefetch: PrefetchPolicy.p1,
+      ),
+      requireModelsReadyOnDevice: false,
+    );
+    addTearDown(service.dispose);
+
+    final controller = service.createReaderController(
+      ReaderTranslateSession(
+        gid: '602',
+        galleryLanguage: 'japanese',
+        images: _StubImages(count: 1),
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    final events = <ReaderTranslateEvent>[];
+    final sub = controller.events.listen(events.add);
+    addTearDown(sub.cancel);
+
+    // 1. Start on A (stale job A1 blocks).
+    await controller.setEnabled(true);
+    await a1Started.future;
+
+    // 2. Switch A -> B (job B starts and blocks).
+    await controller.switchSource('google');
+    await bStarted.future;
+
+    // 3. Rapidly switch B -> A (fresh job A2 runs and completes immediately).
+    await controller.switchSource('system');
+    await a2Finished.future;
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+
+    expect(controller.page(1).value.phase, PageTranslatePhase.ready);
+    expect(controller.page(1).value.resultKey, 'system:v1:-:zh-Hans');
+    expect(controller.page(1).value.bubbles.first.text, 'A新任务:原文b0');
+    expect(controller.page(1).value.failure, isNull);
+    final revealedCount = events.whereType<PageRevealed>().length;
+
+    // 4. Now release BOTH stale A1 (throws NetworkFailed) and stale B (succeeds).
+    a1Gate.complete();
+    bGate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    // UI must stay on A2's clean result, with no error notice or extra reveal!
+    expect(controller.page(1).value.phase, PageTranslatePhase.ready);
+    expect(controller.page(1).value.resultKey, 'system:v1:-:zh-Hans');
+    expect(controller.page(1).value.bubbles.first.text, 'A新任务:原文b0');
+    expect(controller.page(1).value.failure, isNull);
+    expect(controller.snapshot.value.notice, isNot(isA<SuggestSwitchSource>()));
+    expect(events.whereType<PageRevealed>().length, revealedCount);
+
+    // B's late translation was still silently persisted in cache.
+    final cachedLayer = (await repo.getLayer('eh:0000000001'))!;
+    expect(
+      cachedLayer.results['google:v1:-:zh-Hans']?.currentVersion.texts['b0'],
+      'B后台落缓存:原文b0',
+    );
+  });
+}
+
+class _SequencedBridge implements NativeTranslateBridge {
+  _SequencedBridge(this._handler);
+
+  final Future<List<String>> Function(List<String> texts) _handler;
+
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Future<TranslateAvailability> availability(String from, String to) async =>
+      const TranslateAvailability(TranslateAvailabilityStatus.ready);
+
+  @override
+  Future<bool> requestLanguagePack(String from, String to) async => true;
+
+  @override
+  Future<List<String>> translateBatch(
+    String from,
+    String to,
+    List<String> texts,
+  ) => _handler(texts);
+
+  @override
+  Future<void> deleteLanguagePack(String from, String to) async {}
 }
 
 class _GatedBridge implements NativeTranslateBridge {

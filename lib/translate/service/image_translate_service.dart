@@ -58,10 +58,21 @@ class ImageTranslateService implements ImageTranslateHost {
   int _customIdSeq = 1;
 
   /// Loads persisted settings and prunes expired cache entries on startup.
-  Future<void> initialize() async {
+  ///
+  /// When [pruneInBackground] is `true`, cache expiration runs asynchronously
+  /// so app cold start is never blocked by database pruning.
+  Future<void> initialize({bool pruneInBackground = false}) async {
     final loaded = await settingsStore.load();
     _settings.value = loaded;
-    await repository.pruneExpired(loaded.retention);
+    if (pruneInBackground) {
+      unawaited(
+        repository
+            .pruneExpired(loaded.retention)
+            .catchError((Object _) => const <String>[]),
+      );
+    } else {
+      await repository.pruneExpired(loaded.retention);
+    }
   }
 
   @override

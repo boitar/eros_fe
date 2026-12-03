@@ -22,6 +22,9 @@ import 'package:eros_fe/debug/offline_haptics.dart';
 import 'package:eros_fe/debug/offline_history.dart';
 import 'package:eros_fe/debug/offline_sharing.dart';
 import 'package:eros_fe/index.dart';
+import 'package:eros_fe/translate/contract/host.dart';
+import 'package:eros_fe/translate/service/image_translate_service.dart';
+import 'package:eros_fe/translate/service/registration.dart';
 import 'package:eros_fe/widget/appkit_glass.dart';
 import 'package:eros_fe/widget/appkit_interaction.dart';
 import 'package:eros_fe/widget/flutter_glass.dart';
@@ -66,6 +69,7 @@ Future<void> main() async {
   await initializeOfflineGridTags();
   await initializeOfflineGlass();
   getinit();
+  await registerImageTranslate();
   await probeOfflineHaptics();
   await Global.proxyInit();
 
@@ -215,6 +219,16 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     themeService.platformBrightness.value =
         View.of(context).platformDispatcher.platformBrightness;
     themeService.syncNativeAppearance();
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    if (Get.isRegistered<ImageTranslateHost>()) {
+      final host = Get.find<ImageTranslateHost>();
+      if (host is ImageTranslateService) {
+        unawaited(host.modelAssets.onMemoryWarning());
+      }
+    }
   }
 
   @override
