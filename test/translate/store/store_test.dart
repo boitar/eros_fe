@@ -422,4 +422,56 @@ void main() {
       '较新谷歌',
     );
   });
+
+  test('saveLayer with newer updatedAt from stale render snapshot never overwrites user pinBubble edits', () async {
+    final repo = InMemoryLayerRepository(
+      artificialDelay: const Duration(milliseconds: 10),
+    );
+    final initial = _sampleLayer(updatedAt: DateTime.utc(2026, 12, 3, 1))
+        .copyWith(
+          pins: const {'b0': BubblePin(bubbleId: 'b0', editedText: '旧手改译文')},
+        );
+    await repo.saveLayer(initial);
+
+    // 1. Render task captures an older snapshot before the user edits b0 & b1.
+    final staleRenderSnapshot = (await repo.getLayer(initial.imageKey))!;
+
+    // 2. User edits b0 and pins b1 via dedicated atomic pinBubble calls.
+    await repo.pinBubble(
+      initial.imageKey,
+      const BubblePin(bubbleId: 'b0', editedText: '用户最新精修译文'),
+    );
+    await repo.pinBubble(
+      initial.imageKey,
+      const BubblePin(bubbleId: 'b1', editedText: '用户新增旁白手改'),
+    );
+
+    // 3. Render task finishes LATER with a newer updatedAt (e.g. DateTime.now()
+    //    after render completes) carrying the stale snapshot's pins and a new patchFile.
+    final lateRenderSave = staleRenderSnapshot.copyWith(
+      bubbles: [
+        TranslationBubble(
+          id: initial.bubbles[0].id,
+          order: initial.bubbles[0].order,
+          kind: initial.bubbles[0].kind,
+          textBox: initial.bubbles[0].textBox,
+          orientation: initial.bubbles[0].orientation,
+          sourceText: initial.bubbles[0].sourceText,
+          patchFile: '42/late_patch_b0.png',
+          patchRect: const Rect.fromLTRB(0.2, 0.2, 0.6, 0.6),
+        ),
+        initial.bubbles[1],
+      ],
+      updatedAt: DateTime.now().toUtc().add(const Duration(seconds: 30)),
+    );
+    await repo.saveLayer(lateRenderSave);
+
+    final merged = (await repo.getLayer(initial.imageKey))!;
+    expect(merged.pins['b0']?.editedText, '用户最新精修译文');
+    expect(merged.pins['b1']?.editedText, '用户新增旁白手改');
+    expect(
+      merged.bubbles.firstWhere((b) => b.id == 'b0').patchFile,
+      '42/late_patch_b0.png',
+    );
+  });
 }

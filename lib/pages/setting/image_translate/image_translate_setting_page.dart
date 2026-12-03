@@ -216,7 +216,12 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                         ? settings.sourceOrder.first
                         : 'system');
               final defaultName = _sources.isNotEmpty
-                  ? _sources.first.config.displayName
+                  ? (_sources.first.config.builtin
+                        ? defaultSourceDisplayName(
+                            context,
+                            _sources.first.config.id,
+                          )
+                        : _sources.first.config.displayName)
                   : defaultSourceDisplayName(context, defaultId);
               final fontLabels = _fontLabels(l10n);
 
@@ -644,7 +649,9 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
         children: <Widget>[
           Flexible(
             child: Text(
-              config.displayName,
+              config.builtin
+                  ? defaultSourceDisplayName(context, config.id)
+                  : config.displayName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),

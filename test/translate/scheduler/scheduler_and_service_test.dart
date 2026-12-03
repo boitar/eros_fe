@@ -1121,6 +1121,146 @@ void main() {
       'B后台落缓存:原文b0',
     );
   });
+
+  test('changing targetLang mid-flight reschedules active visible page and ignores stale targetLang completion', () async {
+    final tempDir = await Directory.systemTemp.createTemp('target_lang_race');
+    addTearDown(() => tempDir.delete(recursive: true));
+
+    final repo = InMemoryLayerRepository();
+    final patchStore = PatchStore('${tempDir.path}/patches');
+    final condition = FakeDeviceConditionProbe();
+    addTearDown(condition.dispose);
+
+    final zhStarted = Completer<void>();
+    final zhGate = Completer<void>();
+    final enCompleted = Completer<void>();
+
+    final langBridge = _TargetLangGatedBridge((to, texts) async {
+      if (to == 'zh-Hans') {
+        if (!zhStarted.isCompleted) {
+          zhStarted.complete();
+        }
+        await zhGate.future;
+        return [for (final t in texts) '旧中文:$t'];
+      }
+      final out = [for (final t in texts) 'EN($to):$t'];
+      if (!enCompleted.isCompleted) {
+        enCompleted.complete();
+      }
+      return out;
+    });
+
+    final service = ImageTranslateService(
+      settingsStore: InMemorySettingsStore(
+        const ImageTranslateSettings(
+          targetLang: 'zh-Hans',
+          prefetch: PrefetchPolicy.p1,
+        ),
+      ),
+      secretStore: InMemorySecretStore(),
+      repository: repo,
+      patchStore: patchStore,
+      modelAssets: ModelAssetsManager(
+        modelsDir: '${tempDir.path}/models',
+        specs: const [],
+      ),
+      nativeBridge: langBridge,
+      deviceCondition: condition,
+      registry: ProviderRegistry(
+        nativeBridge: langBridge,
+        secretStore: InMemorySecretStore(),
+        isWindowsOverride: false,
+      ),
+      scheduler: TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _StubDetector(),
+        ocr: _StubOcr(),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      ),
+      initialSettings: const ImageTranslateSettings(
+        targetLang: 'zh-Hans',
+        prefetch: PrefetchPolicy.p1,
+      ),
+      requireModelsReadyOnDevice: false,
+    );
+    addTearDown(service.dispose);
+
+    final controller = service.createReaderController(
+      ReaderTranslateSession(
+        gid: '603',
+        galleryLanguage: 'japanese',
+        images: _StubImages(count: 2),
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    final events = <ReaderTranslateEvent>[];
+    final sub = controller.events.listen(events.add);
+    addTearDown(sub.cancel);
+
+    // 1. Enable translation with targetLang == 'zh-Hans'; job blocks mid-flight.
+    await controller.setEnabled(true);
+    await zhStarted.future;
+
+    // 2. Change targetLang to 'en' while 'zh-Hans' is still running.
+    //    Controller must automatically reschedule visible page 1 for 'en'.
+    await service.updateSettings((s) => s.copyWith(targetLang: 'en'));
+    await enCompleted.future;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    expect(controller.page(1).value.phase, PageTranslatePhase.ready);
+    expect(controller.page(1).value.resultKey, 'system:v1:-:en');
+    expect(controller.page(1).value.bubbles.first.text, 'EN(en):原文b0');
+    final revealedAfterEn = events.whereType<PageRevealed>().length;
+
+    // 3. Release the old 'zh-Hans' job -> must NOT overwrite UI or emit events,
+    //    while still silently caching the 'zh-Hans' result.
+    zhGate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    expect(controller.page(1).value.phase, PageTranslatePhase.ready);
+    expect(controller.page(1).value.resultKey, 'system:v1:-:en');
+    expect(controller.page(1).value.bubbles.first.text, 'EN(en):原文b0');
+    expect(events.whereType<PageRevealed>().length, revealedAfterEn);
+
+    final cached = (await repo.getLayer('eh:0000000001'))!;
+    expect(
+      cached.results['system:v1:-:zh-Hans']?.currentVersion.texts['b0'],
+      '旧中文:原文b0',
+    );
+    expect(
+      cached.results['system:v1:-:en']?.currentVersion.texts['b0'],
+      'EN(en):原文b0',
+    );
+  });
+}
+
+class _TargetLangGatedBridge implements NativeTranslateBridge {
+  _TargetLangGatedBridge(this._handler);
+
+  final Future<List<String>> Function(String to, List<String> texts) _handler;
+
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Future<TranslateAvailability> availability(String from, String to) async =>
+      const TranslateAvailability(TranslateAvailabilityStatus.ready);
+
+  @override
+  Future<bool> requestLanguagePack(String from, String to) async => true;
+
+  @override
+  Future<List<String>> translateBatch(
+    String from,
+    String to,
+    List<String> texts,
+  ) => _handler(to, texts);
+
+  @override
+  Future<void> deleteLanguagePack(String from, String to) async {}
 }
 
 class _SequencedBridge implements NativeTranslateBridge {

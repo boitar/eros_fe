@@ -592,6 +592,7 @@ class _ReaderTranslateButtonState extends State<ReaderTranslateButton>
           onKeyEvent: _handleKeyEvent,
           child: Semantics(
             key: const ValueKey<String>('reader-translate-button'),
+            enabled: true,
             button: true,
             toggled: snap.enabled,
             label: l10n.img_tr_button_label,

@@ -1321,9 +1321,14 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     if (_disposed) {
       return;
     }
-    if (_settings.targetLang != _lastTargetLang) {
+    final targetLangChanged = _settings.targetLang != _lastTargetLang;
+    if (targetLangChanged) {
       _lastTargetLang = _settings.targetLang;
       _sourceGeneration++;
+      scheduler.lanes.cancelQueuedWhere(_isPrefetchTag);
+      if (_snapshot.value.enabled) {
+        _scheduleCurrentAndPrefetch(jump: false);
+      }
     }
     unawaited(_refreshSourceStatusesForCurrentPage());
   }
