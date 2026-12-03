@@ -275,6 +275,8 @@ flutter:
 
   shaders:
     - shaders/soft_edge_blur.frag
+    - shaders/translate_liquid.frag
+    - shaders/translate_wipe.frag
 
   assets:
     - assets/

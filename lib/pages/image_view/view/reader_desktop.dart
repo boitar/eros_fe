@@ -7,6 +7,7 @@ import 'package:eros_fe/const/const.dart';
 import 'package:eros_fe/const/eh_palette.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/route/routes.dart';
+import 'package:eros_fe/translate/translate.dart';
 import 'package:eros_fe/utils/gallery_title.dart';
 import 'package:eros_fe/utils/liquid_glass.dart';
 import 'package:eros_fe/widget/macos_window_chrome.dart';
@@ -18,6 +19,9 @@ import 'package:get/get.dart';
 import '../common.dart';
 import '../controller/view_controller.dart';
 import '../controller/view_state.dart';
+import '../translate/reader_translate_button.dart';
+import '../translate/reader_translate_menu.dart';
+import '../translate/reader_translate_status_overlay.dart';
 import 'reader_layout.dart';
 import 'view_widget.dart';
 import 'package:eros_fe/widget/eh_svg_icon.dart';
@@ -255,6 +259,9 @@ class ReaderDesktopLayout extends GetView<ViewExtController> {
                         child: ReaderDesktopBottomBar(glass: glass),
                       ),
                     ),
+                  const Positioned.fill(
+                    child: ReaderTranslateStatusOverlay(),
+                  ),
                 ],
               ),
             );
@@ -873,14 +880,16 @@ class ReaderDesktopBottomBar extends GetView<ViewExtController> {
             Text(l10n.fullscreen),
           ],
           const SizedBox(width: 8),
-          _Key('T', glass: glass),
+          _Key('G', glass: glass),
           const SizedBox(width: 5),
           Text(l10n.thumbnails),
         ];
-        final scrubber = SizedBox(
+        final bridge = logic.translateBridge;
+        Widget buildScrubber(bool showTranslate) => SizedBox(
           height: glass ? 32 : 48,
           child: LayoutBuilder(
             builder: (context, constraints) => Row(
+              textDirection: TextDirection.ltr,
               children: [
                 Expanded(
                   child: GetBuilder<ViewExtController>(
@@ -903,6 +912,16 @@ class ReaderDesktopBottomBar extends GetView<ViewExtController> {
                     },
                   ),
                 ),
+                if (showTranslate && bridge != null) ...[
+                  const SizedBox(width: 8),
+                  ReaderTranslateButton(
+                    bridge: bridge,
+                    size: 32,
+                    hitTargetSize: 44,
+                    style: TranslateButtonChromeStyle.bare,
+                    menuDirection: TranslateMenuDirection.top,
+                  ),
+                ],
                 // Hints only where they leave the scrubber room.
                 if (constraints.maxWidth >= 520) ...[
                   Container(
@@ -924,6 +943,12 @@ class ReaderDesktopBottomBar extends GetView<ViewExtController> {
             ),
           ),
         );
+        final scrubber = bridge == null
+            ? buildScrubber(false)
+            : ValueListenableBuilder<ReaderTranslateSnapshot>(
+                valueListenable: bridge.controller.snapshot,
+                builder: (_, snap, _) => buildScrubber(snap.available),
+              );
         if (!glass) {
           return Container(
             key: const ValueKey<String>('reader-desktop-bottombar'),

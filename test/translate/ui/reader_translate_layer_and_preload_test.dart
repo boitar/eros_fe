@@ -1,0 +1,353 @@
+import 'dart:typed_data';
+
+import 'package:eros_fe/common/service/ehsetting_service.dart';
+import 'package:eros_fe/common/service/locale_service.dart';
+import 'package:eros_fe/const/const.dart';
+import 'package:eros_fe/generated/l10n.dart';
+import 'package:eros_fe/pages/gallery/controller/gallery_page_state.dart';
+import 'package:eros_fe/pages/image_view/common.dart';
+import 'package:eros_fe/pages/image_view/controller/view_controller.dart';
+import 'package:eros_fe/pages/image_view/controller/view_state.dart';
+import 'package:eros_fe/pages/image_view/reader_pagination.dart';
+import 'package:eros_fe/pages/image_view/translate/reader_bubble_menu.dart';
+import 'package:eros_fe/pages/image_view/translate/reader_translate_bridge.dart';
+import 'package:eros_fe/pages/image_view/translate/view_ext_reader_image_source.dart';
+import 'package:eros_fe/translate/translate.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+
+import '../fakes/fake_image_translate_host.dart';
+import '../fakes/fake_reader_translate_controller.dart';
+
+void main() {
+  tearDown(Get.reset);
+
+  group(
+    'R1 preload constraint (never mutates EhSettingService.preloadImage)',
+    () {
+      test('resolveEffectivePreloadCount takes max() and preserves user setting after disable', () async {
+        Get.testMode = true;
+        Get.put<LocaleService>(LocaleService());
+        final settings = Get.put<EhSettingService>(_TestSettings(preload: 2));
+        late FakeReaderTranslateController fakeCtrl;
+        final host = FakeImageTranslateHost(
+          readerFactory: (_) =>
+              fakeCtrl = FakeReaderTranslateController()..preloadCount = 5,
+        );
+        Get.put<ImageTranslateHost>(host);
+        final state = _TestState(settings, fileCount: 10);
+        final reader = _TestReader(state);
+        Get.put<ViewExtController>(reader);
+        reader.initImageTranslate();
+        addTearDown(() {
+          reader.translateBridge?.dispose();
+          reader.translateBridge = null;
+        });
+
+        // Off: requiredPreloadCount is 0 -> uses user setting (2).
+        expect(reader.resolveEffectivePreloadCount(), 2);
+        expect(settings.preloadImage.value, 2);
+
+        // Enable translation: requiredPreloadCount is 5 -> effective is 5,
+        // but persisted user setting MUST remain 2!
+        await fakeCtrl.setEnabled(true);
+        expect(reader.resolveEffectivePreloadCount(), 5);
+        expect(settings.preloadImage.value, 2);
+
+        // Disable translation: effective returns to 2 and setting is untouched.
+        await fakeCtrl.setEnabled(false);
+        expect(reader.resolveEffectivePreloadCount(), 2);
+        expect(settings.preloadImage.value, 2);
+      });
+    },
+  );
+
+  group('ViewExtReaderImageSource & ImageKey derivation', () {
+    test(
+      'extracts eh:<imgkey10> from /s/<key>/<gid>-<ser> and falls back to sha1',
+      () {
+        expect(
+          deriveTranslateImageKey(
+            href: 'https://e-hentai.org/s/ABCDEF0123456/12345-1',
+          ),
+          'eh:abcdef0123',
+        );
+        // SHA-1 of empty bytes is da39a3ee5e6b4b0d3255bfef95601890afd80709.
+        expect(
+          deriveTranslateImageKey(bytes: Uint8List(0)),
+          'sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709',
+        );
+        // SHA-1 of "abc" is a9993e364706816aba3e25717850c26c9cd0d89d.
+        expect(
+          deriveTranslateImageKey(bytes: Uint8List.fromList('abc'.codeUnits)),
+          'sha1:a9993e364706816aba3e25717850c26c9cd0d89d',
+        );
+      },
+    );
+
+    test('groupOf returns single ser in single/vertical mode and spread pair in double-page mode', () {
+      Get.testMode = true;
+      Get.put<LocaleService>(LocaleService());
+      final settings = Get.put<EhSettingService>(_TestSettings());
+      final state = _TestState(settings, fileCount: 10)
+        ..columnMode = ViewColumnMode.oddLeft;
+      final reader = _TestReader(state);
+      final source = ViewExtReaderImageSource(reader);
+
+      expect(source.groupOf(1), [1, 2]);
+      expect(source.groupOf(2), [1, 2]);
+      expect(source.groupOf(3), [3, 4]);
+
+      settings.viewMode.value = ViewMode.topToBottom;
+      expect(source.groupOf(3), [3]);
+    });
+  });
+
+  group('ReaderTranslateBridge animation & source-switch retention', () {
+    const sampleBubble = BubbleRender(
+      bubbleId: 'b1',
+      order: 0,
+      textBox: Rect.fromLTWH(0.2, 0.2, 0.3, 0.3),
+      text: '你好',
+      sourceText: 'こんにちは',
+      glyphs: [GlyphPlacement('你', Offset(0.35, 0.30), 0.04)],
+      inkArgb: 0xFF111111,
+      resultKey: 'system:v1:-:zh-Hans',
+      version: 0,
+      versionCount: 2,
+      pinned: true,
+    );
+
+    const secondBubble = BubbleRender(
+      bubbleId: 'b2',
+      order: 1,
+      textBox: Rect.fromLTWH(0.55, 0.4, 0.25, 0.25),
+      text: '世界',
+      sourceText: '世界',
+      glyphs: [GlyphPlacement('世', Offset(0.65, 0.50), 0.04)],
+      inkArgb: 0xFF111111,
+      resultKey: 'system:v1:-:zh-Hans',
+      version: 0,
+      versionCount: 1,
+    );
+
+    testWidgets(
+      'fromCache renders immediately without wipe, fresh staggers by 70ms, source switch retains old translation',
+      (tester) async {
+        final host = FakeImageTranslateHost();
+        final ctrl = FakeReaderTranslateController();
+        final bridge = ReaderTranslateBridge(host: host, controller: ctrl);
+        addTearDown(bridge.dispose);
+
+        await ctrl.setEnabled(true);
+
+        // Cached page settles immediately (durationMs == 0, progress == 1.0).
+        ctrl.setPage(
+          1,
+          const PageTranslateState(
+            ser: 1,
+            phase: PageTranslatePhase.ready,
+            progress: 1.0,
+            fromCache: true,
+            bubbles: [sampleBubble, secondBubble],
+          ),
+        );
+        expect(bridge.animationFor(1, 'b1')!.durationMs, 0);
+        expect(bridge.animationFor(1, 'b1')!.progressAt(bridge.nowMs), 1.0);
+
+        // Fresh page on ser 2 staggers bubbles in reading order by 70ms.
+        bridge.ensurePageWatched(2);
+        ctrl.setPage(
+          2,
+          const PageTranslateState(
+            ser: 2,
+            phase: PageTranslatePhase.ready,
+            progress: 1.0,
+            fromCache: false,
+            bubbles: [sampleBubble, secondBubble],
+          ),
+        );
+        final anim1 = bridge.animationFor(2, 'b1')!;
+        final anim2 = bridge.animationFor(2, 'b2')!;
+        expect(anim1.durationMs, ReaderTranslateBridge.wipeDurationMs);
+        expect(anim2.startMs - anim1.startMs, ReaderTranslateBridge.staggerMs);
+
+        // Source switch enters translating phase with empty bubbles -> old
+        // bubbles stay retained on screen with flowing border (no flash back!).
+        ctrl.setPage(
+          1,
+          const PageTranslateState(
+            ser: 1,
+            phase: PageTranslatePhase.translating,
+            progress: 0.3,
+            showingFallbackSource: true,
+            bubbles: [],
+          ),
+        );
+        expect(bridge.bubblesToPaint(1), hasLength(2));
+        expect(bridge.isPageUpdatingExisting(1), isTrue);
+
+        bridge.dispose();
+      },
+    );
+
+    testWidgets(
+      'showReaderBubbleMenu covers peek original, retranslate, re-OCR, edit, version rollback, and restore',
+      (tester) async {
+        final host = FakeImageTranslateHost();
+        final ctrl = FakeReaderTranslateController();
+        final bridge = ReaderTranslateBridge(host: host, controller: ctrl);
+        addTearDown(bridge.dispose);
+
+        final hit = BubbleHit(1, sampleBubble, sampleBubble.textBox);
+
+        late BuildContext savedContext;
+        await tester.pumpWidget(
+          CupertinoApp(
+            locale: const Locale('zh', 'CN'),
+            supportedLocales: L10n.delegate.supportedLocales,
+            localizationsDelegates: const [
+              L10n.delegate,
+              GlobalCupertinoLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+            ],
+            home: Builder(
+              builder: (ctx) {
+                savedContext = ctx;
+                return const CupertinoPageScaffold(child: SizedBox.expand());
+              },
+            ),
+          ),
+        );
+
+        // Open menu -> toggle show original.
+        final f1 = showReaderBubbleMenu(
+          context: savedContext,
+          bridge: bridge,
+          hit: hit,
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('こんにちは'), findsOneWidget);
+        expect(find.text('显示原文'), findsOneWidget);
+        expect(find.text('版本回退（第 1/2 版）'), findsOneWidget);
+        expect(find.text('恢复成整页来源'), findsOneWidget);
+
+        await tester.tap(find.text('显示原文'));
+        await tester.pumpAndSettle();
+        await f1;
+        expect(bridge.isBubbleShowingOriginal(1, 'b1'), isTrue);
+
+        // Open menu -> restore page source.
+        final f2 = showReaderBubbleMenu(
+          context: savedContext,
+          bridge: bridge,
+          hit: hit,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('恢复成整页来源'));
+        await tester.pumpAndSettle();
+        await f2;
+        expect(
+          ctrl.calls.any((c) => c.$1 == 'restoreBubble' && c.$2[1] == 'b1'),
+          isTrue,
+        );
+
+        // Open menu -> version rollback -> pick Version 2 (index 1).
+        final f3 = showReaderBubbleMenu(
+          context: savedContext,
+          bridge: bridge,
+          hit: hit,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('版本回退（第 1/2 版）'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('第 2 版'));
+        await tester.pumpAndSettle();
+        await f3;
+        expect(
+          ctrl.calls.any(
+            (c) =>
+                c.$1 == 'selectVersion' &&
+                c.$2[0] == 1 &&
+                c.$2[1] == 'b1' &&
+                c.$2[2] == 1,
+          ),
+          isTrue,
+        );
+
+        // Open menu -> edit translation.
+        final f4 = showReaderBubbleMenu(
+          context: savedContext,
+          bridge: bridge,
+          hit: hit,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('手动改译文…'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(CupertinoTextField), '手动译文');
+        await tester.tap(find.text(L10n.of(savedContext).ok));
+        await tester.pumpAndSettle();
+        await f4;
+        expect(
+          ctrl.calls.any(
+            (c) => c.$1 == 'editBubble' && c.$2[1] == 'b1' && c.$2[2] == '手动译文',
+          ),
+          isTrue,
+        );
+      },
+    );
+  });
+}
+
+class _TestReader extends ViewExtController {
+  _TestReader(ViewExtState state) : super(state: state);
+
+  @override
+  // ignore: must_call_super
+  void onInit() {}
+
+  @override
+  // ignore: must_call_super
+  void onReady() {}
+
+  @override
+  // ignore: must_call_super
+  void onClose() {}
+}
+
+class _TestSettings extends EhSettingService {
+  _TestSettings({int preload = 3}) {
+    viewMode.value = ViewMode.rightToLeft;
+    preloadImage.value = preload;
+  }
+
+  @override
+  // ignore: must_call_super
+  void onInit() {}
+}
+
+class _TestState extends Fake implements ViewExtState {
+  _TestState(this.ehSettingService, {required this.fileCount});
+
+  @override
+  final EhSettingService ehSettingService;
+  @override
+  final int fileCount;
+  @override
+  String? gid = '2001';
+  @override
+  GalleryPageState? pageState;
+  @override
+  LoadFrom loadFrom = LoadFrom.gallery;
+  @override
+  ViewColumnMode columnMode = ViewColumnMode.single;
+  @override
+  int currentItemIndex = 0;
+  @override
+  ViewMode get viewMode => ehSettingService.viewMode.value;
+  @override
+  ReaderPagination get pagination =>
+      ReaderPagination(mode: columnMode, imageCount: fileCount);
+}

@@ -15,8 +15,11 @@ import 'package:eros_fe/network/request.dart';
 import 'package:eros_fe/pages/gallery/controller/gallery_page_controller.dart';
 import 'package:eros_fe/pages/gallery/controller/gallery_page_state.dart';
 import 'package:eros_fe/pages/image_view/common.dart';
+import 'package:eros_fe/pages/image_view/translate/reader_translate_bridge.dart';
+import 'package:eros_fe/pages/image_view/translate/view_ext_reader_image_source.dart';
 import 'package:eros_fe/pages/image_view/view/view_widget.dart';
 import 'package:eros_fe/store/archive_async.dart';
+import 'package:eros_fe/translate/translate.dart';
 import 'package:eros_fe/utils/orientation_helper.dart';
 import 'package:eros_fe/utils/saf_helper.dart';
 import 'package:eros_fe/widget/liquid_glass_popup.dart';
@@ -98,6 +101,56 @@ class ViewExtController extends GetxController {
       _keyboardShortcutBlockers.add(owner);
     } else {
       _keyboardShortcutBlockers.remove(owner);
+    }
+  }
+
+  /// Image translation UI coordinator, initialized only when
+  /// [ImageTranslateHost] is registered in GetX.
+  ReaderTranslateBridge? translateBridge;
+  ViewExtReaderImageSource? _translateImageSource;
+
+  /// Effective preload count (R1): combines user setting with translation
+  /// controller's demand without ever writing back to `EhSettingService.preloadImage`.
+  @visibleForTesting
+  int resolveEffectivePreloadCount() => math.max(
+        _ehSettingService.preloadImage.value,
+        translateBridge?.controller.requiredPreloadCount ?? 0,
+      );
+
+  /// Attaches [translateBridge] from the registered [ImageTranslateHost], if any.
+  @visibleForTesting
+  void initImageTranslate() {
+    if (translateBridge != null || !Get.isRegistered<ImageTranslateHost>()) {
+      return;
+    }
+    final host = Get.find<ImageTranslateHost>();
+    final source = ViewExtReaderImageSource(this);
+    _translateImageSource = source;
+    final gid = vState.gid ?? vState.pageState?.gid ?? '';
+    final language = normalizeGalleryLanguageTag(
+      vState.pageState?.galleryProvider?.language,
+    );
+    final controller = host.createReaderController(
+      ReaderTranslateSession(
+        gid: gid,
+        galleryLanguage: language,
+        images: source,
+      ),
+    );
+    translateBridge = ReaderTranslateBridge(host: host, controller: controller);
+    notifyTranslateVisibleGroup(jump: true);
+  }
+
+  /// Notifies the translation controller of the currently visible page group.
+  void notifyTranslateVisibleGroup({required bool jump}) {
+    final bridge = translateBridge;
+    final source = _translateImageSource;
+    if (bridge == null || source == null || vState.fileCount <= 0) {
+      return;
+    }
+    final sers = source.groupOf(vState.currentItemIndex + 1);
+    if (sers.isNotEmpty) {
+      bridge.controller.onVisibleGroupChanged(sers, jump: jump);
     }
   }
 
@@ -280,6 +333,7 @@ class ViewExtController extends GetxController {
     });
 
     addVolumeKeydownListen();
+    initImageTranslate();
   }
 
   @override
@@ -338,6 +392,9 @@ class ViewExtController extends GetxController {
     _pendingRetryTimers.clear();
 
     vState.speedTimer?.cancel();
+    translateBridge?.dispose();
+    translateBridge = null;
+    _translateImageSource = null;
     Get.find<GalleryCacheController>().saveAll();
     vState.saveLastIndex(saveToStore: true);
     vState.dispose();
@@ -524,6 +581,7 @@ class ViewExtController extends GetxController {
     _setPageSliderValue();
 
     update([idViewTopBar, idViewPageSlider]);
+    notifyTranslateVisibleGroup(jump: false);
     if (vState.syncThumbList) {
       thumbScrollTo();
     }
@@ -798,7 +856,7 @@ class ViewExtController extends GetxController {
         .ehPrecacheImages(
           imageMap: imageMap,
           itemSer: itemSer,
-          max: _ehSettingService.preloadImage.value,
+          max: resolveEffectivePreloadCount(),
           showKey: vState.pageState?.galleryProvider?.showKey,
         )
         .listen(
@@ -1289,6 +1347,7 @@ class ViewExtController extends GetxController {
     }
     // Picking the other image in the same spread does not emit onPageChanged.
     _setPageSliderValue(updateSlider: true);
+    notifyTranslateVisibleGroup(jump: true);
   }
 
   void handOnSliderChanged(double value) {
@@ -1562,6 +1621,7 @@ class ViewExtController extends GetxController {
           vState.currentItemIndex = vState.tempIndex;
           vState.sliderValue = vState.currentItemIndex / 1.0;
           update([idViewTopBar, idViewPageSlider]);
+          notifyTranslateVisibleGroup(jump: false);
           if (vState.syncThumbList) {
             thumbScrollTo();
           }

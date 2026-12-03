@@ -1,10 +1,12 @@
 import 'package:archive_async/archive_async.dart';
 import 'package:eros_fe/adaptive/adaptive_environment.dart';
 import 'package:eros_fe/adaptive/native_navigation.dart';
+import 'package:eros_fe/adaptive/platform_capabilities.dart';
 import 'package:eros_fe/const/const.dart';
 import 'package:eros_fe/debug/offline_acceptance.dart';
 import 'package:eros_fe/extension.dart';
 import 'package:eros_fe/pages/image_view/view/view_widget.dart';
+import 'package:eros_fe/translate/translate.dart';
 import 'package:eros_fe/utils/logger.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/cupertino.dart';
@@ -17,6 +19,7 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import '../common.dart';
 import '../controller/view_controller.dart';
 import '../controller/view_state.dart';
+import '../translate/reader_translate_status_overlay.dart';
 import 'image_list_view.dart';
 import 'image_page_view.dart';
 import 'image_page_view_ex.dart';
@@ -184,8 +187,22 @@ class _ViewKeyboardListenerState extends State<ViewKeyboardListener> {
 
   @override
   void dispose() {
+    controller.translateBridge?.setPeekOriginal(false);
     _focusNode.dispose();
     super.dispose();
+  }
+
+  bool get _isEditingText {
+    final primaryContext = FocusManager.instance.primaryFocus?.context;
+    if (primaryContext == null) {
+      return false;
+    }
+    if (primaryContext.widget is EditableText) {
+      return true;
+    }
+    return primaryContext.findAncestorStateOfType<EditableTextState>() !=
+            null ||
+        primaryContext.findAncestorWidgetOfExactType<EditableText>() != null;
   }
 
   @override
@@ -194,10 +211,26 @@ class _ViewKeyboardListenerState extends State<ViewKeyboardListener> {
       autofocus: true,
       focusNode: _focusNode,
       onKeyEvent: (KeyEvent event) async {
-        if (event is! KeyDownEvent || controller.keyboardShortcutsSuspended) {
+        final key = event.logicalKey;
+        final isAlt = key == LogicalKeyboardKey.altLeft ||
+            key == LogicalKeyboardKey.altRight;
+        if (PlatformCapabilities.isDesktop && isAlt) {
+          if (event is KeyDownEvent &&
+              !controller.keyboardShortcutsSuspended &&
+              !_isEditingText) {
+            controller.translateBridge?.setPeekOriginal(true);
+          } else if (event is KeyUpEvent) {
+            controller.translateBridge?.setPeekOriginal(false);
+          }
           return;
         }
-        if (handleDesktopReaderKey(event.logicalKey)) {
+
+        if (event is! KeyDownEvent ||
+            controller.keyboardShortcutsSuspended ||
+            _isEditingText) {
+          return;
+        }
+        if (handleDesktopReaderKey(key)) {
           return;
         }
 
@@ -217,13 +250,15 @@ class _ViewKeyboardListenerState extends State<ViewKeyboardListener> {
           LogicalKeyboardKey.minus: controller.scaleDown,
           LogicalKeyboardKey.digit0: controller.scaleReset,
           LogicalKeyboardKey.keyP: controller.switchColumnMode,
-          LogicalKeyboardKey.keyT: controller.switchShowThumbList,
+          LogicalKeyboardKey.keyG: controller.switchShowThumbList,
+          kReaderTranslateShortcut: () =>
+              controller.translateBridge?.toggleFromShortcut(),
           LogicalKeyboardKey.keyA: () =>
               controller.tapAutoRead(context, setInv: false),
         };
 
-        logger.t('logicalKey: ${event.logicalKey}');
-        actionMap[event.logicalKey]?.call();
+        logger.t('logicalKey: $key');
+        actionMap[key]?.call();
       },
       child: widget.child,
     );
@@ -437,6 +472,7 @@ class ImagePlugins extends GetView<ViewExtController> {
               fillScreen: fillScreen,
               nativeChrome: nativeChrome,
               glassChrome: glassChrome,
+              translateOverlay: const ReaderTranslateStatusOverlay(),
               topBarHeight: nativeChrome ? 0 : kTopBarHeight,
               bottomBarHeight: bottomHeight,
               topBar: nativeChrome

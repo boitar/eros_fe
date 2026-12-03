@@ -1,0 +1,247 @@
+import 'package:eros_fe/adaptive/platform_capabilities.dart';
+import 'package:eros_fe/generated/l10n.dart';
+import 'package:eros_fe/pages/setting/image_translate/add_translate_api_page.dart';
+import 'package:eros_fe/pages/setting/image_translate/image_translate_preview.dart';
+import 'package:eros_fe/pages/setting/image_translate/image_translate_setting_page.dart';
+import 'package:eros_fe/pages/tab/controller/setting_controller.dart';
+import 'package:eros_fe/pages/tab/view/setting_page.dart';
+import 'package:eros_fe/route/routes.dart';
+import 'package:eros_fe/translate/translate.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+
+import '../../support/waterfall_fixture.dart';
+import '../fakes/fake_image_translate_host.dart';
+
+void main() {
+  Widget app(Widget child, {Locale locale = const Locale('zh', 'CN')}) {
+    return GetCupertinoApp(
+      locale: locale,
+      supportedLocales: L10n.delegate.supportedLocales,
+      localizationsDelegates: const [
+        L10n.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+      ],
+      home: child,
+    );
+  }
+
+  tearDown(() {
+    PlatformCapabilities.debugHostPlatformOverride = null;
+    Get.reset();
+  });
+
+  group('SettingTab entry placement (iOS & Android)', () {
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+      testWidgets(
+        'places Image Translation right below Read on $platform and reflects default source / Off',
+        (tester) async {
+          registerWaterfallFixture();
+          PackageInfo.setMockInitialValues(
+            appName: 'FEhViewer',
+            packageName: 'com.honjow.fehviewer',
+            version: '1.9.2',
+            buildNumber: '1',
+            buildSignature: '',
+          );
+          PlatformCapabilities.debugHostPlatformOverride = platform;
+          final host = FakeImageTranslateHost();
+          Get.put<ImageTranslateHost>(host);
+          Get.put<SettingViewController>(SettingViewController());
+
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = const Size(412, 914);
+          addTearDown(tester.view.reset);
+
+          await tester.pumpWidget(app(const SettingTab()));
+          await tester.pumpAndSettle();
+
+          final readRow = find.byKey(
+            const ValueKey('setting-link-${EHRoutes.readSetting}'),
+          );
+          final imgTrRow = find.byKey(
+            const ValueKey('setting-link-${EHRoutes.imageTranslateSetting}'),
+          );
+          final searchRow = find.byKey(
+            const ValueKey('setting-link-${EHRoutes.searchSetting}'),
+          );
+          expect(readRow, findsOneWidget);
+          expect(imgTrRow, findsOneWidget);
+          expect(searchRow, findsOneWidget);
+
+          // Image Translation sits strictly between Read and Search.
+          expect(
+            tester.getTopLeft(imgTrRow).dy,
+            greaterThan(tester.getTopLeft(readRow).dy),
+          );
+          expect(
+            tester.getTopLeft(imgTrRow).dy,
+            lessThan(tester.getTopLeft(searchRow).dy),
+          );
+
+          // Shows default source name when ON, and "关" when OFF.
+          expect(find.text('本机系统翻译'), findsOneWidget);
+          await host.updateSettings((old) => old.copyWith(showButton: false));
+          await tester.pump();
+          expect(find.text('关'), findsOneWidget);
+        },
+      );
+    }
+  });
+
+  group('ImageTranslateSettingPage', () {
+    testWidgets(
+      'supports master switch, source reorder, undeletable builtins, SFX lock, cloud upload warning, and live preview peek',
+      (tester) async {
+        PlatformCapabilities.debugHostPlatformOverride = TargetPlatform.iOS;
+        final host = FakeImageTranslateHost(
+          initialSettings: const ImageTranslateSettings(
+            customSources: [
+              TranslateSourceConfig(
+                id: 'custom:mine',
+                kind: TranslateSourceKind.openAiCompatible,
+                displayName: '我的 GPT',
+                builtin: false,
+                cost: TranslateCostTier.paid,
+                model: 'gpt-4o-mini',
+              ),
+            ],
+            sourceOrder: ['system', 'google', 'custom:mine'],
+          ),
+        );
+        addTearDown(host.dispose);
+
+        await tester.pumpWidget(
+          app(ImageTranslateSettingPage(hostOverride: host)),
+        );
+        await tester.pumpAndSettle();
+
+        // Master switch toggles host.settings.showButton.
+        final switchFinder = find.descendant(
+          of: find.byKey(const ValueKey('img-tr-show-button-switch')),
+          matching: find.byType(CupertinoSwitch),
+        );
+        expect(tester.widget<CupertinoSwitch>(switchFinder).value, isTrue);
+        await tester.tap(switchFinder);
+        await tester.pumpAndSettle();
+        expect(host.settings.value.showButton, isFalse);
+
+        // Edit sources: built-in sources have no delete button; custom source
+        // has delete button and reorder updates sourceOrder.
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('img-tr-edit-sources-btn')),
+          200,
+        );
+        await tester.tap(find.byKey(const ValueKey('img-tr-edit-sources-btn')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('img-tr-delete-system')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('img-tr-delete-google')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('img-tr-delete-custom:mine')),
+          findsOneWidget,
+        );
+
+        // Move Google above System -> Google becomes first (default).
+        await tester.tap(find.byKey(const ValueKey('img-tr-up-google')));
+        await tester.pumpAndSettle();
+        expect(host.settings.value.sourceOrder.first, 'google');
+
+        // Delete custom source.
+        await tester.tap(
+          find.byKey(const ValueKey('img-tr-delete-custom:mine')),
+        );
+        await tester.pumpAndSettle();
+        expect(host.settings.value.customSources, isEmpty);
+
+        // Preview card calls host.renderPreview and peeks original on hold.
+        await tester.scrollUntilVisible(
+          find.byType(ImageTranslatePreviewCard),
+          250,
+        );
+        expect(host.calls.any((c) => c.$1 == 'renderPreview'), isTrue);
+        final gesture = await tester.startGesture(
+          tester.getCenter(find.byType(ImageTranslatePreviewCard)),
+        );
+        await tester.pump();
+        expect(find.text('原文'), findsOneWidget);
+        await gesture.up();
+        await tester.pump();
+
+        // SFX row shows keepOriginal only.
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('img-tr-sfx-row')),
+          250,
+        );
+        expect(find.text('保留原文'), findsOneWidget);
+
+        // Cloud recognition shows explicit full-page upload warning.
+        await host.updateSettings(
+          (old) => old.copyWith(recognition: RecognitionMode.cloud),
+        );
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('img-tr-cloud-upload-warning')),
+          250,
+        );
+        expect(find.textContaining('整页图片会上传'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'AddTranslateApiPage tests connection and saves custom source',
+      (tester) async {
+        final host = FakeImageTranslateHost(
+          sourceTestResult: const SourceTestResult(
+            ok: true,
+            sample: 'こんにちは',
+            translated: '你好',
+            latency: Duration(milliseconds: 420),
+          ),
+        );
+        addTearDown(host.dispose);
+
+        await tester.pumpWidget(app(AddTranslateApiPage(host: host)));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey('add-api-name-field')),
+          'DeepSeek',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('add-api-endpoint-field')),
+          'https://api.deepseek.com/v1',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('add-api-key-field')),
+          'sk-test-123',
+        );
+
+        // Test connection.
+        await tester.tap(find.byKey(const ValueKey('add-api-test-button')));
+        await tester.pumpAndSettle();
+        expect(host.calls.any((c) => c.$1 == 'testSource'), isTrue);
+        expect(find.textContaining('连接成功'), findsOneWidget);
+
+        // Save custom source.
+        await tester.tap(find.byKey(const ValueKey('add-api-save-button')));
+        await tester.pumpAndSettle();
+        expect(host.settings.value.customSources, hasLength(1));
+        expect(
+          host.settings.value.customSources.single.displayName,
+          'DeepSeek',
+        );
+      },
+    );
+  });
+}

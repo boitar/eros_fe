@@ -18,6 +18,7 @@ class EHRoutes {
   static const String advancedSetting = '/setting/advancedSetting';
   static const String securitySetting = '/setting/securitySetting';
   static const String readSetting = '/setting/readSetting';
+  static const String imageTranslateSetting = '/setting/imageTranslateSetting';
   static const String about = '/setting/about';
   static const String avatarSetting = '/setting/avatarSetting';
   static const String license = '/setting/about/license';

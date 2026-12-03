@@ -1,0 +1,347 @@
+import 'dart:async';
+
+import 'package:eros_fe/component/setting/setting_scaffold.dart';
+import 'package:eros_fe/generated/l10n.dart';
+import 'package:eros_fe/translate/translate.dart';
+import 'package:eros_fe/widget/cupertino/list_tile.dart';
+import 'package:eros_fe/widget/cupertino/sliver_list_section.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:sliver_tools/sliver_tools.dart';
+
+/// Form page to configure, test, and save a custom translation API source
+/// (OpenAI Compatible / DeepL / Custom).
+class AddTranslateApiPage extends StatefulWidget {
+  const AddTranslateApiPage({super.key, required this.host});
+
+  final ImageTranslateHost host;
+
+  @override
+  State<AddTranslateApiPage> createState() => _AddTranslateApiPageState();
+}
+
+class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
+  TranslateSourceKind _kind = TranslateSourceKind.openAiCompatible;
+  final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _endpointController = TextEditingController(
+    text: 'https://api.openai.com/v1',
+  );
+  final TextEditingController _apiKeyController = TextEditingController();
+  final TextEditingController _modelController = TextEditingController(
+    text: 'gpt-4o-mini',
+  );
+  final TextEditingController _priceController = TextEditingController(
+    text: '0.01',
+  );
+
+  bool _testing = false;
+  bool _saving = false;
+  SourceTestResult? _testResult;
+  String? _validationError;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _endpointController.dispose();
+    _apiKeyController.dispose();
+    _modelController.dispose();
+    _priceController.dispose();
+    super.dispose();
+  }
+
+  void _onKindChanged(TranslateSourceKind next) {
+    setState(() {
+      _kind = next;
+      _testResult = null;
+      _validationError = null;
+      if (next == TranslateSourceKind.deepl) {
+        _endpointController.text = 'https://api-free.deepl.com/v2/translate';
+        _modelController.text = '';
+      } else if (next == TranslateSourceKind.openAiCompatible) {
+        _endpointController.text = 'https://api.openai.com/v1';
+        if (_modelController.text.isEmpty) {
+          _modelController.text = 'gpt-4o-mini';
+        }
+      }
+    });
+  }
+
+  double? get _parsedPrice => double.tryParse(_priceController.text.trim());
+
+  double? get _estimatedPageCost {
+    final price = _parsedPrice;
+    if (price == null || price <= 0) {
+      return null;
+    }
+    // ~400 tokens average per manga page (0.4 * price per 1k tokens).
+    return price * 0.4;
+  }
+
+  TranslateSourceDraft? _buildDraft() {
+    final name = _nameController.text.trim();
+    final endpointText = _endpointController.text.trim();
+    final uri = Uri.tryParse(endpointText);
+    if (name.isEmpty) {
+      setState(() => _validationError = L10n.of(context).img_tr_api_name);
+      return null;
+    }
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+      setState(() => _validationError = L10n.of(context).img_tr_api_endpoint);
+      return null;
+    }
+    setState(() => _validationError = null);
+    final model = _modelController.text.trim();
+    return TranslateSourceDraft(
+      kind: _kind,
+      displayName: name,
+      endpoint: uri,
+      model: model.isEmpty ? null : model,
+      priceCnyPer1kTokens: _parsedPrice,
+    );
+  }
+
+  Future<void> _testConnection() async {
+    final draft = _buildDraft();
+    if (draft == null || _testing) {
+      return;
+    }
+    setState(() {
+      _testing = true;
+      _testResult = null;
+    });
+    try {
+      final res = await widget.host.testSource(
+        draft,
+        apiKey: _apiKeyController.text.trim(),
+      );
+      if (mounted) {
+        setState(() => _testResult = res);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _testing = false);
+      }
+    }
+  }
+
+  Future<void> _save() async {
+    final draft = _buildDraft();
+    if (draft == null || _saving) {
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await widget.host.addCustomSource(
+        draft,
+        apiKey: _apiKeyController.text.trim(),
+      );
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = L10n.of(context);
+    final est = _estimatedPageCost;
+
+    return SettingScaffold(
+      title: l10n.img_tr_api_title,
+      trailing: CupertinoButton(
+        key: const ValueKey<String>('add-api-save-button'),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        minimumSize: const Size(44, 32),
+        onPressed: _saving ? null : () => unawaited(_save()),
+        child: Text(l10n.save),
+      ),
+      child: CustomScrollView(
+        slivers: <Widget>[
+          SliverSafeArea(
+            sliver: MultiSliver(
+              children: <Widget>[
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                  sliver: SliverToBoxAdapter(
+                    child:
+                        CupertinoSlidingSegmentedControl<TranslateSourceKind>(
+                          groupValue: _kind,
+                          onValueChanged: (value) {
+                            if (value != null) {
+                              _onKindChanged(value);
+                            }
+                          },
+                          children: <TranslateSourceKind, Widget>{
+                            TranslateSourceKind.openAiCompatible: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              child: Text(l10n.img_tr_api_kind_openai),
+                            ),
+                            TranslateSourceKind.deepl: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              child: Text(l10n.img_tr_api_kind_deepl),
+                            ),
+                            TranslateSourceKind.custom: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              child: Text(l10n.img_tr_api_kind_custom),
+                            ),
+                          },
+                        ),
+                  ),
+                ),
+                SliverCupertinoListSection.listInsetGrouped(
+                  footer: _validationError != null
+                      ? Text(
+                          _validationError!,
+                          style: const TextStyle(
+                            color: CupertinoColors.systemRed,
+                          ),
+                        )
+                      : null,
+                  children: <Widget>[
+                    _fieldRow(
+                      key: const ValueKey<String>('add-api-name-field'),
+                      label: l10n.img_tr_api_name,
+                      controller: _nameController,
+                      placeholder: 'My API',
+                    ),
+                    _fieldRow(
+                      key: const ValueKey<String>('add-api-endpoint-field'),
+                      label: l10n.img_tr_api_endpoint,
+                      controller: _endpointController,
+                      placeholder: 'https://api.example.com/v1',
+                      keyboardType: TextInputType.url,
+                    ),
+                    _fieldRow(
+                      key: const ValueKey<String>('add-api-key-field'),
+                      label: l10n.img_tr_api_key,
+                      controller: _apiKeyController,
+                      placeholder: 'sk-…',
+                      obscureText: true,
+                    ),
+                    if (_kind != TranslateSourceKind.deepl)
+                      _fieldRow(
+                        key: const ValueKey<String>('add-api-model-field'),
+                        label: l10n.img_tr_api_model,
+                        controller: _modelController,
+                        placeholder: 'gpt-4o-mini',
+                      ),
+                    _fieldRow(
+                      key: const ValueKey<String>('add-api-price-field'),
+                      label: l10n.img_tr_api_price,
+                      controller: _priceController,
+                      placeholder: '0.01',
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ],
+                ),
+                if (est != null)
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 32),
+                    sliver: SliverToBoxAdapter(
+                      child: Text(
+                        l10n.img_tr_api_estimate_per_page(
+                          est.toStringAsFixed(4),
+                        ),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: CupertinoColors.secondaryLabel.resolveFrom(
+                            context,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                SliverCupertinoListSection.listInsetGrouped(
+                  footer: _buildTestResultFooter(context),
+                  children: <Widget>[
+                    EhCupertinoListTile(
+                      key: const ValueKey<String>('add-api-test-button'),
+                      title: Text(
+                        _testing
+                            ? l10n.img_tr_api_testing
+                            : l10n.img_tr_api_test,
+                        style: TextStyle(
+                          color: CupertinoTheme.of(context).primaryColor,
+                        ),
+                      ),
+                      trailing: _testing
+                          ? const CupertinoActivityIndicator()
+                          : null,
+                      onTap: _testing
+                          ? null
+                          : () => unawaited(_testConnection()),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _fieldRow({
+    Key? key,
+    required String label,
+    required TextEditingController controller,
+    String? placeholder,
+    bool obscureText = false,
+    TextInputType? keyboardType,
+    ValueChanged<String>? onChanged,
+  }) {
+    return EhCupertinoListTile(
+      title: SizedBox(width: 112, child: Text(label, maxLines: 2)),
+      additionalInfo: Expanded(
+        child: CupertinoTextField(
+          key: key,
+          controller: controller,
+          placeholder: placeholder,
+          obscureText: obscureText,
+          keyboardType: keyboardType,
+          onChanged: onChanged,
+          decoration: null,
+          textAlign: TextAlign.end,
+          autocorrect: false,
+          enableSuggestions: false,
+        ),
+      ),
+    );
+  }
+
+  Widget? _buildTestResultFooter(BuildContext context) {
+    final res = _testResult;
+    if (res == null) {
+      return null;
+    }
+    final l10n = L10n.of(context);
+    if (!res.ok) {
+      return Text(
+        '${l10n.img_tr_api_test_fail}: ${res.failure ?? ''}',
+        style: const TextStyle(color: CupertinoColors.systemRed),
+      );
+    }
+    final latency = res.latency != null
+        ? ' (${(res.latency!.inMilliseconds / 1000).toStringAsFixed(2)}s)'
+        : '';
+    final sampleLine = (res.sample != null && res.translated != null)
+        ? '\n${res.sample} → ${res.translated}'
+        : '';
+    return Text(
+      '✓ ${l10n.img_tr_api_test_ok}$latency$sampleLine',
+      style: const TextStyle(color: CupertinoColors.systemGreen),
+    );
+  }
+}
