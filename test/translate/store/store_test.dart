@@ -474,4 +474,49 @@ void main() {
       '42/late_patch_b0.png',
     );
   });
+
+  test('saveLayer with stale render snapshot never resurrects a pin removed by unpinBubble', () async {
+    final repo = InMemoryLayerRepository(
+      artificialDelay: const Duration(milliseconds: 10),
+    );
+    final initial = _sampleLayer(updatedAt: DateTime.utc(2026, 12, 3, 1))
+        .copyWith(
+          pins: const {'b0': BubblePin(bubbleId: 'b0', editedText: '将被撤销的手改')},
+        );
+    await repo.saveLayer(initial);
+
+    // 1. Render task captures snapshot while b0 is still pinned.
+    final staleRenderSnapshot = (await repo.getLayer(initial.imageKey))!;
+
+    // 2. User unpins b0 via dedicated atomic unpinBubble.
+    await repo.unpinBubble(initial.imageKey, 'b0');
+    expect((await repo.getLayer(initial.imageKey))!.pins, isEmpty);
+
+    // 3. Stale render snapshot finishes later and calls saveLayer -> must NOT
+    //    resurrect the removed b0 pin while still persisting patch metadata.
+    final lateRenderSave = staleRenderSnapshot.copyWith(
+      bubbles: [
+        TranslationBubble(
+          id: initial.bubbles[0].id,
+          order: initial.bubbles[0].order,
+          kind: initial.bubbles[0].kind,
+          textBox: initial.bubbles[0].textBox,
+          orientation: initial.bubbles[0].orientation,
+          sourceText: initial.bubbles[0].sourceText,
+          patchFile: '42/unpin_patch_b0.png',
+          patchRect: const Rect.fromLTRB(0.2, 0.2, 0.6, 0.6),
+        ),
+        initial.bubbles[1],
+      ],
+      updatedAt: DateTime.now().toUtc().add(const Duration(seconds: 30)),
+    );
+    await repo.saveLayer(lateRenderSave);
+
+    final merged = (await repo.getLayer(initial.imageKey))!;
+    expect(merged.pins.containsKey('b0'), isFalse);
+    expect(
+      merged.bubbles.firstWhere((b) => b.id == 'b0').patchFile,
+      '42/unpin_patch_b0.png',
+    );
+  });
 }

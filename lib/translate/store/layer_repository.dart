@@ -606,14 +606,11 @@ TranslationLayer _mergePreservingConcurrentResultsAndPins(
     }
   }
 
-  // Always preserve pins already persisted in `existing`: dedicated atomic
-  // mutations (`pinBubble` / `unpinBubble`) own pin updates and removals, so a
-  // later `saveLayer` carrying a stale layer snapshot (even with a newer
-  // `updatedAt`, e.g. from `renderLayer`) must never overwrite `existing.pins`.
-  final mergedPins = <String, BubblePin>{...existing.pins};
-  for (final entry in incoming.pins.entries) {
-    mergedPins.putIfAbsent(entry.key, () => entry.value);
-  }
+  // Always preserve `existing.pins` verbatim when updating an existing layer:
+  // dedicated atomic mutations (`pinBubble` / `unpinBubble`) exclusively own
+  // pin additions, edits, and removals, so a stale `saveLayer` snapshot can
+  // neither overwrite a newer pin nor resurrect a removed pin.
+  final mergedPins = Map<String, BubblePin>.unmodifiable(existing.pins);
 
   final mergedUpdatedAt = existing.updatedAt.isAfter(incoming.updatedAt)
       ? existing.updatedAt
