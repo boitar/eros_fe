@@ -16,6 +16,13 @@ class _CachedPatchImage {
   final String? patchFile;
 }
 
+class _InFlightPatchLoad {
+  const _InFlightPatchLoad({required this.token, required this.patchFile});
+
+  final int token;
+  final String? patchFile;
+}
+
 /// Animation record for a single bubble on a page.
 class BubbleAnimRecord {
   BubbleAnimRecord({
@@ -99,7 +106,8 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
   final Set<String> _bubbleShowOriginal = <String>{};
   final LinkedHashMap<(int, String), _CachedPatchImage> _patchImages =
       LinkedHashMap<(int, String), _CachedPatchImage>();
-  final Map<(int, String), int> _loadingPatchTokens = <(int, String), int>{};
+  final Map<(int, String), _InFlightPatchLoad> _loadingPatchTokens =
+      <(int, String), _InFlightPatchLoad>{};
   int _patchLoadSerial = 0;
   final Map<String, ui.Picture> _pictureCache = <String, ui.Picture>{};
   final Map<int, VoidCallback> _pageListeners = <int, VoidCallback>{};
@@ -255,10 +263,19 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
         return existing.image;
       }
     }
-    if (_isSerInPatchWindow(ser) && !_loadingPatchTokens.containsKey(key)) {
-      final token = ++_patchLoadSerial;
-      _loadingPatchTokens[key] = token;
-      unawaited(_loadPatch(ser, bubbleId, effectivePatchFile, token));
+    if (_isSerInPatchWindow(ser)) {
+      final inFlight = _loadingPatchTokens[key];
+      if (inFlight != null && inFlight.patchFile != effectivePatchFile) {
+        _loadingPatchTokens.remove(key);
+      }
+      if (!_loadingPatchTokens.containsKey(key)) {
+        final token = ++_patchLoadSerial;
+        _loadingPatchTokens[key] = _InFlightPatchLoad(
+          token: token,
+          patchFile: effectivePatchFile,
+        );
+        unawaited(_loadPatch(ser, bubbleId, effectivePatchFile, token));
+      }
     }
     return null;
   }
@@ -273,7 +290,7 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final image = await controller.patchImage(ser, bubbleId);
       if (_disposed ||
-          _loadingPatchTokens[key] != token ||
+          _loadingPatchTokens[key]?.token != token ||
           image == null ||
           image.debugDisposed ||
           !_isSerInPatchWindow(ser)) {
@@ -291,7 +308,7 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
       _enforcePatchLruLimit();
       _bumpRepaint();
     } finally {
-      if (_loadingPatchTokens[key] == token) {
+      if (_loadingPatchTokens[key]?.token == token) {
         _loadingPatchTokens.remove(key);
       }
     }
@@ -339,6 +356,9 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
     final existing = _patchImages[key];
     if (existing != null && existing.patchFile != bubble.patchFile) {
       _disposePatchEntry(_patchImages.remove(key));
+    }
+    final inFlight = _loadingPatchTokens[key];
+    if (inFlight != null && inFlight.patchFile != bubble.patchFile) {
       _loadingPatchTokens.remove(key);
     }
   }

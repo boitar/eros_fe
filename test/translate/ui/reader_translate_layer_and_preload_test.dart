@@ -522,6 +522,166 @@ void main() {
         expect(cloneV2.debugDisposed, isTrue);
       },
     );
+
+    for (final v1CompletesFirst in [false, true]) {
+      testWidgets(
+        'in-flight patchFile V1->V2 race (${v1CompletesFirst ? 'V1 returns before V2' : 'V1 returns after V2'}) caches only V2 and repaints without leaking V1',
+        (tester) async {
+          Future<ui.Image> makeImageWithColor(Color color) async {
+            final recorder = ui.PictureRecorder();
+            final canvas = Canvas(recorder);
+            canvas.drawRect(
+              const Rect.fromLTWH(0, 0, 4, 4),
+              Paint()..color = color,
+            );
+            final picture = recorder.endRecording();
+            try {
+              return await picture.toImage(4, 4);
+            } finally {
+              picture.dispose();
+            }
+          }
+
+          final origV1 = await tester.runAsync(
+            () => makeImageWithColor(const Color(0xFFFF0000)),
+          );
+          final origV2 = await tester.runAsync(
+            () => makeImageWithColor(const Color(0xFF00FF00)),
+          );
+          addTearDown(() {
+            if (!origV1!.debugDisposed) {
+              origV1.dispose();
+            }
+            if (!origV2!.debugDisposed) {
+              origV2.dispose();
+            }
+          });
+
+          final completerV1 = Completer<ui.Image?>();
+          final completerV2 = Completer<ui.Image?>();
+          final host = FakeImageTranslateHost();
+          final ctrl = _QueuedPatchController([completerV1, completerV2]);
+          final bridge = ReaderTranslateBridge(host: host, controller: ctrl);
+          addTearDown(bridge.dispose);
+
+          await ctrl.setEnabled(true);
+          ctrl.setPage(
+            1,
+            const PageTranslateState(
+              ser: 1,
+              phase: PageTranslatePhase.ready,
+              progress: 1.0,
+              fromCache: true,
+              bubbles: [
+                BubbleRender(
+                  bubbleId: 'b1',
+                  order: 0,
+                  textBox: Rect.fromLTWH(0.2, 0.2, 0.3, 0.3),
+                  text: '第一版',
+                  sourceText: '原文',
+                  glyphs: [],
+                  inkArgb: 0xFF111111,
+                  resultKey: 'system:v1:-:zh-Hans',
+                  version: 0,
+                  versionCount: 1,
+                  patchFile: 'patch_v1.png',
+                ),
+              ],
+            ),
+          );
+
+          // Start V1 load (stays pending).
+          expect(
+            bridge.cachedPatchImage(1, 'b1', patchFile: 'patch_v1.png'),
+            isNull,
+          );
+          expect(ctrl.patchRequestCount, 1);
+
+          // While V1 is still in-flight, bubble updates to patch_v2.png.
+          ctrl.setPage(
+            1,
+            const PageTranslateState(
+              ser: 1,
+              phase: PageTranslatePhase.ready,
+              progress: 1.0,
+              fromCache: true,
+              bubbles: [
+                BubbleRender(
+                  bubbleId: 'b1',
+                  order: 0,
+                  textBox: Rect.fromLTWH(0.2, 0.2, 0.3, 0.3),
+                  text: '第二版',
+                  sourceText: '原文修',
+                  glyphs: [],
+                  inkArgb: 0xFF111111,
+                  resultKey: 'system:v1:-:zh-Hans',
+                  version: 1,
+                  versionCount: 2,
+                  patchFile: 'patch_v2.png',
+                ),
+              ],
+            ),
+          );
+
+          // Subsequent paint MUST launch V2 immediately even though V1 is pending.
+          expect(
+            bridge.cachedPatchImage(1, 'b1', patchFile: 'patch_v2.png'),
+            isNull,
+          );
+          expect(ctrl.patchRequestCount, 2);
+
+          final repaintBefore = bridge.repaintTick.value;
+          if (v1CompletesFirst) {
+            // V1 resolves first -> ignored, does not cache, does not clear V2 in-flight.
+            completerV1.complete(origV1);
+            await tester.pump();
+            expect(bridge.cachedPatchImageCount, 0);
+            expect(bridge.debugCachedPatchImage(1, 'b1'), isNull);
+            expect(origV1!.debugDisposed, isFalse);
+
+            // V2 resolves -> cached as clone and triggers repaint.
+            completerV2.complete(origV2);
+            await tester.pump();
+          } else {
+            // V2 resolves first -> cached as clone and triggers repaint.
+            completerV2.complete(origV2);
+            await tester.pump();
+            final cloneAfterV2 = bridge.debugCachedPatchImage(1, 'b1');
+            expect(cloneAfterV2, isNotNull);
+
+            // Late V1 resolves afterwards -> ignored, does not overwrite V2 or leak.
+            completerV1.complete(origV1);
+            await tester.pump();
+            expect(bridge.debugCachedPatchImage(1, 'b1'), same(cloneAfterV2));
+            expect(origV1!.debugDisposed, isFalse);
+          }
+
+          expect(bridge.repaintTick.value, greaterThan(repaintBefore));
+          expect(bridge.cachedPatchImageCount, 1);
+          final cachedV2 = bridge.cachedPatchImage(
+            1,
+            'b1',
+            patchFile: 'patch_v2.png',
+          );
+          expect(cachedV2, isNotNull);
+          expect(cachedV2!.debugDisposed, isFalse);
+          expect(identical(cachedV2, origV2), isFalse);
+          expect(ctrl.patchRequestCount, 2);
+
+          // Verify pixel color is green (V2), never red (V1).
+          final bytes = await tester.runAsync(
+            () => cachedV2.toByteData(format: ui.ImageByteFormat.rawRgba),
+          );
+          expect(bytes!.getUint8(0), 0x00); // R
+          expect(bytes.getUint8(1), 0xFF); // G
+          expect(bytes.getUint8(2), 0x00); // B
+
+          bridge.dispose();
+          expect(cachedV2.debugDisposed, isTrue);
+          expect(origV2!.debugDisposed, isFalse);
+        },
+      );
+    }
   });
 }
 
@@ -532,6 +692,19 @@ class _DelayedPatchController extends FakeReaderTranslateController {
 
   @override
   Future<ui.Image?> patchImage(int ser, String bubbleId) => _completer.future;
+}
+
+class _QueuedPatchController extends FakeReaderTranslateController {
+  _QueuedPatchController(this._completers);
+
+  final List<Completer<ui.Image?>> _completers;
+  int patchRequestCount = 0;
+
+  @override
+  Future<ui.Image?> patchImage(int ser, String bubbleId) {
+    final idx = patchRequestCount++;
+    return _completers[idx].future;
+  }
 }
 
 class _TestReader extends ViewExtController {
