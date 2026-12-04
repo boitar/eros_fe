@@ -486,7 +486,7 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
                 }
                 let responses = try await session.translations(from: requests)
                 let translated = Self.orderResponses(responses, expectedCount: texts.count, fallback: texts)
-                guardBox.finishFromDirect(translated)
+                guardBox.finish(translated)
             } catch {
                 let hostErr = Self.formatError(error)
                 let fullMsg: String
