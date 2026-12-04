@@ -1246,5 +1246,9 @@
   "img_tr_set_storage_header": "저장 공간",
   "img_tr_set_test_translate": "번역 테스트",
   "img_tr_set_test_translate_ok": "성공: {text}",
-  "img_tr_set_test_translate_fail": "실패: {reason}"
+  "img_tr_set_test_translate_fail": "실패: {reason}",
+  "img_tr_set_free_text": "말풍선 밖 텍스트",
+  "img_tr_set_free_text_off": "끄기",
+  "img_tr_set_free_text_dialogue": "대사 및 나레이션만",
+  "img_tr_set_free_text_all": "전체(효과음 포함)"
 }

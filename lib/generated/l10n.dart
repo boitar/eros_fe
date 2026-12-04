@@ -11153,6 +11153,46 @@ class L10n {
       args: [reason],
     );
   }
+
+  /// `Out-of-bubble Text`
+  String get img_tr_set_free_text {
+    return Intl.message(
+      'Out-of-bubble Text',
+      name: 'img_tr_set_free_text',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Off`
+  String get img_tr_set_free_text_off {
+    return Intl.message(
+      'Off',
+      name: 'img_tr_set_free_text_off',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Dialogue & narration`
+  String get img_tr_set_free_text_dialogue {
+    return Intl.message(
+      'Dialogue & narration',
+      name: 'img_tr_set_free_text_dialogue',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `All (incl. SFX)`
+  String get img_tr_set_free_text_all {
+    return Intl.message(
+      'All (incl. SFX)',
+      name: 'img_tr_set_free_text_all',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<L10n> {

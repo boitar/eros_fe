@@ -4,6 +4,7 @@ import 'dart:ui' show Rect;
 
 import 'package:image/image.dart' as img;
 
+import '../contract/models.dart';
 import '../contract/settings.dart';
 import '../engine/detector_ogkalu.dart';
 import 'chamfer_field.dart';
@@ -105,6 +106,9 @@ class LayoutIsolateRunner {
           bubbleBox: bubble.bubbleBox,
           generatePatch: input.generatePatches,
           safeBoundsClip: safeClip,
+          isFreeText: bubble.isFreeText,
+          orientationHint: bubble.orientation,
+          sourceText: bubble.sourceText,
         );
         fields.add(analyzed.field);
         patchBytesList.add(analyzed.patchPngBytes);
@@ -117,10 +121,60 @@ class LayoutIsolateRunner {
             imageWidth: imgW,
             imageHeight: imgH,
             safeBoundsClip: safeClip,
+            inkArgb: bubble.cachedInkArgb,
+            outlineArgb: bubble.cachedOutlineArgb,
+            outlineWidthNorm: bubble.cachedOutlineWidthNorm,
+            backdropArgb: bubble.cachedBackdropArgb,
+            sourceEmNorm: bubble.cachedSourceEmNorm,
+            sourceColPitchNorm: bubble.cachedSourceColPitchNorm,
+            strokeRatioQ: bubble.cachedStrokeRatioQ,
+            sourceColumnCount: bubble.cachedSourceColumnCount,
+            orientation: bubble.orientation,
           ),
         );
         patchBytesList.add(null);
         patchRects.add(null);
+      }
+    }
+
+    // Soft-anchor extreme outlier `sourceEmNorm` measurements on regular
+    // dialogue bubbles when >= 3 valid dialogue measurements exist on the page.
+    final dialogueEms = <double>[
+      for (var i = 0; i < input.bubbles.length; i++)
+        if (!input.bubbles[i].isFreeText &&
+            input.bubbles[i].kind == BubbleKind.dialogue &&
+            !fields[i].falsePositive &&
+            fields[i].sourceEmNorm != null &&
+            fields[i].sourceEmNorm! > 0)
+          fields[i].sourceEmNorm!,
+    ];
+    if (dialogueEms.length >= 3) {
+      dialogueEms.sort();
+      final pageMedianEm = dialogueEms[dialogueEms.length ~/ 2];
+      final minEm = pageMedianEm * 0.55;
+      final maxEm = pageMedianEm * 1.90;
+      for (var i = 0; i < input.bubbles.length; i++) {
+        final bubble = input.bubbles[i];
+        final field = fields[i];
+        final em = field.sourceEmNorm;
+        if (bubble.isFreeText ||
+            bubble.kind != BubbleKind.dialogue ||
+            field.falsePositive ||
+            em == null ||
+            em <= 0) {
+          continue;
+        }
+        // Keep legitimately huge shout bubbles untouched if the text box
+        // itself is very tall/wide relative to typical page text.
+        final isLargeShoutBox =
+            bubble.textBox.height > pageMedianEm * 12.0 &&
+            bubble.textBox.width * (imgW / (imgH > 0 ? imgH : 1)) >
+                pageMedianEm * 4.5;
+        if (em > maxEm && !isLargeShoutBox) {
+          fields[i] = field.copyWithSourceEm(maxEm);
+        } else if (em < minEm) {
+          fields[i] = field.copyWithSourceEm(minEm);
+        }
       }
     }
 
@@ -162,8 +216,10 @@ class LayoutIsolateRunner {
         continue;
       }
 
+      final effectiveSourceOrientation =
+          field.detectedOrientation ?? bubble.orientation;
       final orientation = typesetter.resolveOrientation(
-        bubble.orientation,
+        effectiveSourceOrientation,
         input.horizontalPolicy,
       );
       final layout = typesetter.typeset(
@@ -182,6 +238,16 @@ class LayoutIsolateRunner {
           bubbleId: bubble.bubbleId,
           glyphs: layout.glyphs,
           inkArgb: field.inkArgb,
+          outlineArgb: field.outlineArgb,
+          outlineWidthNorm: field.outlineWidthNorm,
+          backdropArgb: field.backdropArgb,
+          sourceEmNorm: field.sourceEmNorm,
+          sourceColPitchNorm: field.sourceColPitchNorm,
+          strokeRatioQ: field.strokeRatioQ,
+          sourceColumnCount: field.sourceColumnCount > 0
+              ? field.sourceColumnCount
+              : null,
+          detectedOrientation: field.detectedOrientation,
           usedFontSize: layout.usedFontSize,
           patchPngBytes: patchPngBytes,
           patchRect: patchRect,

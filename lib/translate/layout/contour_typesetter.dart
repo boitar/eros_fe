@@ -304,6 +304,10 @@ class ContourTypesetter {
   }
 
   /// Estimates a page-unified font size when [FontSizePolicy.unifyPage] is active.
+  ///
+  /// When real source `em` measurements exist on the page, uses their median
+  /// directly (scaled by `0.96`, matching `app.js:196`) ahead of geometric
+  /// area estimates.
   double computeUnifiedPageFontSize({
     required List<({String text, Rect textBox, Rect? bubbleBox})> bubbles,
     required int imageWidth,
@@ -312,6 +316,17 @@ class ContourTypesetter {
   }) {
     if (bubbles.isEmpty) {
       return 0.024;
+    }
+    if (fields != null && fields.isNotEmpty) {
+      final measured = <double>[
+        for (final f in fields)
+          if (!f.falsePositive && f.sourceEmNorm != null && f.sourceEmNorm! > 0)
+            (f.sourceEmNorm! * 0.96).clamp(0.011, 0.075),
+      ];
+      if (measured.isNotEmpty) {
+        measured.sort();
+        return measured[measured.length ~/ 2];
+      }
     }
     final aspect = imageWidth > 0 && imageHeight > 0
         ? imageWidth / imageHeight
@@ -372,28 +387,24 @@ class ContourTypesetter {
     required BubbleContourField field,
     required double aspect,
   }) {
-    final geom = _estimateGeometricBaseFontSize(
-      cellCount: cellCount,
-      safeBox: safeBox,
-      aspect: aspect,
-    );
     final srcEm = field.sourceEmNorm;
     if (srcEm == null || srcEm <= 0) {
-      return geom;
+      return _estimateGeometricBaseFontSize(
+        cellCount: cellCount,
+        safeBox: safeBox,
+        aspect: aspect,
+      );
     }
-    // Prefer original source em * 0.96 (`app.js:196`) so bubbles on the same
-    // page naturally match original comic lettering size instead of ballooning
-    // on short phrases. Still cap to realistic per-bubble geometric bounds.
+    // Use measured original `srcEm * 0.96` (`app.js:196`) directly as the
+    // starting target size and ONLY shrink downward if the text cannot fit;
+    // never inflate short phrases to fill spare bubble whitespace.
     final boxWInH = safeBox.width * aspect;
     final boxH = safeBox.height;
     final upper = math.max(
       0.014,
-      math.min(0.042, math.min(boxWInH, boxH) * 0.44),
+      math.min(0.078, math.min(boxWInH, boxH) * 0.72),
     );
-    final calibrated = (srcEm * 0.96).clamp(0.013, upper);
-    final lo = math.min(upper, math.max(0.013, geom * 0.62));
-    final hi = math.max(lo, math.min(upper, geom * 1.18));
-    return calibrated.clamp(lo, hi);
+    return (srcEm * 0.96).clamp(0.011, upper);
   }
 
   double _estimateGeometricBaseFontSize({

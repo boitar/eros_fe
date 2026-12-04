@@ -404,9 +404,17 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
     required String fontFamily,
     required ui.Picture Function() record,
   }) {
+    final firstGlyphSig = bubble.glyphs.isEmpty
+        ? '0'
+        : '${bubble.glyphs.length}:${bubble.glyphs.first.fontSize.toStringAsFixed(4)}:'
+              '${bubble.glyphs.first.center.dx.toStringAsFixed(3)}:'
+              '${bubble.glyphs.first.center.dy.toStringAsFixed(3)}:'
+              '${bubble.glyphs.first.fontWeight}';
     final key =
         '$ser:${bubble.bubbleId}:${bubble.resultKey}:${bubble.version}:'
-        '${bubble.text.hashCode}:${destSize.width.round()}x${destSize.height.round()}:$fontFamily';
+        '${bubble.text.hashCode}:${bubble.inkArgb}:${bubble.outlineArgb}:'
+        '${bubble.outlineWidthNorm?.toStringAsFixed(4)}:${bubble.backdropArgb}:'
+        '$firstGlyphSig:${destSize.width.round()}x${destSize.height.round()}:$fontFamily';
     final cached = _pictureCache[key];
     if (cached != null) {
       return cached;

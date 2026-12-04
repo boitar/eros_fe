@@ -1246,5 +1246,9 @@
   "img_tr_set_storage_header": "ストレージ",
   "img_tr_set_test_translate": "翻訳テスト",
   "img_tr_set_test_translate_ok": "成功：{text}",
-  "img_tr_set_test_translate_fail": "失敗：{reason}"
+  "img_tr_set_test_translate_fail": "失敗：{reason}",
+  "img_tr_set_free_text": "枠外の文字",
+  "img_tr_set_free_text_off": "オフ",
+  "img_tr_set_free_text_dialogue": "セリフとナレーションのみ",
+  "img_tr_set_free_text_all": "すべて（擬音含む）"
 }

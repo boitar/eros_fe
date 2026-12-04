@@ -1246,5 +1246,9 @@
   "img_tr_set_storage_header": "Хранилище",
   "img_tr_set_test_translate": "Тест перевода",
   "img_tr_set_test_translate_ok": "Успешно: {text}",
-  "img_tr_set_test_translate_fail": "Ошибка: {reason}"
+  "img_tr_set_test_translate_fail": "Ошибка: {reason}",
+  "img_tr_set_free_text": "Текст вне пузырей",
+  "img_tr_set_free_text_off": "Выкл.",
+  "img_tr_set_free_text_dialogue": "Только диалоги и закадр",
+  "img_tr_set_free_text_all": "Всё (вкл. звуки)"
 }

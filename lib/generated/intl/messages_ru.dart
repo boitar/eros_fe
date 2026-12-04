@@ -1535,6 +1535,16 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "img_tr_set_font_song": MessageLookupByLibrary.simpleMessage("С засечками"),
     "img_tr_set_font_system": MessageLookupByLibrary.simpleMessage("Системный"),
+    "img_tr_set_free_text": MessageLookupByLibrary.simpleMessage(
+      "Текст вне пузырей",
+    ),
+    "img_tr_set_free_text_all": MessageLookupByLibrary.simpleMessage(
+      "Всё (вкл. звуки)",
+    ),
+    "img_tr_set_free_text_dialogue": MessageLookupByLibrary.simpleMessage(
+      "Только диалоги и закадр",
+    ),
+    "img_tr_set_free_text_off": MessageLookupByLibrary.simpleMessage("Выкл."),
     "img_tr_set_horizontal": MessageLookupByLibrary.simpleMessage(
       "Горизонтальный текст",
     ),

@@ -1168,6 +1168,14 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "img_tr_set_font_song": MessageLookupByLibrary.simpleMessage("宋體"),
     "img_tr_set_font_system": MessageLookupByLibrary.simpleMessage("跟隨系統"),
+    "img_tr_set_free_text": MessageLookupByLibrary.simpleMessage("框外文字"),
+    "img_tr_set_free_text_all": MessageLookupByLibrary.simpleMessage(
+      "全部（含擬聲詞）",
+    ),
+    "img_tr_set_free_text_dialogue": MessageLookupByLibrary.simpleMessage(
+      "僅對話與旁白",
+    ),
+    "img_tr_set_free_text_off": MessageLookupByLibrary.simpleMessage("關閉"),
     "img_tr_set_horizontal": MessageLookupByLibrary.simpleMessage("橫排原文"),
     "img_tr_set_horizontal_follow": MessageLookupByLibrary.simpleMessage(
       "跟隨原文方向",

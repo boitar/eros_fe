@@ -4,6 +4,7 @@ import 'dart:ui' show Rect;
 
 import '../contract/engine_ports.dart';
 import '../contract/models.dart';
+import '../contract/settings.dart';
 import '../contract/source.dart';
 import 'model_assets.dart';
 import 'ort_session_port.dart';
@@ -198,13 +199,17 @@ class DetectorOgkalu implements BubbleDetector {
     );
 
     final result = <DetectedBox>[];
+    final freeTextFloor = math.min(scoreThreshold, 0.30);
     for (var i = 0; i < count; i++) {
-      final score = scoresData[i];
-      if (score < scoreThreshold) {
-        continue;
-      }
       final cls = _mapClass(labelsData[i]);
       if (cls == null) {
+        continue;
+      }
+      final score = scoresData[i];
+      final minScore = cls == DetectedClass.textFree
+          ? freeTextFloor
+          : scoreThreshold;
+      if (score < minScore) {
         continue;
       }
 
@@ -281,9 +286,30 @@ class DetectorOgkalu implements BubbleDetector {
   }
 
   /// Filters detections for v1 policy (dialogue bubbles & narration boxes only;
-  /// drops standalone `textFree` SFX detections).
+  /// drops standalone `textFree` detections).
   static List<({Rect textBox, Rect? bubbleBox, BubbleKind kind})>
   selectV1Bubbles(List<DetectedBox> boxes) {
+    final selected = selectBubbles(boxes, freeTextPolicy: FreeTextPolicy.off);
+    return [
+      for (final b in selected)
+        (textBox: b.textBox, bubbleBox: b.bubbleBox, kind: b.kind),
+    ];
+  }
+
+  /// Filters and matches detections according to [freeTextPolicy]:
+  /// - `off`: dialogue bubbles & `text_bubble` boxes only.
+  /// - `dialogueOnly` / `all`: also includes standalone `text_free` boxes
+  ///   (score >= [freeTextMinScore], independent NMS, non-overlapping with
+  ///   already-matched `text_bubble`s) tagged `isFreeText: true` so OCR + SFX
+  ///   filtering can run cleanly even on bubble-free galleries.
+  static List<
+    ({Rect textBox, Rect? bubbleBox, BubbleKind kind, bool isFreeText})
+  >
+  selectBubbles(
+    List<DetectedBox> boxes, {
+    required FreeTextPolicy freeTextPolicy,
+    double freeTextMinScore = 0.32,
+  }) {
     final bubbleBoxes = boxes
         .where((b) => b.cls == DetectedClass.bubble)
         .toList();
@@ -291,7 +317,8 @@ class DetectorOgkalu implements BubbleDetector {
         .where((b) => b.cls == DetectedClass.textBubble)
         .toList();
 
-    final matched = <({Rect textBox, Rect? bubbleBox, BubbleKind kind})>[];
+    final matched =
+        <({Rect textBox, Rect? bubbleBox, BubbleKind kind, bool isFreeText})>[];
     final usedBubbles = <int>{};
 
     for (final tb in textBubbles) {
@@ -310,12 +337,14 @@ class DetectorOgkalu implements BubbleDetector {
           textBox: tb.rect,
           bubbleBox: bubbleBoxes[bestBubbleIdx].rect,
           kind: BubbleKind.dialogue,
+          isFreeText: false,
         ));
       } else {
         matched.add((
           textBox: tb.rect,
           bubbleBox: null,
           kind: BubbleKind.narration,
+          isFreeText: false,
         ));
       }
     }
@@ -338,10 +367,70 @@ class DetectorOgkalu implements BubbleDetector {
         ),
         bubbleBox: b,
         kind: BubbleKind.dialogue,
+        isFreeText: false,
       ));
     }
 
-    return splitOverlappingBubbleBoxes(matched);
+    if (freeTextPolicy != FreeTextPolicy.off) {
+      final rawFree = boxes
+          .where(
+            (b) =>
+                b.cls == DetectedClass.textFree && b.score >= freeTextMinScore,
+          )
+          .toList();
+      final dedupedFree = applyNms(rawFree, iouThreshold: 0.45);
+      final existingTextRects = <Rect>[for (final m in matched) m.textBox];
+
+      for (final tf in dedupedFree) {
+        var overlapsExisting = false;
+        for (final existing in existingTextRects) {
+          if (_iou(tf.rect, existing) >= 0.35 ||
+              _containment(tf.rect, existing) >= 0.55 ||
+              _containment(existing, tf.rect) >= 0.55) {
+            overlapsExisting = true;
+            break;
+          }
+        }
+        if (overlapsExisting) {
+          continue;
+        }
+        matched.add((
+          textBox: tf.rect,
+          bubbleBox: null,
+          kind: BubbleKind.narration,
+          isFreeText: true,
+        ));
+      }
+
+      // Re-sort combined bubbles + free text in Japanese manga reading order.
+      matched.sort((a, b) {
+        final verticalOverlap =
+            math.min(a.textBox.bottom, b.textBox.bottom) -
+            math.max(a.textBox.top, b.textBox.top);
+        final minHeight = math.min(a.textBox.height, b.textBox.height);
+        if (minHeight > 0 && verticalOverlap / minHeight >= 0.35) {
+          return b.textBox.center.dx.compareTo(a.textBox.center.dx);
+        }
+        return a.textBox.top.compareTo(b.textBox.top);
+      });
+    }
+
+    if (matched.length <= 1) {
+      return matched;
+    }
+    final clipped = computeClippedSafeBoxes(
+      textBoxes: [for (final it in matched) it.textBox],
+      bubbleBoxes: [for (final it in matched) it.bubbleBox],
+    );
+    return [
+      for (var i = 0; i < matched.length; i++)
+        (
+          textBox: matched[i].textBox,
+          bubbleBox: matched[i].bubbleBox == null ? null : clipped[i],
+          kind: matched[i].kind,
+          isFreeText: matched[i].isFreeText,
+        ),
+    ];
   }
 
   /// Clips each bubble's outer [bubbleBox] when multiple `textBox`es share or

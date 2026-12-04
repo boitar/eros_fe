@@ -636,6 +636,24 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                                 _update((old) => old.copyWith(fontSize: v)),
                               ),
                             ),
+                            SelectorCupertinoListTile<FreeTextPolicy>(
+                              key: const ValueKey<String>(
+                                'img-tr-free-text-row',
+                              ),
+                              title: l10n.img_tr_set_free_text,
+                              actionMap: <FreeTextPolicy, String>{
+                                FreeTextPolicy.off:
+                                    l10n.img_tr_set_free_text_off,
+                                FreeTextPolicy.dialogueOnly:
+                                    l10n.img_tr_set_free_text_dialogue,
+                                FreeTextPolicy.all:
+                                    l10n.img_tr_set_free_text_all,
+                              },
+                              initVal: settings.freeText,
+                              onValueChanged: (v) => unawaited(
+                                _update((old) => old.copyWith(freeText: v)),
+                              ),
+                            ),
                             // v1 SFX policy locked to keepOriginal only.
                             EhCupertinoListTile(
                               key: const ValueKey<String>('img-tr-sfx-row'),

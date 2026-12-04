@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 import 'dart:ui' as ui show ImageByteFormat, instantiateImageCodec;
@@ -13,6 +14,8 @@ import '../contract/reader_translate_controller.dart';
 import '../contract/settings.dart';
 import '../contract/source.dart';
 import '../engine/detector_ogkalu.dart';
+import '../engine/sfx_filter.dart';
+import '../layout/chamfer_field.dart';
 import '../layout/layout_isolate.dart';
 import '../layout/layout_models.dart';
 import '../store/layer_repository.dart';
@@ -54,7 +57,50 @@ class TranslateScheduler {
   final MangaOcrEngine ocr;
   final LayoutIsolateRunner _layoutRunner;
 
-  /// Runs detection + OCR on the `model` lane if no cached layer exists yet.
+  /// Returns true when [cached] is missing, came from an older pipeline
+  /// version (< [TranslationLayer.currentPipelineVersion]), or was detected
+  /// with `freeText = off` while the user now wants out-of-bubble text.
+  static bool needsDetectionUpgrade(
+    TranslationLayer? cached,
+    FreeTextPolicy freeTextPolicy,
+  ) {
+    if (cached == null) {
+      return true;
+    }
+    if (cached.pipelineVersion < TranslationLayer.currentPipelineVersion) {
+      return true;
+    }
+    if (cached.freeTextPolicy == FreeTextPolicy.off.name &&
+        freeTextPolicy != FreeTextPolicy.off) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Filters [layer.bubbles] according to [freeTextPolicy]:
+  /// - [FreeTextPolicy.off]: bubble text only.
+  /// - [FreeTextPolicy.dialogueOnly]: bubble text + non-SFX out-of-bubble text.
+  /// - [FreeTextPolicy.all]: bubble text + all out-of-bubble text.
+  static List<TranslationBubble> visibleBubblesFor(
+    TranslationLayer layer,
+    FreeTextPolicy freeTextPolicy,
+  ) {
+    return switch (freeTextPolicy) {
+      FreeTextPolicy.off => [
+        for (final b in layer.bubbles)
+          if (!b.isFreeText) b,
+      ],
+      FreeTextPolicy.dialogueOnly => [
+        for (final b in layer.bubbles)
+          if (!b.isFreeText || !b.isLikelySfx) b,
+      ],
+      FreeTextPolicy.all => layer.bubbles,
+    };
+  }
+
+  /// Runs detection + OCR on the `model` lane if no up-to-date cached layer
+  /// exists yet. Automatically upgrades legacy v1/v2 layers while preserving
+  /// user manual [BubblePin.editedText] pins.
   Future<
     ({TranslationLayer layer, Uint8List? imageBytes, Uint8List? decodedRgba})
   >
@@ -64,11 +110,12 @@ class TranslateScheduler {
     required String sourceLang,
     required int priority,
     required String tag,
+    FreeTextPolicy freeTextPolicy = FreeTextPolicy.dialogueOnly,
     CancelToken? cancel,
     PageStageCallback? onStage,
   }) async {
     final cached = await repository.getLayer(imageRef.imageKey);
-    if (cached != null) {
+    if (cached != null && !needsDetectionUpgrade(cached, freeTextPolicy)) {
       return (layer: cached, imageBytes: null, decodedRgba: null);
     }
 
@@ -82,7 +129,8 @@ class TranslateScheduler {
             // Re-check cache in case an in-flight task just completed this image.
             final rechecked = await repository.getLayer(imageRef.imageKey);
             final bytes = await imageRef.loadBytes();
-            if (rechecked != null) {
+            if (rechecked != null &&
+                !needsDetectionUpgrade(rechecked, freeTextPolicy)) {
               return (layer: rechecked, bytes: bytes, decodedRgba: null);
             }
             onStage?.call(PageTranslatePhase.detecting, progress: 0.15);
@@ -95,36 +143,53 @@ class TranslateScheduler {
             final detection = await detector.detect(
               DetectorInput(rgba, width, height),
             );
-            final v1Bubbles = DetectorOgkalu.selectV1Bubbles(detection.boxes);
+            final selected = DetectorOgkalu.selectBubbles(
+              detection.boxes,
+              freeTextPolicy: freeTextPolicy,
+            );
             onStage?.call(
               PageTranslatePhase.recognizing,
               progress: 0.35,
-              detectedBoxes: [for (final b in v1Bubbles) b.textBox],
+              detectedBoxes: [for (final b in selected) b.textBox],
             );
 
+            final allRects = [for (final b in selected) b.textBox];
+            final orientations = <TextOrientation>[];
             final crops = <OcrCrop>[];
-            for (var i = 0; i < v1Bubbles.length; i++) {
-              final b = v1Bubbles[i];
+            for (var i = 0; i < selected.length; i++) {
+              final b = selected[i];
               final bubbleId = 'b$i';
-              final orientation = b.textBox.height >= b.textBox.width * 1.15
-                  ? TextOrientation.vertical
-                  : TextOrientation.horizontal;
+              final orientation =
+                  BubbleRoiAnalyzer.detectTextOrientationFromRgba(
+                    rgba: rgba,
+                    imgWidth: width,
+                    imgHeight: height,
+                    textBox: b.textBox,
+                  );
+              orientations.add(orientation);
+              final siblings = <Rect>[
+                for (var j = 0; j < allRects.length; j++)
+                  if (j != i) allRects[j],
+              ];
               crops.add(
-                _cropGrayscale(
+                cropGrayscaleForOcr(
                   bubbleId: bubbleId,
                   rgba: rgba,
                   imgWidth: width,
                   imgHeight: height,
                   rect: b.textBox,
                   orientation: orientation,
+                  siblingRects: siblings,
                 ),
               );
             }
 
             final recognized = <String, String>{};
+            final confidences = <String, double>{};
             var doneCount = 0;
             await for (final line in ocr.recognize(crops, cancel: cancel)) {
-              recognized[line.bubbleId] = line.text.trim();
+              recognized[line.bubbleId] = _sanitizeOcrText(line.text);
+              confidences[line.bubbleId] = line.confidence;
               doneCount++;
               if (crops.isNotEmpty) {
                 onStage?.call(
@@ -135,16 +200,17 @@ class TranslateScheduler {
             }
 
             final bubbles = <TranslationBubble>[];
-            for (var i = 0; i < v1Bubbles.length; i++) {
-              final b = v1Bubbles[i];
+            for (var i = 0; i < selected.length; i++) {
+              final b = selected[i];
               final id = 'b$i';
               final text = recognized[id] ?? '';
               if (text.isEmpty) {
                 continue;
               }
-              final orientation = b.textBox.height >= b.textBox.width * 1.15
-                  ? TextOrientation.vertical
-                  : TextOrientation.horizontal;
+              final isFree = b.isFreeText;
+              final likelySfx =
+                  isFree &&
+                  isLikelySfxText(text, confidence: confidences[id] ?? 1.0);
               bubbles.add(
                 TranslationBubble(
                   id: id,
@@ -152,8 +218,10 @@ class TranslateScheduler {
                   kind: b.kind,
                   textBox: b.textBox,
                   bubbleBox: b.bubbleBox,
-                  orientation: orientation,
+                  orientation: orientations[i],
                   sourceText: text,
+                  isFreeText: isFree,
+                  isLikelySfx: likelySfx,
                 ),
               );
             }
@@ -166,6 +234,10 @@ class TranslateScheduler {
                   fallback: 'ja',
                 );
 
+            final migratedPins = rechecked != null
+                ? _migrateManualPins(rechecked, bubbles)
+                : const <String, BubblePin>{};
+
             final layer = TranslationLayer(
               imageKey: imageRef.imageKey,
               gid: gid,
@@ -176,6 +248,9 @@ class TranslateScheduler {
               ocrId: ocr.id,
               sourceLang: resolvedSourceLang,
               bubbles: bubbles,
+              pins: migratedPins,
+              pipelineVersion: TranslationLayer.currentPipelineVersion,
+              freeTextPolicy: freeTextPolicy.name,
               updatedAt: DateTime.now().toUtc(),
             );
             await repository.saveLayer(layer);
@@ -199,6 +274,7 @@ class TranslateScheduler {
     required String targetLang,
     required int priority,
     required String tag,
+    FreeTextPolicy freeTextPolicy = FreeTextPolicy.dialogueOnly,
     bool forceRetranslate = false,
     List<String> context = const [],
     List<String>? onlyBubbleIds,
@@ -206,21 +282,27 @@ class TranslateScheduler {
     void Function(String bubbleId, String text, double progress)? onChunk,
   }) async {
     final resultKey = provider.resultKeyFor(targetLang);
+    final visibleBubbles = visibleBubblesFor(layer, freeTextPolicy);
+    final visibleIds = <String>{for (final b in visibleBubbles) b.id};
     List<TranslationBubble> targetBubbles;
     if (onlyBubbleIds != null) {
       targetBubbles = layer.bubbles
           .where((b) => onlyBubbleIds.contains(b.id))
           .toList();
     } else if (!forceRetranslate && layer.results.containsKey(resultKey)) {
-      final staleIds = staleBubbleIdsFor(layer, resultKey);
+      final staleIds = staleBubbleIdsFor(
+        layer,
+        resultKey,
+        onlyBubbleIds: visibleIds,
+      );
       if (staleIds.isEmpty) {
         return layer;
       }
-      targetBubbles = layer.bubbles
+      targetBubbles = visibleBubbles
           .where((b) => staleIds.contains(b.id))
           .toList();
     } else {
-      targetBubbles = layer.bubbles;
+      targetBubbles = visibleBubbles;
     }
     if (targetBubbles.isEmpty) {
       return layer;
@@ -312,7 +394,8 @@ class TranslateScheduler {
     Uint8List? decodedRgba,
     Future<Uint8List> Function()? loadBytesIfNeeded,
   }) async {
-    if (layer.bubbles.isEmpty) {
+    final visibleBubbles = visibleBubblesFor(layer, settings.freeText);
+    if (visibleBubbles.isEmpty) {
       return (layer: layer, renders: const <BubbleRender>[]);
     }
 
@@ -321,9 +404,9 @@ class TranslateScheduler {
           priority: priority,
           tag: tag,
           action: () async {
-            // Rebuild patches when missing OR stored in legacy v1 format so
-            // upgrading to v2 ink-only patches requires no manual cache clear.
-            final needsPatches = layer.bubbles.any(
+            // Rebuild patches when missing OR stored in legacy v1/v2 format so
+            // upgrading to v3 color/outline/ink patches requires no manual clear.
+            final needsPatches = visibleBubbles.any(
               (b) => !PatchStore.isCurrentPatchFile(b.patchFile),
             );
             Uint8List? bytes = imageBytes;
@@ -341,7 +424,7 @@ class TranslateScheduler {
                 bytes != null &&
                 bytes.isNotEmpty) {
               // Ensure formats not supported by pure-Dart `package:image`
-              // (such as AVIF/HEIC/extended WebP) still get real v2 patches
+              // (such as AVIF/HEIC/extended WebP) still get real v3 patches
               // via Flutter's native codec fallback.
               img.Image? pureDecoded;
               try {
@@ -362,7 +445,7 @@ class TranslateScheduler {
             }
 
             final inputs = <BubbleLayoutInput>[];
-            for (final b in layer.bubbles) {
+            for (final b in visibleBubbles) {
               final text = resolveFreshBubbleText(layer, b, resultKey);
               if (text == null || text.isEmpty) {
                 continue;
@@ -377,6 +460,15 @@ class TranslateScheduler {
                   orientation: b.orientation,
                   sourceText: b.sourceText,
                   translatedText: text,
+                  isFreeText: b.isFreeText,
+                  cachedInkArgb: b.inkArgb,
+                  cachedOutlineArgb: b.outlineArgb,
+                  cachedOutlineWidthNorm: b.outlineWidthNorm,
+                  cachedBackdropArgb: b.backdropArgb,
+                  cachedSourceEmNorm: b.sourceEmNorm,
+                  cachedSourceColPitchNorm: b.sourceColPitchNorm,
+                  cachedStrokeRatioQ: b.strokeRatioQ,
+                  cachedSourceColumnCount: b.sourceColumnCount,
                 ),
               );
             }
@@ -423,9 +515,45 @@ class TranslateScheduler {
                 layerModified = true;
               }
               final nextInk = out.hasAnalyzedInk ? out.inkArgb : bubble.inkArgb;
-              if (out.hasAnalyzedInk && bubble.inkArgb != nextInk) {
+              final nextOutline = out.hasAnalyzedInk
+                  ? out.outlineArgb
+                  : bubble.outlineArgb;
+              final nextOutlineWidth = out.hasAnalyzedInk
+                  ? out.outlineWidthNorm
+                  : bubble.outlineWidthNorm;
+              final nextBackdrop = out.hasAnalyzedInk
+                  ? out.backdropArgb
+                  : bubble.backdropArgb;
+              final nextSourceEm = out.hasAnalyzedInk
+                  ? (out.sourceEmNorm ?? bubble.sourceEmNorm)
+                  : bubble.sourceEmNorm;
+              final nextSourceColPitch = out.hasAnalyzedInk
+                  ? (out.sourceColPitchNorm ?? bubble.sourceColPitchNorm)
+                  : bubble.sourceColPitchNorm;
+              final nextStrokeRatioQ = out.hasAnalyzedInk
+                  ? (out.strokeRatioQ ?? bubble.strokeRatioQ)
+                  : bubble.strokeRatioQ;
+              final nextSourceColCount = out.hasAnalyzedInk
+                  ? (out.sourceColumnCount ?? bubble.sourceColumnCount)
+                  : bubble.sourceColumnCount;
+              final nextOrientation =
+                  out.hasAnalyzedInk && out.detectedOrientation != null
+                  ? out.detectedOrientation!
+                  : bubble.orientation;
+
+              if (out.hasAnalyzedInk &&
+                  (bubble.inkArgb != nextInk ||
+                      bubble.outlineArgb != nextOutline ||
+                      bubble.outlineWidthNorm != nextOutlineWidth ||
+                      bubble.backdropArgb != nextBackdrop ||
+                      bubble.sourceEmNorm != nextSourceEm ||
+                      bubble.sourceColPitchNorm != nextSourceColPitch ||
+                      bubble.strokeRatioQ != nextStrokeRatioQ ||
+                      bubble.sourceColumnCount != nextSourceColCount ||
+                      bubble.orientation != nextOrientation)) {
                 layerModified = true;
               }
+
               updatedBubbles.add(
                 TranslationBubble(
                   id: bubble.id,
@@ -433,10 +561,19 @@ class TranslateScheduler {
                   kind: bubble.kind,
                   textBox: bubble.textBox,
                   bubbleBox: bubble.bubbleBox,
-                  orientation: bubble.orientation,
+                  orientation: nextOrientation,
                   sourceText: bubble.sourceText,
                   ocrRevision: bubble.ocrRevision,
                   inkArgb: nextInk,
+                  outlineArgb: nextOutline,
+                  outlineWidthNorm: nextOutlineWidth,
+                  backdropArgb: nextBackdrop,
+                  sourceEmNorm: nextSourceEm,
+                  sourceColPitchNorm: nextSourceColPitch,
+                  strokeRatioQ: nextStrokeRatioQ,
+                  sourceColumnCount: nextSourceColCount,
+                  isFreeText: bubble.isFreeText,
+                  isLikelySfx: bubble.isLikelySfx,
                   patchFile: patchFile,
                   patchRect: patchRect,
                 ),
@@ -452,8 +589,12 @@ class TranslateScheduler {
               await repository.saveLayer(finalLayer);
             }
 
+            final visibleAfter = visibleBubblesFor(
+              finalLayer,
+              settings.freeText,
+            );
             final renders = <BubbleRender>[];
-            for (final bubble in finalLayer.bubbles) {
+            for (final bubble in visibleAfter) {
               final out = outputById[bubble.id];
               final resolvedText = resolveFreshBubbleText(
                 finalLayer,
@@ -488,6 +629,16 @@ class TranslateScheduler {
                   sourceText: bubble.sourceText,
                   glyphs: out.glyphs,
                   inkArgb: bubble.inkArgb ?? out.inkArgb,
+                  outlineArgb: out.hasAnalyzedInk
+                      ? out.outlineArgb
+                      : bubble.outlineArgb,
+                  outlineWidthNorm: out.hasAnalyzedInk
+                      ? out.outlineWidthNorm
+                      : bubble.outlineWidthNorm,
+                  backdropArgb: out.hasAnalyzedInk
+                      ? out.backdropArgb
+                      : bubble.backdropArgb,
+                  isFreeText: bubble.isFreeText,
                   resultKey: effectiveKey,
                   version: version.clamp(0, versionCount - 1),
                   versionCount: versionCount,
@@ -513,6 +664,7 @@ class TranslateScheduler {
     required TranslateProvider provider,
     required String targetLang,
     required CancelToken cancel,
+    FreeTextPolicy freeTextPolicy = FreeTextPolicy.dialogueOnly,
   }) async {
     final tag = 'prewarm:${request.gid}';
     final sourceLang = normalizeGalleryLanguage(request.galleryLanguage);
@@ -522,6 +674,7 @@ class TranslateScheduler {
       sourceLang: sourceLang,
       priority: priorityPrewarm,
       tag: tag,
+      freeTextPolicy: freeTextPolicy,
       cancel: cancel,
     );
     if (cancel.isCancelled) {
@@ -533,6 +686,7 @@ class TranslateScheduler {
       targetLang: targetLang,
       priority: priorityPrewarm,
       tag: tag,
+      freeTextPolicy: freeTextPolicy,
       cancel: cancel,
     );
   }
@@ -557,18 +711,23 @@ class TranslateScheduler {
         final width = decoded.width;
         final height = decoded.height;
         final rgba = decoded.rgba;
-        final crop = _cropGrayscale(
+        final siblings = <Rect>[
+          for (final other in layer.bubbles)
+            if (other.id != bubble.id) other.textBox,
+        ];
+        final crop = cropGrayscaleForOcr(
           bubbleId: bubble.id,
           rgba: rgba,
           imgWidth: width,
           imgHeight: height,
           rect: bubble.textBox,
           orientation: bubble.orientation,
+          siblingRects: siblings,
         );
         final lines = await ocr.recognize([crop]).toList();
         final newText = lines.isEmpty
             ? bubble.sourceText
-            : lines.first.text.trim();
+            : _sanitizeOcrText(lines.first.text);
         return repository.updateBubbleOcr(
           layer.imageKey,
           bubbleId: bubbleId,
@@ -577,6 +736,78 @@ class TranslateScheduler {
       },
     );
     return handle.future;
+  }
+
+  /// Preserves user manual [BubblePin.editedText] pins when upgrading an older
+  /// layer by matching old bubbles to new bubbles via IoU >= 0.45.
+  static Map<String, BubblePin> _migrateManualPins(
+    TranslationLayer previous,
+    List<TranslationBubble> nextBubbles,
+  ) {
+    if (previous.pins.isEmpty || nextBubbles.isEmpty) {
+      return const <String, BubblePin>{};
+    }
+    final oldById = {for (final b in previous.bubbles) b.id: b};
+    final migrated = <String, BubblePin>{};
+    final claimedNewIds = <String>{};
+    for (final entry in previous.pins.entries) {
+      final pin = entry.value;
+      if (pin.editedText == null) {
+        continue;
+      }
+      final oldBubble = oldById[entry.key];
+      if (oldBubble == null) {
+        continue;
+      }
+      TranslationBubble? bestMatch;
+      var bestIou = 0.45;
+      for (final candidate in nextBubbles) {
+        if (claimedNewIds.contains(candidate.id)) {
+          continue;
+        }
+        final iou = _rectIou(oldBubble.textBox, candidate.textBox);
+        if (iou >= bestIou) {
+          bestIou = iou;
+          bestMatch = candidate;
+        }
+      }
+      if (bestMatch != null) {
+        claimedNewIds.add(bestMatch.id);
+        migrated[bestMatch.id] = BubblePin(
+          bubbleId: bestMatch.id,
+          editedText: pin.editedText,
+        );
+      }
+    }
+    return migrated;
+  }
+
+  static double _rectIou(Rect a, Rect b) {
+    final inter = a.intersect(b);
+    if (inter.width <= 0 || inter.height <= 0) {
+      return 0;
+    }
+    final interArea = inter.width * inter.height;
+    final unionArea = a.width * a.height + b.width * b.height - interArea;
+    if (unionArea <= 0) {
+      return 0;
+    }
+    return interArea / unionArea;
+  }
+
+  static final RegExp _excessiveDotsPattern = RegExp(r'[・…\.。]{6,}');
+  static final RegExp _excessiveDashPattern = RegExp(r'[ー〜~―\-]{6,}');
+
+  /// Collapses occasional MangaOCR decoder repetition loops on tiny noisy text
+  /// (e.g. `ろうか・・・・・・・・・・...`) into clean ellipsis.
+  static String _sanitizeOcrText(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return '';
+    }
+    return trimmed
+        .replaceAll(_excessiveDotsPattern, '……')
+        .replaceAll(_excessiveDashPattern, 'ーー');
   }
 
   static bool _isPinActiveForBubble(
@@ -677,20 +908,65 @@ class TranslateScheduler {
     return out;
   }
 
-  static OcrCrop _cropGrayscale({
+  /// Crops a bubble ROI to grayscale for MangaOCR with ~4.5% edge padding
+  /// (clamped to `[3, 14]` px) so boundary characters (e.g. leading digits like
+  /// `1` in `18時から`) are never clipped, while clipping padding at the midpoint
+  /// between adjacent sibling bubbles to prevent bleeding into neighbors.
+  static OcrCrop cropGrayscaleForOcr({
     required String bubbleId,
     required Uint8List rgba,
     required int imgWidth,
     required int imgHeight,
     required Rect rect,
     required TextOrientation orientation,
+    List<Rect> siblingRects = const <Rect>[],
   }) {
-    final x0 = (rect.left * imgWidth).floor().clamp(0, imgWidth - 1);
-    final y0 = (rect.top * imgHeight).floor().clamp(0, imgHeight - 1);
-    final x1 = (rect.right * imgWidth).ceil().clamp(x0 + 1, imgWidth);
-    final y1 = (rect.bottom * imgHeight).ceil().clamp(y0 + 1, imgHeight);
-    final w = x1 - x0;
-    final h = y1 - y0;
+    final rawX0 = (rect.left * imgWidth).floor().clamp(0, imgWidth - 1);
+    final rawY0 = (rect.top * imgHeight).floor().clamp(0, imgHeight - 1);
+    final rawX1 = (rect.right * imgWidth).ceil().clamp(rawX0 + 1, imgWidth);
+    final rawY1 = (rect.bottom * imgHeight).ceil().clamp(rawY0 + 1, imgHeight);
+    final rawW = rawX1 - rawX0;
+    final rawH = rawY1 - rawY0;
+
+    final padX = (rawW * 0.045).round().clamp(3, 14);
+    final padY = (rawH * 0.045).round().clamp(3, 14);
+
+    var x0 = (rawX0 - padX).clamp(0, rawX0);
+    var y0 = (rawY0 - padY).clamp(0, rawY0);
+    var x1 = (rawX1 + padX).clamp(rawX1, imgWidth);
+    var y1 = (rawY1 + padY).clamp(rawY1, imgHeight);
+
+    for (final sibling in siblingRects) {
+      final sx0 = (sibling.left * imgWidth).floor().clamp(0, imgWidth - 1);
+      final sy0 = (sibling.top * imgHeight).floor().clamp(0, imgHeight - 1);
+      final sx1 = (sibling.right * imgWidth).ceil().clamp(sx0 + 1, imgWidth);
+      final sy1 = (sibling.bottom * imgHeight).ceil().clamp(sy0 + 1, imgHeight);
+
+      final vOverlap = sy0 < y1 && sy1 > y0;
+      if (vOverlap) {
+        if (sx1 <= rawX0) {
+          final midX = ((sx1 + rawX0) / 2).ceil();
+          x0 = math.max(x0, math.min(midX, rawX0));
+        } else if (sx0 >= rawX1) {
+          final midX = ((rawX1 + sx0) / 2).floor();
+          x1 = math.min(x1, math.max(midX, rawX1));
+        }
+      }
+
+      final hOverlap = sx0 < x1 && sx1 > x0;
+      if (hOverlap) {
+        if (sy1 <= rawY0) {
+          final midY = ((sy1 + rawY0) / 2).ceil();
+          y0 = math.max(y0, math.min(midY, rawY0));
+        } else if (sy0 >= rawY1) {
+          final midY = ((rawY1 + sy0) / 2).floor();
+          y1 = math.min(y1, math.max(midY, rawY1));
+        }
+      }
+    }
+
+    final w = math.max(1, x1 - x0);
+    final h = math.max(1, y1 - y0);
     final gray = Uint8List(w * h);
     for (var y = 0; y < h; y++) {
       final sy = y0 + y;

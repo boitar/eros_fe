@@ -1282,6 +1282,14 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "img_tr_set_font_song": MessageLookupByLibrary.simpleMessage("명조체"),
     "img_tr_set_font_system": MessageLookupByLibrary.simpleMessage("시스템 기본"),
+    "img_tr_set_free_text": MessageLookupByLibrary.simpleMessage("말풍선 밖 텍스트"),
+    "img_tr_set_free_text_all": MessageLookupByLibrary.simpleMessage(
+      "전체(효과음 포함)",
+    ),
+    "img_tr_set_free_text_dialogue": MessageLookupByLibrary.simpleMessage(
+      "대사 및 나레이션만",
+    ),
+    "img_tr_set_free_text_off": MessageLookupByLibrary.simpleMessage("끄기"),
     "img_tr_set_horizontal": MessageLookupByLibrary.simpleMessage("가로쓰기 원문"),
     "img_tr_set_horizontal_follow": MessageLookupByLibrary.simpleMessage(
       "원문 방향 따르기",

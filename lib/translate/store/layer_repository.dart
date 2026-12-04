@@ -87,9 +87,16 @@ bool isVersionFreshForBubble(
 /// Returns IDs of bubbles in [layer] whose translation under [resultKey] is
 /// missing or stale relative to each bubble's current `ocrRevision` (skipping
 /// bubbles pinned with a user manual `editedText`).
-List<String> staleBubbleIdsFor(TranslationLayer layer, ResultKey resultKey) {
+List<String> staleBubbleIdsFor(
+  TranslationLayer layer,
+  ResultKey resultKey, {
+  Set<String>? onlyBubbleIds,
+}) {
   final stale = <String>[];
   for (final bubble in layer.bubbles) {
+    if (onlyBubbleIds != null && !onlyBubbleIds.contains(bubble.id)) {
+      continue;
+    }
     final pin = layer.pins[bubble.id];
     if (pin?.editedText != null) {
       continue;
@@ -586,6 +593,19 @@ TranslationLayer _mergePreservingConcurrentResultsAndPins(
   TranslationLayer existing,
   TranslationLayer incoming,
 ) {
+  // When upgrading a legacy pipeline layer (e.g. v1/v2 -> v3) or re-detecting
+  // to enable out-of-bubble free text (`off` -> non-`off`), replace the whole
+  // detection snapshot cleanly so migrated pins survive and stale bubble IDs
+  // are never resurrected alongside the new layout.
+  final isPipelineUpgrade =
+      incoming.pipelineVersion > existing.pipelineVersion ||
+      (existing.freeTextPolicy == FreeTextPolicy.off.name &&
+          incoming.freeTextPolicy != null &&
+          incoming.freeTextPolicy != FreeTextPolicy.off.name);
+  if (isPipelineUpgrade) {
+    return incoming;
+  }
+
   final existingBubblesById = <String, TranslationBubble>{
     for (final b in existing.bubbles) b.id: b,
   };
@@ -644,7 +664,7 @@ TranslationBubble _mergeBubble(
   }
   if (existing.ocrRevision > incoming.ocrRevision) {
     // Preserve the newer OCR text & revision while keeping any newly rendered
-    // patch metadata from the concurrent render save.
+    // patch and visual analysis metadata from the concurrent render save.
     return TranslationBubble(
       id: existing.id,
       order: existing.order,
@@ -654,7 +674,18 @@ TranslationBubble _mergeBubble(
       orientation: existing.orientation,
       sourceText: existing.sourceText,
       ocrRevision: existing.ocrRevision,
-      inkArgb: existing.inkArgb,
+      inkArgb: incoming.inkArgb ?? existing.inkArgb,
+      outlineArgb: incoming.outlineArgb ?? existing.outlineArgb,
+      outlineWidthNorm: incoming.outlineWidthNorm ?? existing.outlineWidthNorm,
+      backdropArgb: incoming.backdropArgb ?? existing.backdropArgb,
+      sourceEmNorm: incoming.sourceEmNorm ?? existing.sourceEmNorm,
+      sourceColPitchNorm:
+          incoming.sourceColPitchNorm ?? existing.sourceColPitchNorm,
+      strokeRatioQ: incoming.strokeRatioQ ?? existing.strokeRatioQ,
+      sourceColumnCount:
+          incoming.sourceColumnCount ?? existing.sourceColumnCount,
+      isFreeText: existing.isFreeText,
+      isLikelySfx: existing.isLikelySfx,
       patchFile: incoming.patchFile ?? existing.patchFile,
       patchRect: incoming.patchRect ?? existing.patchRect,
     );
@@ -668,7 +699,17 @@ TranslationBubble _mergeBubble(
     orientation: incoming.orientation,
     sourceText: incoming.sourceText,
     ocrRevision: incoming.ocrRevision,
-    inkArgb: incoming.inkArgb,
+    inkArgb: incoming.inkArgb ?? existing.inkArgb,
+    outlineArgb: incoming.outlineArgb ?? existing.outlineArgb,
+    outlineWidthNorm: incoming.outlineWidthNorm ?? existing.outlineWidthNorm,
+    backdropArgb: incoming.backdropArgb ?? existing.backdropArgb,
+    sourceEmNorm: incoming.sourceEmNorm ?? existing.sourceEmNorm,
+    sourceColPitchNorm:
+        incoming.sourceColPitchNorm ?? existing.sourceColPitchNorm,
+    strokeRatioQ: incoming.strokeRatioQ ?? existing.strokeRatioQ,
+    sourceColumnCount: incoming.sourceColumnCount ?? existing.sourceColumnCount,
+    isFreeText: incoming.isFreeText,
+    isLikelySfx: incoming.isLikelySfx,
     patchFile: incoming.patchFile ?? existing.patchFile,
     patchRect: incoming.patchRect ?? existing.patchRect,
   );
@@ -781,6 +822,15 @@ TranslationLayer _applyUpdateBubbleOcr(
       sourceText: sourceText,
       ocrRevision: bubble.ocrRevision + 1,
       inkArgb: bubble.inkArgb,
+      outlineArgb: bubble.outlineArgb,
+      outlineWidthNorm: bubble.outlineWidthNorm,
+      backdropArgb: bubble.backdropArgb,
+      sourceEmNorm: bubble.sourceEmNorm,
+      sourceColPitchNorm: bubble.sourceColPitchNorm,
+      strokeRatioQ: bubble.strokeRatioQ,
+      sourceColumnCount: bubble.sourceColumnCount,
+      isFreeText: bubble.isFreeText,
+      isLikelySfx: bubble.isLikelySfx,
       patchFile: bubble.patchFile,
       patchRect: bubble.patchRect,
     );

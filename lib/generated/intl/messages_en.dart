@@ -1498,6 +1498,16 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_set_font_system": MessageLookupByLibrary.simpleMessage(
       "System Sans",
     ),
+    "img_tr_set_free_text": MessageLookupByLibrary.simpleMessage(
+      "Out-of-bubble Text",
+    ),
+    "img_tr_set_free_text_all": MessageLookupByLibrary.simpleMessage(
+      "All (incl. SFX)",
+    ),
+    "img_tr_set_free_text_dialogue": MessageLookupByLibrary.simpleMessage(
+      "Dialogue & narration",
+    ),
+    "img_tr_set_free_text_off": MessageLookupByLibrary.simpleMessage("Off"),
     "img_tr_set_horizontal": MessageLookupByLibrary.simpleMessage(
       "Horizontal text",
     ),

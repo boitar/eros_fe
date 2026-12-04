@@ -543,6 +543,12 @@ abstract final class TranslateLayerPainter {
     }
 
     final inkColor = Color(bubble.inkArgb);
+    final outlineBase = bubble.outlineArgb != null
+        ? Color(bubble.outlineArgb!)
+        : null;
+    final backdropBase = bubble.backdropArgb != null
+        ? Color(bubble.backdropArgb!)
+        : null;
     final span = math.max(1.0, tightRect.height);
     final maxX = bubble.glyphs.isEmpty
         ? 0.0
@@ -575,6 +581,11 @@ abstract final class TranslateLayerPainter {
         inkColor,
         cool,
       )!.withValues(alpha: alpha);
+      final outlineStrokeWidth = _resolveOutlineStrokeWidth(
+        bubble,
+        destinationRect,
+        fontSize,
+      );
       _paintSingleGlyph(
         canvas,
         glyph,
@@ -582,6 +593,11 @@ abstract final class TranslateLayerPainter {
         fontSize,
         color,
         fontFamily,
+        outlineColor: outlineBase?.withValues(alpha: alpha),
+        outlineStrokeWidth: outlineStrokeWidth,
+        backdropColor: outlineBase == null
+            ? backdropBase?.withValues(alpha: alpha)
+            : null,
       );
     }
   }
@@ -629,6 +645,25 @@ abstract final class TranslateLayerPainter {
     );
   }
 
+  static double _resolveOutlineStrokeWidth(
+    BubbleRender bubble,
+    Rect destinationRect,
+    double fontSize,
+  ) {
+    final widthNorm = bubble.outlineWidthNorm;
+    if (bubble.outlineArgb == null || widthNorm == null || widthNorm <= 0) {
+      return 0;
+    }
+    // `PaintingStyle.stroke` straddles the glyph outline half-inside and
+    // half-outside; painting stroke BEFORE solid fill at 2× the desired outer
+    // thickness yields a crisp outer halo without eating into the glyph body.
+    final outerPx = (widthNorm * destinationRect.height).clamp(
+      fontSize * 0.11,
+      fontSize * 0.24,
+    );
+    return outerPx * 2.0;
+  }
+
   static void _paintGlyphs(
     Canvas canvas,
     Rect destinationRect,
@@ -640,16 +675,63 @@ abstract final class TranslateLayerPainter {
     final color = (colorOverride ?? Color(bubble.inkArgb)).withValues(
       alpha: opacity,
     );
+    final outlineColor = bubble.outlineArgb != null
+        ? Color(bubble.outlineArgb!).withValues(alpha: opacity)
+        : null;
+    final backdropColor = outlineColor == null && bubble.backdropArgb != null
+        ? Color(bubble.backdropArgb!).withValues(alpha: opacity)
+        : null;
     if (bubble.glyphs.isEmpty && bubble.text.isNotEmpty) {
       final box = _denormalize(bubble.textBox, destinationRect);
+      final fallbackFontSize = (box.height * 0.22).clamp(10.0, 24.0);
+      final strokeWidth = _resolveOutlineStrokeWidth(
+        bubble,
+        destinationRect,
+        fallbackFontSize,
+      );
+      if (outlineColor != null && strokeWidth > 0.2) {
+        final strokeTp = TextPainter(
+          text: TextSpan(
+            text: bubble.text,
+            style: TextStyle(
+              fontSize: fallbackFontSize,
+              fontFamily: fontFamily,
+              height: 1.15,
+              foreground: Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = strokeWidth
+                ..strokeJoin = StrokeJoin.round
+                ..strokeCap = StrokeCap.round
+                ..color = outlineColor,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          textAlign: TextAlign.center,
+        )..layout(maxWidth: math.max(8, box.width));
+        strokeTp.paint(
+          canvas,
+          Offset(
+            box.center.dx - strokeTp.width / 2,
+            box.center.dy - strokeTp.height / 2,
+          ),
+        );
+      }
       final tp = TextPainter(
         text: TextSpan(
           text: bubble.text,
           style: TextStyle(
             color: color,
-            fontSize: (box.height * 0.22).clamp(10.0, 24.0),
+            fontSize: fallbackFontSize,
             fontFamily: fontFamily,
             height: 1.15,
+            shadows: backdropColor == null
+                ? null
+                : <Shadow>[
+                    Shadow(
+                      color: backdropColor.withValues(alpha: 0.72 * opacity),
+                      blurRadius: math.max(1.5, fallbackFontSize * 0.14),
+                    ),
+                  ],
           ),
         ),
         textDirection: TextDirection.ltr,
@@ -668,6 +750,11 @@ abstract final class TranslateLayerPainter {
         6.0,
         128.0,
       );
+      final strokeWidth = _resolveOutlineStrokeWidth(
+        bubble,
+        destinationRect,
+        fontSize,
+      );
       _paintSingleGlyph(
         canvas,
         glyph,
@@ -675,6 +762,9 @@ abstract final class TranslateLayerPainter {
         fontSize,
         color,
         fontFamily,
+        outlineColor: outlineColor,
+        outlineStrokeWidth: strokeWidth,
+        backdropColor: backdropColor,
       );
     }
   }
@@ -685,8 +775,11 @@ abstract final class TranslateLayerPainter {
     Offset center,
     double fontSize,
     Color color,
-    String? fontFamily,
-  ) {
+    String? fontFamily, {
+    Color? outlineColor,
+    double outlineStrokeWidth = 0,
+    Color? backdropColor,
+  }) {
     final double effectiveFontSize;
     final double? letterSpacing;
     if (glyph.isTcy) {
@@ -706,6 +799,21 @@ abstract final class TranslateLayerPainter {
       letterSpacing = null;
     }
 
+    final fontWeight = resolveFontWeight(glyph.fontWeight);
+    final hasOutline = outlineColor != null && outlineStrokeWidth > 0.2;
+    final shadows = (!hasOutline && backdropColor != null)
+        ? <Shadow>[
+            Shadow(
+              color: backdropColor.withValues(alpha: 0.72 * color.a),
+              blurRadius: math.max(1.5, effectiveFontSize * 0.14),
+            ),
+            Shadow(
+              color: backdropColor.withValues(alpha: 0.42 * color.a),
+              blurRadius: math.max(2.5, effectiveFontSize * 0.28),
+            ),
+          ]
+        : null;
+
     final tp = TextPainter(
       text: TextSpan(
         text: glyph.char,
@@ -713,9 +821,10 @@ abstract final class TranslateLayerPainter {
           color: color,
           fontSize: effectiveFontSize,
           fontFamily: fontFamily,
-          fontWeight: resolveFontWeight(glyph.fontWeight),
+          fontWeight: fontWeight,
           letterSpacing: letterSpacing,
           height: 1.0,
+          shadows: shadows,
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -725,6 +834,30 @@ abstract final class TranslateLayerPainter {
     canvas.translate(center.dx, center.dy);
     if (glyph.rotate90) {
       canvas.rotate(math.pi / 2);
+    }
+    if (hasOutline) {
+      final scaledStroke =
+          outlineStrokeWidth * (effectiveFontSize / math.max(1.0, fontSize));
+      final strokeTp = TextPainter(
+        text: TextSpan(
+          text: glyph.char,
+          style: TextStyle(
+            fontSize: effectiveFontSize,
+            fontFamily: fontFamily,
+            fontWeight: fontWeight,
+            letterSpacing: letterSpacing,
+            height: 1.0,
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = scaledStroke
+              ..strokeJoin = StrokeJoin.round
+              ..strokeCap = StrokeCap.round
+              ..color = outlineColor,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      strokeTp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
     }
     tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
     canvas.restore();

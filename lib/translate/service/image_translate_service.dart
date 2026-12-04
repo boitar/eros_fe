@@ -178,6 +178,7 @@ class ImageTranslateService implements ImageTranslateHost {
         request: request,
         provider: provider,
         targetLang: currentSettings.targetLang,
+        freeTextPolicy: currentSettings.freeText,
         cancel: cancel,
       );
     } on TranslateCancelled {

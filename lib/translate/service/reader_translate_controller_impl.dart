@@ -62,6 +62,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     );
 
     _lastTargetLang = _settings.targetLang;
+    _lastFreeText = _settings.freeText;
+    _lastFontSize = _settings.fontSize;
+    _lastHorizontal = _settings.horizontal;
     settingsListenable.addListener(_onSettingsChanged);
     modelStateListenable.addListener(_onModelStateChanged);
     _conditionSub = deviceCondition.changes.listen(_onDeviceConditionChanged);
@@ -102,6 +105,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   int _sourceGeneration = 0;
   int _nextJobId = 0;
   late String _lastTargetLang;
+  late FreeTextPolicy _lastFreeText;
+  late FontSizePolicy _lastFontSize;
+  late HorizontalTextPolicy _lastHorizontal;
 
   ImageTranslateSettings get _settings => settingsListenable.value;
 
@@ -820,11 +826,31 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       }
       _serToImageKey[ser] = imageRef.imageKey;
 
-      // Fast path: check cached layer first (requiring fresh ocrRevision).
+      // Fast path: check cached layer first (requiring fresh ocrRevision and
+      // up-to-date v3 detection/freeText coverage).
       final cachedLayer = await repository.getLayer(imageRef.imageKey);
-      if (cachedLayer != null && !forceRetranslate) {
-        final staleForTarget = staleBubbleIdsFor(cachedLayer, targetResultKey);
-        if (cachedLayer.results.containsKey(targetResultKey) &&
+      final needsDetectionUpgrade = TranslateScheduler.needsDetectionUpgrade(
+        cachedLayer,
+        _settings.freeText,
+      );
+      final canUseCachedLayer =
+          cachedLayer != null &&
+          (!needsDetectionUpgrade || _needsOnDeviceModels);
+      if (canUseCachedLayer && !forceRetranslate) {
+        final visibleIds = {
+          for (final b in TranslateScheduler.visibleBubblesFor(
+            cachedLayer,
+            _settings.freeText,
+          ))
+            b.id,
+        };
+        final staleForTarget = staleBubbleIdsFor(
+          cachedLayer,
+          targetResultKey,
+          onlyBubbleIds: visibleIds,
+        );
+        if ((cachedLayer.results.containsKey(targetResultKey) ||
+                visibleIds.isEmpty) &&
             staleForTarget.isEmpty) {
           stage = _PipelineStage.render;
           final rendered = await scheduler.renderLayer(
@@ -933,41 +959,45 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         );
       }
 
-      final detected = await scheduler.ensureDetectedLayer(
-        gid: session.gid,
-        imageRef: imageRef,
-        sourceLang: _rawNormalizedSourceLang,
-        priority: priority,
-        tag: tag,
-        cancel: cancel,
-        onStage:
-            (
-              phase, {
-              progress = 0,
-              detectedBoxes,
-              partialBubbles,
-              revealedBubbleId,
-            }) {
-              if (!isStillCurrent()) {
-                return;
-              }
-              final prev = page(ser).value;
-              _setPageState(
-                ser,
-                PageTranslateState(
-                  ser: ser,
-                  phase: phase,
-                  progress: progress,
-                  resultKey: prev.resultKey,
-                  showingFallbackSource: prev.showingFallbackSource,
-                  fromCache: prev.fromCache,
-                  bubbles: prev.bubbles,
-                  detectedBoxes: detectedBoxes ?? prev.detectedBoxes,
-                  revision: prev.revision + 1,
-                ),
-              );
-            },
-      );
+      final detected =
+          (cachedLayer != null && needsDetectionUpgrade && _needsOnDeviceModels)
+          ? (layer: cachedLayer, imageBytes: null, decodedRgba: null)
+          : await scheduler.ensureDetectedLayer(
+              gid: session.gid,
+              imageRef: imageRef,
+              sourceLang: _rawNormalizedSourceLang,
+              priority: priority,
+              tag: tag,
+              freeTextPolicy: _settings.freeText,
+              cancel: cancel,
+              onStage:
+                  (
+                    phase, {
+                    progress = 0,
+                    detectedBoxes,
+                    partialBubbles,
+                    revealedBubbleId,
+                  }) {
+                    if (!isStillCurrent()) {
+                      return;
+                    }
+                    final prev = page(ser).value;
+                    _setPageState(
+                      ser,
+                      PageTranslateState(
+                        ser: ser,
+                        phase: phase,
+                        progress: progress,
+                        resultKey: prev.resultKey,
+                        showingFallbackSource: prev.showingFallbackSource,
+                        fromCache: prev.fromCache,
+                        bubbles: prev.bubbles,
+                        detectedBoxes: detectedBoxes ?? prev.detectedBoxes,
+                        revision: prev.revision + 1,
+                      ),
+                    );
+                  },
+            );
 
       if (_disposed) {
         return;
@@ -983,6 +1013,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             ? TranslateScheduler.priorityRevisitRefresh
             : priority,
         tag: tag,
+        freeTextPolicy: _settings.freeText,
         forceRetranslate: forceRetranslate,
         context: prevContext,
         cancel: cancel,
@@ -1505,8 +1536,15 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       return;
     }
     final targetLangChanged = _settings.targetLang != _lastTargetLang;
-    if (targetLangChanged) {
+    final freeTextChanged = _settings.freeText != _lastFreeText;
+    final layoutPolicyChanged =
+        _settings.fontSize != _lastFontSize ||
+        _settings.horizontal != _lastHorizontal;
+    if (targetLangChanged || freeTextChanged || layoutPolicyChanged) {
       _lastTargetLang = _settings.targetLang;
+      _lastFreeText = _settings.freeText;
+      _lastFontSize = _settings.fontSize;
+      _lastHorizontal = _settings.horizontal;
       _sourceGeneration++;
       scheduler.lanes.cancelQueuedWhere(_isPrefetchTag);
       if (_snapshot.value.enabled) {

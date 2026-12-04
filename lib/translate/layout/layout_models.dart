@@ -16,6 +16,15 @@ class BubbleLayoutInput {
     required this.orientation,
     required this.sourceText,
     required this.translatedText,
+    this.isFreeText = false,
+    this.cachedInkArgb,
+    this.cachedOutlineArgb,
+    this.cachedOutlineWidthNorm,
+    this.cachedBackdropArgb,
+    this.cachedSourceEmNorm,
+    this.cachedSourceColPitchNorm,
+    this.cachedStrokeRatioQ,
+    this.cachedSourceColumnCount,
   });
 
   factory BubbleLayoutInput.fromMap(Map<String, Object?> map) =>
@@ -40,6 +49,17 @@ class BubbleLayoutInput {
         orientation: TextOrientation.values[map['orientation'] as int],
         sourceText: map['sourceText'] as String,
         translatedText: map['translatedText'] as String,
+        isFreeText: map['isFreeText'] as bool? ?? false,
+        cachedInkArgb: map['cachedInkArgb'] as int?,
+        cachedOutlineArgb: map['cachedOutlineArgb'] as int?,
+        cachedOutlineWidthNorm: (map['cachedOutlineWidthNorm'] as num?)
+            ?.toDouble(),
+        cachedBackdropArgb: map['cachedBackdropArgb'] as int?,
+        cachedSourceEmNorm: (map['cachedSourceEmNorm'] as num?)?.toDouble(),
+        cachedSourceColPitchNorm: (map['cachedSourceColPitchNorm'] as num?)
+            ?.toDouble(),
+        cachedStrokeRatioQ: (map['cachedStrokeRatioQ'] as num?)?.toDouble(),
+        cachedSourceColumnCount: map['cachedSourceColumnCount'] as int?,
       );
 
   final String bubbleId;
@@ -50,6 +70,15 @@ class BubbleLayoutInput {
   final TextOrientation orientation;
   final String sourceText;
   final String translatedText;
+  final bool isFreeText;
+  final int? cachedInkArgb;
+  final int? cachedOutlineArgb;
+  final double? cachedOutlineWidthNorm;
+  final int? cachedBackdropArgb;
+  final double? cachedSourceEmNorm;
+  final double? cachedSourceColPitchNorm;
+  final double? cachedStrokeRatioQ;
+  final int? cachedSourceColumnCount;
 
   Map<String, Object?> toMap() => {
     'bubbleId': bubbleId,
@@ -68,6 +97,18 @@ class BubbleLayoutInput {
     'orientation': orientation.index,
     'sourceText': sourceText,
     'translatedText': translatedText,
+    if (isFreeText) 'isFreeText': isFreeText,
+    if (cachedInkArgb != null) 'cachedInkArgb': cachedInkArgb,
+    if (cachedOutlineArgb != null) 'cachedOutlineArgb': cachedOutlineArgb,
+    if (cachedOutlineWidthNorm != null)
+      'cachedOutlineWidthNorm': cachedOutlineWidthNorm,
+    if (cachedBackdropArgb != null) 'cachedBackdropArgb': cachedBackdropArgb,
+    if (cachedSourceEmNorm != null) 'cachedSourceEmNorm': cachedSourceEmNorm,
+    if (cachedSourceColPitchNorm != null)
+      'cachedSourceColPitchNorm': cachedSourceColPitchNorm,
+    if (cachedStrokeRatioQ != null) 'cachedStrokeRatioQ': cachedStrokeRatioQ,
+    if (cachedSourceColumnCount != null)
+      'cachedSourceColumnCount': cachedSourceColumnCount,
   };
 }
 
@@ -104,6 +145,14 @@ class BubbleLayoutOutput {
     required this.glyphs,
     required this.inkArgb,
     required this.usedFontSize,
+    this.outlineArgb,
+    this.outlineWidthNorm,
+    this.backdropArgb,
+    this.sourceEmNorm,
+    this.sourceColPitchNorm,
+    this.strokeRatioQ,
+    this.sourceColumnCount,
+    this.detectedOrientation,
     this.patchPngBytes,
     this.patchRect,
     this.overflowFallback = false,
@@ -124,6 +173,16 @@ class BubbleLayoutOutput {
       glyphs: glyphs,
       inkArgb: map['inkArgb'] as int,
       usedFontSize: (map['usedFontSize'] as num).toDouble(),
+      outlineArgb: map['outlineArgb'] as int?,
+      outlineWidthNorm: (map['outlineWidthNorm'] as num?)?.toDouble(),
+      backdropArgb: map['backdropArgb'] as int?,
+      sourceEmNorm: (map['sourceEmNorm'] as num?)?.toDouble(),
+      sourceColPitchNorm: (map['sourceColPitchNorm'] as num?)?.toDouble(),
+      strokeRatioQ: (map['strokeRatioQ'] as num?)?.toDouble(),
+      sourceColumnCount: map['sourceColumnCount'] as int?,
+      detectedOrientation: map['detectedOrientation'] == null
+          ? null
+          : TextOrientation.values[map['detectedOrientation'] as int],
       patchPngBytes: patchBytes,
       patchRect: map['pl'] == null
           ? null
@@ -143,13 +202,21 @@ class BubbleLayoutOutput {
   final List<GlyphPlacement> glyphs;
   final int inkArgb;
   final double usedFontSize;
+  final int? outlineArgb;
+  final double? outlineWidthNorm;
+  final int? backdropArgb;
+  final double? sourceEmNorm;
+  final double? sourceColPitchNorm;
+  final double? strokeRatioQ;
+  final int? sourceColumnCount;
+  final TextOrientation? detectedOrientation;
   final Uint8List? patchPngBytes;
   final Rect? patchRect;
   final bool overflowFallback;
   final bool falsePositive;
 
-  /// `true` when [inkArgb] was sampled from real source pixels; `false` when
-  /// computed on a synthetic contour without image pixels (warm cache).
+  /// `true` when [inkArgb] & typography metrics were sampled from real source
+  /// pixels; `false` when computed on a synthetic contour without image pixels.
   final bool hasAnalyzedInk;
 
   Map<String, Object?> toMetaMap() => {
@@ -168,6 +235,15 @@ class BubbleLayoutOutput {
     ],
     'inkArgb': inkArgb,
     'usedFontSize': usedFontSize,
+    if (outlineArgb != null) 'outlineArgb': outlineArgb,
+    if (outlineWidthNorm != null) 'outlineWidthNorm': outlineWidthNorm,
+    if (backdropArgb != null) 'backdropArgb': backdropArgb,
+    if (sourceEmNorm != null) 'sourceEmNorm': sourceEmNorm,
+    if (sourceColPitchNorm != null) 'sourceColPitchNorm': sourceColPitchNorm,
+    if (strokeRatioQ != null) 'strokeRatioQ': strokeRatioQ,
+    if (sourceColumnCount != null) 'sourceColumnCount': sourceColumnCount,
+    if (detectedOrientation != null)
+      'detectedOrientation': detectedOrientation!.index,
     if (patchRect != null) ...{
       'pl': patchRect!.left,
       'pt': patchRect!.top,

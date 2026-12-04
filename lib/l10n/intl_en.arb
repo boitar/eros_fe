@@ -1246,5 +1246,9 @@
   "img_tr_set_storage_header": "Storage",
   "img_tr_set_test_translate": "Test Translation",
   "img_tr_set_test_translate_ok": "Success: {text}",
-  "img_tr_set_test_translate_fail": "Failed: {reason}"
+  "img_tr_set_test_translate_fail": "Failed: {reason}",
+  "img_tr_set_free_text": "Out-of-bubble Text",
+  "img_tr_set_free_text_off": "Off",
+  "img_tr_set_free_text_dialogue": "Dialogue & narration",
+  "img_tr_set_free_text_all": "All (incl. SFX)"
 }

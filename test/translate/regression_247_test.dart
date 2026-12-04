@@ -553,7 +553,7 @@ void main() {
         expect(rendered.renders, hasLength(1));
         final newPatchFile = rendered.renders.first.patchFile!;
         expect(PatchStore.isCurrentPatchFile(newPatchFile), isTrue);
-        expect(newPatchFile.endsWith('_v2.png'), isTrue);
+        expect(newPatchFile.endsWith(PatchStore.currentPatchSuffix), isTrue);
         // Upgraded patchRect must be tight around textBox, NOT the huge legacy 0.1..0.9 rect!
         expect(rendered.renders.first.patchRect!.width, lessThan(0.30));
       },

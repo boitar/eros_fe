@@ -477,7 +477,12 @@ void main() {
         received: 100,
         total: 100,
       );
-      await Future<void>.delayed(const Duration(milliseconds: 120));
+      for (var i = 0; i < 20; i++) {
+        if (controller.page(1).value.phase == PageTranslatePhase.ready) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      }
 
       expect(detector.calls, 1);
       expect(controller.page(1).value.phase, PageTranslatePhase.ready);

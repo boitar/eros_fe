@@ -28,6 +28,15 @@ class TranslationBubble {
     required this.sourceText,
     this.ocrRevision = 0,
     this.inkArgb,
+    this.outlineArgb,
+    this.outlineWidthNorm,
+    this.backdropArgb,
+    this.sourceEmNorm,
+    this.sourceColPitchNorm,
+    this.strokeRatioQ,
+    this.sourceColumnCount,
+    this.isFreeText = false,
+    this.isLikelySfx = false,
     this.patchFile,
     this.patchRect,
   });
@@ -47,6 +56,15 @@ class TranslationBubble {
         sourceText: json['sourceText'] as String,
         ocrRevision: json['ocrRevision'] as int? ?? 0,
         inkArgb: json['inkArgb'] as int?,
+        outlineArgb: json['outlineArgb'] as int?,
+        outlineWidthNorm: (json['outlineWidthNorm'] as num?)?.toDouble(),
+        backdropArgb: json['backdropArgb'] as int?,
+        sourceEmNorm: (json['sourceEmNorm'] as num?)?.toDouble(),
+        sourceColPitchNorm: (json['sourceColPitchNorm'] as num?)?.toDouble(),
+        strokeRatioQ: (json['strokeRatioQ'] as num?)?.toDouble(),
+        sourceColumnCount: json['sourceColumnCount'] as int?,
+        isFreeText: json['isFreeText'] as bool? ?? false,
+        isLikelySfx: json['isLikelySfx'] as bool? ?? false,
         patchFile: json['patchFile'] as String?,
         patchRect: json['patchRect'] == null
             ? null
@@ -64,6 +82,15 @@ class TranslationBubble {
   final String sourceText;
   final int ocrRevision;
   final int? inkArgb;
+  final int? outlineArgb;
+  final double? outlineWidthNorm;
+  final int? backdropArgb;
+  final double? sourceEmNorm;
+  final double? sourceColPitchNorm;
+  final double? strokeRatioQ;
+  final int? sourceColumnCount;
+  final bool isFreeText;
+  final bool isLikelySfx;
 
   /// PNG path relative to the patch store.
   final String? patchFile;
@@ -79,6 +106,15 @@ class TranslationBubble {
     'sourceText': sourceText,
     'ocrRevision': ocrRevision,
     'inkArgb': inkArgb,
+    if (outlineArgb != null) 'outlineArgb': outlineArgb,
+    if (outlineWidthNorm != null) 'outlineWidthNorm': outlineWidthNorm,
+    if (backdropArgb != null) 'backdropArgb': backdropArgb,
+    if (sourceEmNorm != null) 'sourceEmNorm': sourceEmNorm,
+    if (sourceColPitchNorm != null) 'sourceColPitchNorm': sourceColPitchNorm,
+    if (strokeRatioQ != null) 'strokeRatioQ': strokeRatioQ,
+    if (sourceColumnCount != null) 'sourceColumnCount': sourceColumnCount,
+    if (isFreeText) 'isFreeText': isFreeText,
+    if (isLikelySfx) 'isLikelySfx': isLikelySfx,
     'patchFile': patchFile,
     'patchRect': patchRect == null ? null : _rectJson(patchRect!),
   };
@@ -204,6 +240,8 @@ class TranslationLayer {
     this.results = const {},
     this.pins = const {},
     required this.updatedAt,
+    this.pipelineVersion = 1,
+    this.freeTextPolicy,
   });
 
   factory TranslationLayer.fromJson(Map<String, Object?> json) =>
@@ -231,7 +269,13 @@ class TranslationLayer {
               MapEntry(id, BubblePin.fromJson(item as Map<String, Object?>)),
         ),
         updatedAt: DateTime.parse(json['updatedAt'] as String),
+        pipelineVersion: json['pipelineVersion'] as int? ?? 1,
+        freeTextPolicy: json['freeTextPolicy'] as String?,
       );
+
+  /// Current v3 pipeline version (ink-projection orientation, true color +
+  /// outline extraction, `text_free` detection + SFX tagging, `_v3.png` patch).
+  static const int currentPipelineVersion = 3;
 
   final ImageKey imageKey;
   final String gid;
@@ -244,6 +288,8 @@ class TranslationLayer {
   final Map<ResultKey, TranslationSourceResult> results;
   final Map<String, BubblePin> pins;
   final DateTime updatedAt;
+  final int pipelineVersion;
+  final String? freeTextPolicy;
 
   /// 决议顺序：pin.editedText > pin(resultKey,version) > results[resultKey].current > null
   ///
@@ -308,6 +354,8 @@ class TranslationLayer {
     Map<ResultKey, TranslationSourceResult>? results,
     Map<String, BubblePin>? pins,
     DateTime? updatedAt,
+    int? pipelineVersion,
+    String? freeTextPolicy,
   }) => TranslationLayer(
     imageKey: imageKey ?? this.imageKey,
     gid: gid ?? this.gid,
@@ -321,6 +369,8 @@ class TranslationLayer {
     results: results ?? this.results,
     pins: pins ?? this.pins,
     updatedAt: updatedAt ?? this.updatedAt,
+    pipelineVersion: pipelineVersion ?? this.pipelineVersion,
+    freeTextPolicy: freeTextPolicy ?? this.freeTextPolicy,
   );
 
   Map<String, Object?> toJson() => {
@@ -336,6 +386,8 @@ class TranslationLayer {
     'results': results.map((id, item) => MapEntry(id, item.toJson())),
     'pins': pins.map((id, item) => MapEntry(id, item.toJson())),
     'updatedAt': updatedAt.toUtc().toIso8601String(),
+    'pipelineVersion': pipelineVersion,
+    if (freeTextPolicy != null) 'freeTextPolicy': freeTextPolicy,
   };
 }
 
@@ -406,6 +458,10 @@ class BubbleRender {
     required this.resultKey,
     required this.version,
     required this.versionCount,
+    this.outlineArgb,
+    this.outlineWidthNorm,
+    this.backdropArgb,
+    this.isFreeText = false,
     this.patchFile,
     this.patchRect,
     this.pinned = false,
@@ -419,6 +475,10 @@ class BubbleRender {
   final String text, sourceText;
   final List<GlyphPlacement> glyphs;
   final int inkArgb;
+  final int? outlineArgb;
+  final double? outlineWidthNorm;
+  final int? backdropArgb;
+  final bool isFreeText;
   final ResultKey resultKey;
   final int version, versionCount;
 

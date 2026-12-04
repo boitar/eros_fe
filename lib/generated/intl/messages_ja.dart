@@ -1269,6 +1269,14 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "img_tr_set_font_song": MessageLookupByLibrary.simpleMessage("明朝体"),
     "img_tr_set_font_system": MessageLookupByLibrary.simpleMessage("システム標準"),
+    "img_tr_set_free_text": MessageLookupByLibrary.simpleMessage("枠外の文字"),
+    "img_tr_set_free_text_all": MessageLookupByLibrary.simpleMessage(
+      "すべて（擬音含む）",
+    ),
+    "img_tr_set_free_text_dialogue": MessageLookupByLibrary.simpleMessage(
+      "セリフとナレーションのみ",
+    ),
+    "img_tr_set_free_text_off": MessageLookupByLibrary.simpleMessage("オフ"),
     "img_tr_set_horizontal": MessageLookupByLibrary.simpleMessage("横書き原文"),
     "img_tr_set_horizontal_follow": MessageLookupByLibrary.simpleMessage(
       "原文の向きに従う",

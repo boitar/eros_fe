@@ -14,6 +14,8 @@ enum FontSizePolicy { perBubble, unifyPage }
 
 enum SfxPolicy { keepOriginal }
 
+enum FreeTextPolicy { off, dialogueOnly, all }
+
 enum HorizontalTextPolicy { followSource, alwaysHorizontal, alwaysVertical }
 
 enum PrefetchPolicy { auto, p1, p2, p3, p5 }
@@ -35,6 +37,7 @@ class ImageTranslateSettings {
     this.fontFamily = 'system',
     this.fontSize = FontSizePolicy.perBubble,
     this.sfx = SfxPolicy.keepOriginal,
+    this.freeText = FreeTextPolicy.dialogueOnly,
     this.horizontal = HorizontalTextPolicy.followSource,
     this.prefetch = PrefetchPolicy.auto,
     this.wifiOnly = false,
@@ -62,6 +65,7 @@ class ImageTranslateSettings {
         fontFamily: json['fontFamily'] as String?,
         fontSize: FontSizePolicy.values.asNameMap()[json['fontSize']],
         sfx: SfxPolicy.values.asNameMap()[json['sfx']],
+        freeText: FreeTextPolicy.values.asNameMap()[json['freeText']],
         horizontal: HorizontalTextPolicy.values.asNameMap()[json['horizontal']],
         prefetch: PrefetchPolicy.values.asNameMap()[json['prefetch']],
         wifiOnly: json['wifiOnly'] as bool?,
@@ -82,6 +86,7 @@ class ImageTranslateSettings {
   final String fontFamily;
   final FontSizePolicy fontSize;
   final SfxPolicy sfx;
+  final FreeTextPolicy freeText;
   final HorizontalTextPolicy horizontal;
   final PrefetchPolicy prefetch;
   final bool wifiOnly;
@@ -101,6 +106,7 @@ class ImageTranslateSettings {
     String? fontFamily,
     FontSizePolicy? fontSize,
     SfxPolicy? sfx,
+    FreeTextPolicy? freeText,
     HorizontalTextPolicy? horizontal,
     PrefetchPolicy? prefetch,
     bool? wifiOnly,
@@ -119,6 +125,7 @@ class ImageTranslateSettings {
     fontFamily: fontFamily ?? this.fontFamily,
     fontSize: fontSize ?? this.fontSize,
     sfx: sfx ?? this.sfx,
+    freeText: freeText ?? this.freeText,
     horizontal: horizontal ?? this.horizontal,
     prefetch: prefetch ?? this.prefetch,
     wifiOnly: wifiOnly ?? this.wifiOnly,
@@ -139,6 +146,7 @@ class ImageTranslateSettings {
     'fontFamily': fontFamily,
     'fontSize': fontSize.name,
     'sfx': sfx.name,
+    'freeText': freeText.name,
     'horizontal': horizontal.name,
     'prefetch': prefetch.name,
     'wifiOnly': wifiOnly,

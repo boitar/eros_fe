@@ -9,9 +9,9 @@ import 'package:path/path.dart' as p;
 class PatchStore {
   PatchStore(this.rootDir);
 
-  /// Versioned suffix for v2 ink-only transparent erasure patches.
-  /// Legacy v1 patches (`.png` without `_v2.png`) trigger automatic rebuild.
-  static const String currentPatchSuffix = '_v2.png';
+  /// Versioned suffix for v3 ink+outline transparent erasure patches.
+  /// Legacy v1/v2 patches (without `_v3.png`) trigger automatic rebuild.
+  static const String currentPatchSuffix = '_v3.png';
 
   static bool isCurrentPatchFile(String? patchFile) =>
       patchFile != null && patchFile.endsWith(currentPatchSuffix);
