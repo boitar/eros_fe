@@ -4,6 +4,7 @@ import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/pages/image_view/controller/view_controller.dart';
 import 'package:eros_fe/pages/setting/image_translate/image_translate_setting_page.dart';
 import 'package:eros_fe/translate/translate.dart';
+import 'package:eros_fe/utils/logger.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:get/get.dart';
 
@@ -297,7 +298,20 @@ class _NoticeCard extends StatelessWidget {
         actionLabel = l10n.img_tr_notice_download;
         onAction = () {
           bridge.controller.dismissNotice(notice.id);
-          unawaited(bridge.host.downloadModels());
+          unawaited(
+            bridge.host.downloadModels().catchError((
+              Object error,
+              StackTrace stack,
+            ) {
+              if (error is TranslateCancelled) {
+                return;
+              }
+              logger.w(
+                'Model download from reader notice failed: $error',
+                stackTrace: stack,
+              );
+            }),
+          );
         };
       case LanguagePackRequired(:final from, :final to):
         message = l10n.img_tr_notice_lang_pack(from, to);

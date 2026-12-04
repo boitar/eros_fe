@@ -263,7 +263,7 @@ class _FlutterOrtSession implements OrtSession {
     this.reopenCpuSession,
   });
 
-  fort.OrtSession _inner;
+  fort.OrtSession? _inner;
   final String modelPath;
   bool usedHardwareEp;
   final Future<fort.OrtSession> Function()? reopenCpuSession;
@@ -287,7 +287,17 @@ class _FlutterOrtSession implements OrtSession {
       }
     }
 
-    final activeSession = _inner;
+    var activeSession = _inner;
+    if (activeSession == null) {
+      if (usedHardwareEp && reopenCpuSession != null && !_closed) {
+        activeSession = await _recreateCpuSession();
+        if (_closed) {
+          throw StateError('ONNX Runtime session already closed');
+        }
+      } else {
+        throw StateError('ONNX Runtime session already closed');
+      }
+    }
     try {
       final out = await _runOnce(activeSession, inputs);
       _hasSucceededOnce = true;
@@ -341,9 +351,12 @@ class _FlutterOrtSession implements OrtSession {
     future = () async {
       try {
         final previous = _inner;
-        try {
-          await previous.close();
-        } catch (_) {}
+        _inner = null;
+        if (previous != null) {
+          try {
+            await previous.close();
+          } catch (_) {}
+        }
         if (_closed) {
           throw StateError('ONNX Runtime session already closed');
         }
@@ -427,9 +440,13 @@ class _FlutterOrtSession implements OrtSession {
         } catch (_) {}
         return;
       }
-      try {
-        await _inner.close();
-      } catch (_) {}
+      final current = _inner;
+      _inner = null;
+      if (current != null) {
+        try {
+          await current.close();
+        } catch (_) {}
+      }
     }();
     _closeFuture = future;
     return future;

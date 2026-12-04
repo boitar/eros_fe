@@ -21,6 +21,10 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
     private let monitorQueue = DispatchQueue(label: "com.honjow.fehviewer.translate.network")
     private var isWifi: Bool = true
     private var isMetered: Bool = false
+    #if canImport(Translation)
+    @MainActor
+    private var activeGuards: [UUID: ErosMainThreadResultGuard] = [:]
+    #endif
 
     static func register(with registrar: FlutterPluginRegistrar) {
         let plugin = ErosTranslateNativePlugin()
@@ -202,7 +206,29 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
     private static let availabilityTimeoutSeconds: TimeInterval = 15.0
     private static let languagePackTimeoutSeconds: TimeInterval = 30.0
     private static let translateTotalTimeoutSeconds: TimeInterval = 25.0
-    private static let directTranslateTimeoutNanoseconds: UInt64 = 10_000_000_000
+    private static let directTranslateTimeoutSeconds: TimeInterval = 10.0
+
+    #if canImport(Translation)
+    private func makeResultGuard(result: @escaping FlutterResult) -> ErosMainThreadResultGuard {
+        let id = UUID()
+        let guardBox = ErosMainThreadResultGuard(id: id, result: result) { [weak self] finishedId in
+            self?.activeGuards.removeValue(forKey: finishedId)
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                self.activeGuards[id] = guardBox
+            }
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, !guardBox.isCompleted else { return }
+                    self.activeGuards[id] = guardBox
+                }
+            }
+        }
+        return guardBox
+    }
+    #endif
 
     private func isAppleTranslationSupported() -> Bool {
         #if canImport(Translation)
@@ -216,7 +242,7 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
     private func handleAvailability(from: String, to: String, result: @escaping FlutterResult) {
         #if canImport(Translation)
         if #available(iOS 18.0, *) {
-            let guardBox = ErosMainThreadResultGuard(result: result)
+            let guardBox = makeResultGuard(result: result)
             guardBox.startTimeout(seconds: Self.availabilityTimeoutSeconds) {
                 ["status": "unavailable"]
             }
@@ -251,7 +277,7 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
     private func handleRequestLanguagePack(from: String, to: String, result: @escaping FlutterResult) {
         #if canImport(Translation)
         if #available(iOS 18.0, *) {
-            let guardBox = ErosMainThreadResultGuard(result: result)
+            let guardBox = makeResultGuard(result: result)
             // Start overall 30s timeout BEFORE the very first await so hangs
             // in supportedLanguages / availability never stall FlutterResult.
             guardBox.startTimeout(seconds: Self.languagePackTimeoutSeconds) {
@@ -308,7 +334,7 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
         }
         #if canImport(Translation)
         if #available(iOS 18.0, *) {
-            let guardBox = ErosMainThreadResultGuard(result: result)
+            let guardBox = makeResultGuard(result: result)
             // Establish request-level 25s timeout BEFORE the very first await
             // so hangs in availability, direct 26+ session, or SwiftUI host all
             // resolve cleanly once on the main thread.
@@ -355,36 +381,26 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
                     return
                 }
 
-                var directFailureMessage: String?
                 if #available(iOS 26.0, *) {
-                    do {
-                        let translated = try await Self.translateDirectWithTimeout(
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run {
+                        self.startDirectTranslateWithFallback(
                             source: source,
                             target: target,
                             texts: texts,
-                            timeoutNanoseconds: Self.directTranslateTimeoutNanoseconds
+                            guardBox: guardBox
                         )
-                        guard !Task.isCancelled else { return }
-                        guardBox.finish(translated)
-                        return
-                    } catch {
-                        guard !Task.isCancelled else { return }
-                        // In containerized environments (e.g. LiveContainer), direct
-                        // TranslationSession(installedSource:target:) may fail or hang
-                        // even when the language pack is installed. Fall back once to
-                        // SwiftUI's .translationTask(configuration) host before failing.
-                        directFailureMessage = Self.formatError(error)
                     }
+                    return
                 }
 
                 guard !Task.isCancelled else { return }
-                let priorError = directFailureMessage
                 await MainActor.run {
                     self.translateViaSwiftUIHost(
                         source: source,
                         target: target,
                         texts: texts,
-                        priorError: priorError,
+                        priorError: nil,
                         guardBox: guardBox
                     )
                 }
@@ -398,38 +414,50 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
 
     #if canImport(Translation)
     @available(iOS 26.0, *)
-    private static func translateDirectWithTimeout(
+    @MainActor
+    private func startDirectTranslateWithFallback(
         source: Locale.Language,
         target: Locale.Language,
         texts: [String],
-        timeoutNanoseconds: UInt64
-    ) async throws -> [String] {
-        try await withThrowingTaskGroup(of: [String].self) { group in
-            group.addTask {
+        guardBox: ErosMainThreadResultGuard
+    ) {
+        guard !guardBox.isCompleted else { return }
+        // Launch an unstructured direct task paired with a main-queue 10s
+        // DispatchWorkItem instead of `withThrowingTaskGroup` so a hung
+        // `session.translations(from:)` that ignores cooperative cancellation
+        // can never block mounting the `.translationTask` fallback host.
+        let directTask = Task {
+            do {
                 let session = TranslationSession(installedSource: source, target: target)
                 let requests = texts.enumerated().map { idx, text in
                     TranslationSession.Request(sourceText: text, clientIdentifier: "\(idx)")
                 }
                 let responses = try await session.translations(from: requests)
-                return Self.orderResponses(responses, expectedCount: texts.count, fallback: texts)
+                let translated = Self.orderResponses(responses, expectedCount: texts.count, fallback: texts)
+                guardBox.finish(translated)
+            } catch {
+                guardBox.triggerFallback(priorError: Self.formatError(error))
             }
-            group.addTask {
-                try await Task.sleep(nanoseconds: timeoutNanoseconds)
-                throw NSError(
-                    domain: "ErosTranslate",
-                    code: -1002,
-                    userInfo: [NSLocalizedDescriptionKey: "Direct TranslationSession timed out"]
-                )
+        }
+        guardBox.attachDirectFallback(
+            directTask: directTask,
+            timeoutSeconds: Self.directTranslateTimeoutSeconds
+        ) { [weak self] activeGuard, priorError in
+            guard let self else {
+                activeGuard.finishOnMain(FlutterError(
+                    code: "translate_failed",
+                    message: priorError ?? "Translation plugin deallocated",
+                    details: nil
+                ))
+                return
             }
-            defer { group.cancelAll() }
-            guard let first = try await group.next() else {
-                throw NSError(
-                    domain: "ErosTranslate",
-                    code: -1003,
-                    userInfo: [NSLocalizedDescriptionKey: "Direct TranslationSession returned no result"]
-                )
-            }
-            return first
+            self.translateViaSwiftUIHost(
+                source: source,
+                target: target,
+                texts: texts,
+                priorError: priorError,
+                guardBox: activeGuard
+            )
         }
     }
 
@@ -555,17 +583,29 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
 
 #if canImport(Translation)
 /// Request-scoped coordinator that guarantees a single main-thread `FlutterResult`
-/// callback, cancels the timeout timer and async task, and tears down any mounted
-/// SwiftUI host viewcontroller even when an earlier `await` hangs or races.
+/// callback, cancels all timers/tasks, tears down any mounted SwiftUI host
+/// viewcontroller, and releases its strong registration in `activeGuards` once done.
 private final class ErosMainThreadResultGuard: @unchecked Sendable {
+    private let id: UUID
     private let result: FlutterResult
+    private var onFinish: (@MainActor (UUID) -> Void)?
     private var completed = false
+    private var didFallback = false
     private var timeoutWorkItem: DispatchWorkItem?
+    private var fallbackWorkItem: DispatchWorkItem?
+    private var fallbackAction: (@MainActor (ErosMainThreadResultGuard, String?) -> Void)?
     private var task: Task<Void, Never>?
+    private var directTask: Task<Void, Never>?
     private weak var hostViewController: UIViewController?
 
-    init(result: @escaping FlutterResult) {
+    init(
+        id: UUID,
+        result: @escaping FlutterResult,
+        onFinish: @escaping @MainActor (UUID) -> Void
+    ) {
+        self.id = id
         self.result = result
+        self.onFinish = onFinish
     }
 
     @MainActor
@@ -577,9 +617,9 @@ private final class ErosMainThreadResultGuard: @unchecked Sendable {
                 self?.finishOnMain(payload())
             }
         }
-        DispatchQueue.main.async { [weak self] in
+        DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                guard let self, !self.completed else { return }
+                guard !self.completed else { return }
                 self.timeoutWorkItem?.cancel()
                 self.timeoutWorkItem = item
                 DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
@@ -588,12 +628,8 @@ private final class ErosMainThreadResultGuard: @unchecked Sendable {
     }
 
     func attachTask(_ task: Task<Void, Never>) {
-        DispatchQueue.main.async { [weak self] in
+        DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                guard let self else {
-                    task.cancel()
-                    return
-                }
                 if self.completed {
                     task.cancel()
                     return
@@ -601,6 +637,49 @@ private final class ErosMainThreadResultGuard: @unchecked Sendable {
                 self.task = task
             }
         }
+    }
+
+    @MainActor
+    func attachDirectFallback(
+        directTask: Task<Void, Never>,
+        timeoutSeconds: TimeInterval,
+        onFallback: @escaping @MainActor (ErosMainThreadResultGuard, String?) -> Void
+    ) {
+        if completed {
+            directTask.cancel()
+            return
+        }
+        self.directTask = directTask
+        self.fallbackAction = onFallback
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.triggerFallbackOnMain(priorError: "Direct TranslationSession timed out")
+            }
+        }
+        self.fallbackWorkItem?.cancel()
+        self.fallbackWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeoutSeconds, execute: item)
+    }
+
+    func triggerFallback(priorError: String?) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                self.triggerFallbackOnMain(priorError: priorError)
+            }
+        }
+    }
+
+    @MainActor
+    func triggerFallbackOnMain(priorError: String?) {
+        guard !completed, !didFallback else { return }
+        didFallback = true
+        fallbackWorkItem?.cancel()
+        fallbackWorkItem = nil
+        directTask?.cancel()
+        directTask = nil
+        let action = fallbackAction
+        fallbackAction = nil
+        action?(self, priorError)
     }
 
     @MainActor
@@ -615,9 +694,9 @@ private final class ErosMainThreadResultGuard: @unchecked Sendable {
     }
 
     func finish(_ value: Any?) {
-        DispatchQueue.main.async { [weak self] in
+        DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                self?.finishOnMain(value)
+                self.finishOnMain(value)
             }
         }
     }
@@ -626,16 +705,25 @@ private final class ErosMainThreadResultGuard: @unchecked Sendable {
     func finishOnMain(_ value: Any?) {
         guard !completed else { return }
         completed = true
+        didFallback = true
         timeoutWorkItem?.cancel()
         timeoutWorkItem = nil
+        fallbackWorkItem?.cancel()
+        fallbackWorkItem = nil
+        fallbackAction = nil
         task?.cancel()
         task = nil
+        directTask?.cancel()
+        directTask = nil
         if let vc = hostViewController {
             vc.willMove(toParent: nil)
             vc.view.removeFromSuperview()
             vc.removeFromParent()
             hostViewController = nil
         }
+        let completion = onFinish
+        onFinish = nil
+        completion?(id)
         result(value)
     }
 }

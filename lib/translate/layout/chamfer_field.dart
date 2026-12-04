@@ -1419,7 +1419,8 @@ class BubbleRoiAnalyzer {
       final target = bubbleBox ?? textBox;
       final cx = (target.center.dx - roiNorm.left) / roiNorm.width * gw;
       final cy = (target.center.dy - roiNorm.top) / roiNorm.height * gh;
-      final emGrid = (analysis.emPx > 0 ? analysis.emPx : 20.0) * (gh / roiH);
+      final emFullPx = analysis.emPx > 0 ? analysis.emPx * (bh / workH) : 20.0;
+      final emGrid = emFullPx * (gh / roiH);
       final rx = bubbleBox != null
           ? math.max(2.0, (target.width / roiNorm.width * gw) * 0.50)
           : math.max(2.0, tbGridW * 0.5 * 1.3 + emGrid * 0.3);

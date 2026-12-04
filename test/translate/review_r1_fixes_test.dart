@@ -964,6 +964,415 @@ void main() {
         expect(service.canCancelModelDownload, isFalse);
       },
     );
+
+    testWidgets(
+      'Codex R2 #5: secondary models page swallows TranslateCancelled without unhandled async error',
+      (tester) async {
+        final tempDir = Directory.systemTemp.createTempSync('r2_subpage_');
+        addTearDown(() {
+          if (tempDir.existsSync()) {
+            tempDir.deleteSync(recursive: true);
+          }
+        });
+
+        final downloadStarted = Completer<void>();
+        CancelToken? observedToken;
+        final manager = ModelAssetsManager(
+          modelsDir: tempDir.path,
+          allowUnverifiedForTest: true,
+          specs: const [
+            ModelAssetSpec(
+              id: 'det',
+              filename: 'det.onnx',
+              downloadUrl: 'https://example.invalid/det.onnx',
+              expectedBytes: 1024,
+              sha256: '0000000000000000000000000000000000000000000000000000000000000000',
+              license: 'Apache-2.0',
+            ),
+          ],
+          downloader:
+              ({
+                required String url,
+                required String savePath,
+                required void Function(int received, int total) onProgress,
+                CancelToken? cancel,
+              }) async {
+                observedToken = cancel;
+                onProgress(128, 1024);
+                if (!downloadStarted.isCompleted) {
+                  downloadStarted.complete();
+                }
+                final cancelGate = Completer<void>();
+                if (cancel is SimpleCancelToken) {
+                  cancel.addListener(() {
+                    if (!cancelGate.isCompleted) {
+                      cancelGate.complete();
+                    }
+                  });
+                }
+                await cancelGate.future;
+                throw const TranslateCancelled();
+              },
+        );
+
+        final repo = InMemoryLayerRepository();
+        final patchStore = PatchStore('${tempDir.path}/patches');
+        final secretStore = InMemorySecretStore();
+        final nativeBridge = _NoopNativeBridge();
+        final service = ImageTranslateService(
+          settingsStore: InMemorySettingsStore(),
+          secretStore: secretStore,
+          repository: repo,
+          patchStore: patchStore,
+          modelAssets: manager,
+          nativeBridge: nativeBridge,
+          deviceCondition: _FixedDeviceCondition(),
+          registry: ProviderRegistry(
+            nativeBridge: nativeBridge,
+            secretStore: secretStore,
+          ),
+          scheduler: TranslateScheduler(
+            lanes: TranslateLanePool(),
+            detector: _NoopDetector(),
+            ocr: _NoopOcr(),
+            repository: repo,
+            patchStore: patchStore,
+            layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+          ),
+        );
+
+        await tester.pumpWidget(
+          wrapApp(ImageTranslateSettingPage(hostOverride: service)),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        // Navigate into secondary _TranslateModelsPage and tap Download.
+        await tester.tap(find.byKey(const ValueKey('img-tr-models-row')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        await tester.tap(
+          find.byKey(const ValueKey('img-tr-download-models-btn')),
+        );
+        await tester.runAsync(() => downloadStarted.future);
+        await tester.pump();
+
+        // Cancel from outside (as if cancelled from main settings page).
+        service.cancelModelDownload();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+
+        expect(observedToken?.isCancelled, isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Codex R2 #3: ORT close() after failed CPU reopen never double-closes old handle', () {
+    const ortChannel = MethodChannel('flutter_onnxruntime');
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(ortChannel, null);
+    });
+
+    test('old hw-1 session is closed exactly once when CPU recreate throws and close() follows', () async {
+      var createCount = 0;
+      final closedIds = <String>[];
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(ortChannel, (call) async {
+            switch (call.method) {
+              case 'getAvailableProviders':
+                return <String>['CORE_ML', 'CPU'];
+              case 'createSession':
+                createCount++;
+                if (createCount == 1) {
+                  return <String, Object?>{
+                    'sessionId': 'hw-1',
+                    'inputNames': <String>['x'],
+                    'outputNames': <String>['y'],
+                  };
+                }
+                throw PlatformException(
+                  code: 'CPU_INIT_FAILED',
+                  message: 'CPU recreate failed',
+                );
+              case 'createOrtValue':
+                return <String, Object?>{
+                  'valueId': 'v-${DateTime.now().microsecondsSinceEpoch}',
+                  'dataType': 'float32',
+                  'shape': <int>[1],
+                };
+              case 'disposeOrtValue':
+              case 'releaseOrtValue':
+                return null;
+              case 'runInference':
+                throw PlatformException(
+                  code: 'INFERENCE_ERROR',
+                  message: 'CoreML failed',
+                );
+              case 'closeSession':
+                final args = (call.arguments as Map).cast<String, Object?>();
+                closedIds.add(args['sessionId'] as String);
+                return null;
+            }
+            return null;
+          });
+
+      final port = FlutterOnnxRuntimePort(
+        preferredProviders: const [
+          fort.OrtProvider.CORE_ML,
+          fort.OrtProvider.CPU,
+        ],
+      );
+      final session = await port.openSession('/tmp/model.onnx');
+
+      await expectLater(
+        session.run({
+          'x': OrtTensor.float32(Float32List.fromList([1.0]), const [1]),
+        }),
+        throwsA(isA<PlatformException>()),
+      );
+
+      await session.close();
+      expect(closedIds, equals(['hw-1']));
+    });
+  });
+
+  group(
+    'Codex R2 #4: legacy empty cached translations are treated as stale',
+    () {
+      test('staleBubbleIdsFor flags empty/whitespace translations for non-empty source while honoring manual pin edits', () {
+        const resultKey = 'google:v1:-:zh-Hans';
+        final layer = TranslationLayer(
+          imageKey: 'legacy-empty',
+          gid: '1',
+          ser: 1,
+          imageWidth: 400,
+          imageHeight: 600,
+          sourceLang: 'ja',
+          detectorId: 'det',
+          ocrId: 'ocr',
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: Rect.fromLTRB(0.1, 0.1, 0.3, 0.3),
+              orientation: TextOrientation.vertical,
+              sourceText: 'こんにちは',
+              ocrRevision: 1,
+            ),
+            TranslationBubble(
+              id: 'b1',
+              order: 1,
+              kind: BubbleKind.dialogue,
+              textBox: Rect.fromLTRB(0.4, 0.1, 0.6, 0.3),
+              orientation: TextOrientation.vertical,
+              sourceText: 'さようなら',
+              ocrRevision: 1,
+            ),
+            TranslationBubble(
+              id: 'b2',
+              order: 2,
+              kind: BubbleKind.dialogue,
+              textBox: Rect.fromLTRB(0.7, 0.1, 0.9, 0.3),
+              orientation: TextOrientation.vertical,
+              sourceText: '手修正',
+              ocrRevision: 1,
+            ),
+            TranslationBubble(
+              id: 'b3',
+              order: 3,
+              kind: BubbleKind.dialogue,
+              textBox: Rect.fromLTRB(0.1, 0.5, 0.3, 0.7),
+              orientation: TextOrientation.vertical,
+              sourceText: '正常',
+              ocrRevision: 1,
+            ),
+          ],
+          results: {
+            resultKey: TranslationSourceResult(
+              resultKey: resultKey,
+              sourceId: 'google',
+              current: 0,
+              versions: [
+                TranslationVersion(
+                  texts: const {'b0': '', 'b1': '   ', 'b2': '', 'b3': '正常译文'},
+                  createdAt: DateTime.utc(2026),
+                  ocrRevisions: const {'b0': 1, 'b1': 1, 'b2': 1, 'b3': 1},
+                ),
+              ],
+            ),
+          },
+          pins: const {'b2': BubblePin(bubbleId: 'b2', editedText: '')},
+          updatedAt: DateTime.utc(2026),
+        );
+
+        expect(staleBubbleIdsFor(layer, resultKey), equals(['b0', 'b1']));
+        expect(
+          resolveFreshBubbleText(layer, layer.bubbles[0], resultKey),
+          isNull,
+        );
+        expect(
+          resolveFreshBubbleText(layer, layer.bubbles[1], resultKey),
+          isNull,
+        );
+        expect(
+          resolveFreshBubbleText(layer, layer.bubbles[2], resultKey),
+          equals(''),
+        );
+        expect(
+          resolveFreshBubbleText(layer, layer.bubbles[3], resultKey),
+          equals('正常译文'),
+        );
+      });
+    },
+  );
+
+  group(
+    'Codex R2 #6: no-bubbleBox ellipse fallback uses full-resolution em margin',
+    () {
+      test('downscaled oversized textBox without bubbleBox matches unscaled fallback contour extent', () {
+        const size = 600;
+        final page = img.Image(width: size, height: size, numChannels: 4);
+        // Uniform white page forces flood leak -> ellipse fallback path with bubbleBox == null.
+        img.fill(page, color: img.ColorRgba8(252, 252, 252, 255));
+        // Draw tall strokes so estimated emPx is large (~60px in full-res).
+        for (final colX in [240, 320]) {
+          for (var row = 0; row < 3; row++) {
+            final topY = 180 + row * 80;
+            for (var dy = 0; dy < 56; dy++) {
+              for (var dx = -12; dx <= 12; dx++) {
+                if (dy < 8 || dy > 48 || dx.abs() < 5) {
+                  page.setPixel(
+                    colX + dx,
+                    topY + dy,
+                    img.ColorRgba8(16, 16, 16, 255),
+                  );
+                }
+              }
+            }
+          }
+        }
+
+        const textBox = Rect.fromLTRB(
+          150 / size,
+          150 / size,
+          450 / size,
+          450 / size,
+        );
+        const unscaled = BubbleRoiAnalyzer(
+          maxInpaintDim: 600,
+          maxInpaintPixels: 600 * 600,
+        );
+        const downscaled = BubbleRoiAnalyzer(
+          maxInpaintDim: 100,
+          maxInpaintPixels: 100 * 100,
+        );
+
+        final fullRes = unscaled.analyzeAndPatch(
+          sourceImage: page,
+          textBox: textBox,
+          bubbleBox: null,
+          generatePatch: false,
+        );
+        final cappedRes = downscaled.analyzeAndPatch(
+          sourceImage: page,
+          textBox: textBox,
+          bubbleBox: null,
+          generatePatch: false,
+        );
+
+        expect(fullRes.field.usedEllipseFallback, isTrue);
+        expect(cappedRes.field.usedEllipseFallback, isTrue);
+
+        // Compare horizontal span at the vertical midpoint of the contour grid.
+        double normSpanAtMid(BubbleContourField field) {
+          final midY = field.height ~/ 2;
+          var minX = field.width;
+          var maxX = -1;
+          for (var x = 0; x < field.width; x++) {
+            if (field.chamfer[midY * field.width + x] > 0) {
+              if (x < minX) {
+                minX = x;
+              }
+              if (x > maxX) {
+                maxX = x;
+              }
+            }
+          }
+          return (maxX - minX + 1) / field.width * field.roiNorm.width;
+        }
+
+        final spanFull = normSpanAtMid(fullRes.field);
+        final spanCapped = normSpanAtMid(cappedRes.field);
+        expect((spanCapped - spanFull).abs(), lessThan(0.03));
+      });
+    },
+  );
+
+  group('Codex R2 #7: cancel during SHA-256 verification deletes .part and skips rename', () {
+    test('cancelling while verifying prevents committing target file and cleans up .part', () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'r2_verify_cancel_',
+      );
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      // Standard NIST SHA-256 for ASCII "abc".
+      const abcSha256 =
+          'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+      final cancel = SimpleCancelToken();
+
+      final manager = ModelAssetsManager(
+        modelsDir: tempDir.path,
+        allowUnverifiedForTest: false,
+        specs: const [
+          ModelAssetSpec(
+            id: 'det',
+            filename: 'det.onnx',
+            downloadUrl: 'https://example.invalid/det.onnx',
+            expectedBytes: 3,
+            sha256: abcSha256,
+            license: 'Apache-2.0',
+          ),
+        ],
+        downloader:
+            ({
+              required String url,
+              required String savePath,
+              required void Function(int received, int total) onProgress,
+              CancelToken? cancel,
+            }) async {
+              await File(savePath).writeAsBytes(const [0x61, 0x62, 0x63]);
+              onProgress(3, 3);
+            },
+      );
+
+      // Cancel immediately when ModelAssetsManager transitions into `verifying`
+      // (while verifySha256 is running on the .part file, before rename).
+      void onStateChange() {
+        if (manager.state.value.phase == ModelPhase.verifying) {
+          cancel.cancel();
+        }
+      }
+
+      manager.state.addListener(onStateChange);
+      addTearDown(() => manager.state.removeListener(onStateChange));
+
+      await expectLater(
+        manager.downloadAll(cancel: cancel),
+        throwsA(isA<TranslateCancelled>()),
+      );
+
+      expect(File('${tempDir.path}/det.onnx').existsSync(), isFalse);
+      expect(File('${tempDir.path}/det.onnx.part').existsSync(), isFalse);
+      expect(manager.state.value.phase, equals(ModelPhase.notDownloaded));
+    });
   });
 }
 

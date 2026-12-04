@@ -396,6 +396,13 @@ class ModelAssetsManager {
           }
         }
 
+        if (cancel?.isCancelled == true) {
+          if (partFile.existsSync()) {
+            await partFile.delete();
+          }
+          throw const TranslateCancelled();
+        }
+
         await partFile.rename(targetPath);
         if (!allowUnverifiedForTest) {
           final stat = await File(targetPath).stat();

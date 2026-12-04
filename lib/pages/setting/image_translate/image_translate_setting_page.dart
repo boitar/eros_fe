@@ -10,6 +10,7 @@ import 'package:eros_fe/translate/engine/model_assets.dart';
 import 'package:eros_fe/translate/providers/cancel_token_impl.dart';
 import 'package:eros_fe/translate/service/image_translate_service.dart';
 import 'package:eros_fe/translate/translate.dart';
+import 'package:eros_fe/utils/logger.dart';
 import 'package:eros_fe/widget/cupertino/list_tile.dart';
 import 'package:eros_fe/widget/cupertino/sliver_list_section.dart';
 import 'package:flutter/cupertino.dart';
@@ -183,8 +184,12 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
     unawaited(
       host
           .downloadModels(cancel: cancel)
-          .catchError((Object _) {
+          .catchError((Object error, StackTrace stack) {
+            if (error is TranslateCancelled) {
+              return;
+            }
             // ModelDownloadState already reflects ModelPhase.failed with error.
+            logger.w('Model download failed: $error', stackTrace: stack);
           })
           .whenComplete(() {
             if (mounted && identical(_modelDownloadCancel, cancel)) {
@@ -1310,7 +1315,20 @@ class _TranslateModelsPage extends StatelessWidget {
                                 : null,
                             onTap: isBusy
                                 ? null
-                                : () => unawaited(host.downloadModels()),
+                                : () => unawaited(
+                                    host.downloadModels().catchError((
+                                      Object error,
+                                      StackTrace stack,
+                                    ) {
+                                      if (error is TranslateCancelled) {
+                                        return;
+                                      }
+                                      logger.w(
+                                        'Model download failed: $error',
+                                        stackTrace: stack,
+                                      );
+                                    }),
+                                  ),
                           )
                         else
                           EhCupertinoListTile(

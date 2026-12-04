@@ -18,6 +18,16 @@ import 'translation_entities.dart';
 /// 3. `results[resultKey].currentVersion` — ONLY if its `ocrRevisions[bubble.id]`
 ///    matches `bubble.ocrRevision`.
 /// 4. Otherwise `null` (stale / missing translation that needs re-translation).
+bool _isUsableTranslation(TranslationBubble bubble, String? text) {
+  if (text == null) {
+    return false;
+  }
+  if (bubble.sourceText.trim().isNotEmpty && text.trim().isEmpty) {
+    return false;
+  }
+  return true;
+}
+
 String? resolveFreshBubbleText(
   TranslationLayer layer,
   TranslationBubble bubble,
@@ -39,7 +49,7 @@ String? resolveFreshBubbleText(
         final v = pinnedResult.versions[versionIdx];
         if (isVersionFreshForBubble(v, bubble)) {
           final text = v.texts[bubble.id];
-          if (text != null) {
+          if (_isUsableTranslation(bubble, text)) {
             return text;
           }
         }
@@ -47,7 +57,7 @@ String? resolveFreshBubbleText(
         final v = pinnedResult.currentVersion;
         if (isVersionFreshForBubble(v, bubble)) {
           final text = v.texts[bubble.id];
-          if (text != null) {
+          if (_isUsableTranslation(bubble, text)) {
             return text;
           }
         }
@@ -63,7 +73,8 @@ String? resolveFreshBubbleText(
   if (!isVersionFreshForBubble(currentVersion, bubble)) {
     return null;
   }
-  return currentVersion.texts[bubble.id];
+  final text = currentVersion.texts[bubble.id];
+  return _isUsableTranslation(bubble, text) ? text : null;
 }
 
 /// Returns `true` if [version] was translated against [bubble]'s current
