@@ -3788,6 +3788,149 @@ void main() {
       );
       expect(cacheB.length, equals(1));
     });
+
+    test('R3 Important #2c: concurrent getOrLoad same-key decode never disposes active cached imageB and disposes superseded imageA', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r3_conc_load_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final patchStore = PatchStore(tempDir.path);
+      final validImg = img.Image(width: 4, height: 4, numChannels: 4);
+      img.fill(validImg, color: img.ColorRgba8(50, 90, 130, 255));
+      final validPng = Uint8List.fromList(img.encodePng(validImg));
+
+      Future<ui.Image> makeUiImage(int seed) {
+        final c = Completer<ui.Image>();
+        ui.decodeImageFromPixels(
+          Uint8List.fromList([seed, seed, seed, 255]),
+          1,
+          1,
+          ui.PixelFormat.rgba8888,
+          c.complete,
+        );
+        return c.future;
+      }
+
+      // Case 1: A starts first (slow decode), B starts second (fast decode)
+      // and caches imageB before A finishes -> late A disposes imageA, keeps
+      // imageB live in cache, and returns reused imageB!
+      final path1 = await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'conc-late-a',
+        bubbleId: 'b0',
+        pngBytes: validPng,
+        detectionGeneration: 10,
+      );
+      final gateA1 = Completer<void>();
+      final enteredA1 = Completer<void>();
+      ui.Image? imageA1;
+      ui.Image? imageB1;
+      var decodeSeq1 = 0;
+      final cache1 = PatchImageLruCache(
+        store: patchStore,
+        decoder: (_) async {
+          final seq = ++decodeSeq1;
+          if (seq == 1) {
+            enteredA1.complete();
+            await gateA1.future;
+            imageA1 = await makeUiImage(10);
+            return imageA1;
+          }
+          imageB1 = await makeUiImage(20);
+          return imageB1;
+        },
+      );
+      addTearDown(cache1.dispose);
+
+      final loadA1 = cache1.getOrLoad(1, path1);
+      await enteredA1.future;
+
+      final returnedB1 = await cache1.getOrLoad(1, path1);
+      expect(returnedB1, isNotNull);
+      expect(identical(returnedB1, imageB1), isTrue);
+      expect(cache1.length, equals(1));
+
+      // Release slow decode A -> must dispose imageA1, keep imageB1 live, and
+      // return reused imageB1.
+      gateA1.complete();
+      final returnedA1 = await loadA1;
+      expect(identical(returnedA1, imageB1), isTrue);
+      expect(cache1.length, equals(1));
+      expect(
+        await imageB1!.toByteData(),
+        isNotNull,
+        reason: 'Active cached imageB1 must remain live and usable',
+      );
+      expect(
+        () => imageA1!.clone(),
+        throwsA(anything),
+        reason: 'Superseded duplicate imageA1 must be disposed without leak',
+      );
+      expect(identical(await cache1.getOrLoad(1, path1), imageB1), isTrue);
+
+      // Case 2: A starts first, B starts second and is STILL decoding when A
+      // finishes -> A disposes imageA2 and returns null, then B caches and
+      // returns live imageB2!
+      final path2 = await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'conc-early-a',
+        bubbleId: 'b0',
+        pngBytes: validPng,
+        detectionGeneration: 10,
+      );
+      final gateA2 = Completer<void>();
+      final gateB2 = Completer<void>();
+      final enteredA2 = Completer<void>();
+      final enteredB2 = Completer<void>();
+      ui.Image? imageA2;
+      ui.Image? imageB2;
+      var decodeSeq2 = 0;
+      final cache2 = PatchImageLruCache(
+        store: patchStore,
+        decoder: (_) async {
+          final seq = ++decodeSeq2;
+          if (seq == 1) {
+            enteredA2.complete();
+            await gateA2.future;
+            imageA2 = await makeUiImage(30);
+            return imageA2;
+          }
+          enteredB2.complete();
+          await gateB2.future;
+          imageB2 = await makeUiImage(40);
+          return imageB2;
+        },
+      );
+      addTearDown(cache2.dispose);
+
+      final loadA2 = cache2.getOrLoad(1, path2);
+      await enteredA2.future;
+      final loadB2 = cache2.getOrLoad(1, path2);
+      await enteredB2.future;
+
+      // A finishes while B is still decoding -> A disposes imageA2 and returns null.
+      gateA2.complete();
+      expect(await loadA2, isNull);
+      expect(cache2.length, equals(0));
+      expect(
+        () => imageA2!.clone(),
+        throwsA(anything),
+        reason: 'Superseded imageA2 must be disposed when B is active',
+      );
+
+      // B finishes -> caches and returns live imageB2.
+      gateB2.complete();
+      final returnedB2 = await loadB2;
+      expect(identical(returnedB2, imageB2), isTrue);
+      expect(cache2.length, equals(1));
+      expect(
+        await imageB2!.toByteData(),
+        isNotNull,
+        reason: 'imageB2 must remain live and cached',
+      );
+    });
   });
 }
 

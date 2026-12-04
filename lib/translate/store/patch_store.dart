@@ -326,6 +326,14 @@ class PatchImageLruCache {
       if (_isStaleLoad(ser, patchFile, gen, keyGen)) {
         return null;
       }
+      if (_latestLoadToken[patchFile] != loadToken) {
+        final current = _entries.remove(patchFile);
+        if (current != null) {
+          _entries[patchFile] = current;
+          return current.image;
+        }
+        return null;
+      }
       ui.Image? image;
       try {
         image = await _decoder(bytes);
@@ -355,8 +363,16 @@ class PatchImageLruCache {
         image.dispose();
         return null;
       }
-      final stale = _entries.remove(patchFile);
-      stale?.image.dispose();
+      if (_latestLoadToken[patchFile] != loadToken ||
+          _entries.containsKey(patchFile)) {
+        image.dispose();
+        final current = _entries.remove(patchFile);
+        if (current != null) {
+          _entries[patchFile] = current;
+          return current.image;
+        }
+        return null;
+      }
       _entries[patchFile] = _CachedPatch(ser: ser, image: image);
       _evictOverflow();
       return image;
