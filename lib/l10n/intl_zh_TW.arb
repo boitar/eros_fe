@@ -1231,5 +1231,20 @@
   "img_tr_cost_offline": "離線 · 免費",
   "img_tr_cost_free": "免費",
   "img_tr_cost_paid": "自費",
-  "img_tr_service_unavailable": "圖片翻譯引擎尚未接入，接線完成後即可使用。"
+  "img_tr_service_unavailable": "圖片翻譯引擎尚未接入，接線完成後即可使用。",
+  "img_tr_notice_recog_failed": "辨識失敗：{reason}",
+  "img_tr_notice_source_failed": "{source}失敗：{reason}",
+  "img_tr_notice_switch_reason": "{source}失敗：{reason}",
+  "img_tr_notice_retry": "重試",
+  "img_tr_set_models_section_header": "辨識模型（離線必裝 · 約 127 MB）",
+  "img_tr_set_models_required_badge": "未下載 · 必裝",
+  "img_tr_set_models_failed_badge": "下載失敗",
+  "img_tr_set_models_ready_badge": "已就緒 · 約 127 MB",
+  "img_tr_set_models_desc": "本機氣泡偵測與日文 OCR 模型，使用本機系統翻譯或 Google 翻譯前必須先安裝。",
+  "img_tr_set_models_download_now": "立即下載",
+  "img_tr_set_models_details": "模型檔案與授權詳情",
+  "img_tr_set_storage_header": "儲存空間",
+  "img_tr_set_test_translate": "試譯測試",
+  "img_tr_set_test_translate_ok": "成功：{text}",
+  "img_tr_set_test_translate_fail": "失敗：{reason}"
 }

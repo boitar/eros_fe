@@ -69,15 +69,20 @@ class BubbleContourField {
         ny + halfH > roiNorm.bottom) {
       return false;
     }
-    // Check center plus 4 corners against the interior mask.
-    const eps = 0.85;
+    // Check center, 4 corners, and 4 edge midpoints against the interior mask
+    // so glyphs never clip or spill past curved elliptical bubble borders.
+    const eps = 0.95;
     final dx = halfW * eps;
     final dy = halfH * eps;
     return distanceAtNorm(nx, ny) >= 1.0 &&
         distanceAtNorm(nx - dx, ny - dy) > 0 &&
         distanceAtNorm(nx + dx, ny - dy) > 0 &&
         distanceAtNorm(nx - dx, ny + dy) > 0 &&
-        distanceAtNorm(nx + dx, ny + dy) > 0;
+        distanceAtNorm(nx + dx, ny + dy) > 0 &&
+        distanceAtNorm(nx - dx, ny) > 0 &&
+        distanceAtNorm(nx + dx, ny) > 0 &&
+        distanceAtNorm(nx, ny - dy) > 0 &&
+        distanceAtNorm(nx, ny + dy) > 0;
   }
 
   /// Computes the longest interior vertical span `[topNorm, bottomNorm]` along

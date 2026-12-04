@@ -14,9 +14,10 @@ class OcrMangaOcr implements MangaOcrEngine {
     required this.ortPort,
     required this.assets,
     this.imageSize = 224,
-    this.maxTokens = 64,
+    this.maxTokens = 128,
     this.bosTokenId = 2,
     this.eosTokenId = 3,
+    this.noRepeatNgramSize = 3,
   });
 
   final OrtSessionPort ortPort;
@@ -25,6 +26,7 @@ class OcrMangaOcr implements MangaOcrEngine {
   final int maxTokens;
   final int bosTokenId;
   final int eosTokenId;
+  final int noRepeatNgramSize;
 
   OrtSession? _encoder;
   OrtSession? _decoder;
@@ -54,7 +56,8 @@ class OcrMangaOcr implements MangaOcrEngine {
     if (!vocabFile.existsSync()) {
       throw const SourceUnavailable('Manga OCR vocabulary file is missing');
     }
-    _vocab = await vocabFile.readAsLines();
+    final rawLines = await vocabFile.readAsLines();
+    _vocab = [for (final line in rawLines) line.replaceAll('\r', '')];
     _encoder = await ortPort.openSession(encoderPath);
     try {
       _decoder = await ortPort.openSession(decoderPath);
@@ -150,9 +153,13 @@ class OcrMangaOcr implements MangaOcrEngine {
         break;
       }
 
+      final bannedIds = _bannedRepeatTokens(tokenIds, noRepeatNgramSize);
       var bestId = eosTokenId;
       var bestVal = -double.infinity;
       for (var v = 0; v < vocabSize; v++) {
+        if (bannedIds.contains(v)) {
+          continue;
+        }
         final val = data[lastOffset + v];
         if (val > bestVal) {
           bestVal = val;
@@ -215,6 +222,28 @@ class OcrMangaOcr implements MangaOcrEngine {
       }
     }
     return out;
+  }
+
+  static Set<int> _bannedRepeatTokens(List<int> tokenIds, int ngramSize) {
+    if (ngramSize <= 1 || tokenIds.length < ngramSize) {
+      return const {};
+    }
+    final prefixLen = ngramSize - 1;
+    final prefixStart = tokenIds.length - prefixLen;
+    final banned = <int>{};
+    for (var i = 0; i <= tokenIds.length - ngramSize; i++) {
+      var match = true;
+      for (var j = 0; j < prefixLen; j++) {
+        if (tokenIds[i + j] != tokenIds[prefixStart + j]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        banned.add(tokenIds[i + prefixLen]);
+      }
+    }
+    return banned;
   }
 
   static bool _isSpecialToken(String token) =>

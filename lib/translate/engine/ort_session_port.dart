@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:eros_fe/utils/logger.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_onnxruntime/flutter_onnxruntime.dart' as fort;
@@ -92,6 +93,17 @@ abstract interface class OrtSessionPort {
 /// Supports iOS 16+, macOS 14+, Android, Windows, and Linux; degrades
 /// gracefully (`isAvailable() == false` -> [SourceUnavailable]) when the native
 /// runtime is unavailable on the host environment.
+///
+/// Execution-provider reliability:
+/// - Dynamic int8 models (`DynamicQuantizeLinear` / `MatMulInteger` /
+///   `ConvInteger`) fail or fragment heavily under CoreML EP (verified on ORT
+///   1.28.0: `detector-v4-s_int8.onnx` crashes Espresso across 144 partitions,
+///   while CPU opens in ~87ms and infers in ~100ms). When no explicit
+///   [preferredProviders] are supplied, dynamic int8 models prefer pure CPU.
+/// - For any session opened with a hardware EP (`CORE_ML` / `NNAPI` /
+///   `XNNPACK`), session creation errors automatically retry with `[CPU]`, and
+///   first-run hardware EP inference errors seamlessly recreate a CPU session
+///   and retry once.
 class FlutterOnnxRuntimePort implements OrtSessionPort {
   FlutterOnnxRuntimePort({
     fort.OnnxRuntime? runtime,
@@ -124,36 +136,89 @@ class FlutterOnnxRuntimePort implements OrtSessionPort {
   @override
   Future<OrtSession> openSession(String modelPath) async {
     try {
-      final providers = preferredProviders ?? await _selectProviders();
-      final options = fort.OrtSessionOptions(
-        intraOpNumThreads: intraOpNumThreads,
-        interOpNumThreads: interOpNumThreads,
-        providers: providers.isEmpty ? null : providers,
-      );
-      final session = await _runtime.createSession(modelPath, options: options);
-      return _FlutterOrtSession(session);
+      final providers = preferredProviders ?? await _selectProviders(modelPath);
+      final hasHardwareEp = _containsHardwareProvider(providers);
+      try {
+        final session = await _createSessionWithProviders(modelPath, providers);
+        return _FlutterOrtSession(
+          session,
+          modelPath: modelPath,
+          usedHardwareEp: hasHardwareEp,
+          reopenCpuSession: hasHardwareEp
+              ? () => _createSessionWithProviders(modelPath, const [
+                  fort.OrtProvider.CPU,
+                ])
+              : null,
+        );
+      } on MissingPluginException {
+        rethrow;
+      } on UnsupportedError {
+        rethrow;
+      } catch (e, stack) {
+        if (!hasHardwareEp) {
+          rethrow;
+        }
+        logger.w(
+          'ORT openSession with hardware EP ($providers) failed for '
+          '$modelPath; falling back to CPU: $e',
+          stackTrace: stack,
+        );
+        final cpuSession = await _createSessionWithProviders(modelPath, const [
+          fort.OrtProvider.CPU,
+        ]);
+        return _FlutterOrtSession(
+          cpuSession,
+          modelPath: modelPath,
+          usedHardwareEp: false,
+        );
+      }
     } on MissingPluginException {
       throw const SourceUnavailable(
         'On-device ONNX Runtime plugin is not registered on this platform',
       );
+    } on FlutterError catch (e) {
+      throw SourceUnavailable(e.message);
     } on PlatformException catch (e) {
-      throw SourceUnavailable(
-        e.message ?? 'Failed to open ONNX Runtime session (${e.code})',
+      throw LocalRecognitionFailed(
+        e.message?.isNotEmpty == true
+            ? '[${e.code}] ${e.message}'
+            : 'Failed to open ONNX Runtime session (${e.code})',
       );
     } on UnsupportedError catch (e) {
       throw SourceUnavailable(
         e.message ?? 'On-device ONNX Runtime is unsupported on this platform',
       );
     } catch (e) {
-      throw SourceUnavailable('On-device ONNX Runtime unavailable: $e');
+      if (e is TranslateFailure) {
+        rethrow;
+      }
+      throw LocalRecognitionFailed('On-device ONNX Runtime error: $e');
     }
   }
 
-  Future<List<fort.OrtProvider>> _selectProviders() async {
+  Future<fort.OrtSession> _createSessionWithProviders(
+    String modelPath,
+    List<fort.OrtProvider> providers,
+  ) {
+    final options = fort.OrtSessionOptions(
+      intraOpNumThreads: intraOpNumThreads,
+      interOpNumThreads: interOpNumThreads,
+      providers: providers.isEmpty ? null : providers,
+    );
+    return _runtime.createSession(modelPath, options: options);
+  }
+
+  Future<List<fort.OrtProvider>> _selectProviders(String modelPath) async {
     try {
       final available = await _runtime.getAvailableProviders();
       if (available.isEmpty) {
         return const [];
+      }
+      // Dynamic int8 quantized models (ConvInteger / MatMulInteger /
+      // DynamicQuantizeLinear) crash or severely fragment on CoreML EP.
+      if (_isDynamicInt8Model(modelPath) &&
+          available.contains(fort.OrtProvider.CPU)) {
+        return const [fort.OrtProvider.CPU];
       }
       final chosen = <fort.OrtProvider>[];
       // Prefer hardware acceleration where available, with CPU fallback.
@@ -172,12 +237,37 @@ class FlutterOnnxRuntimePort implements OrtSessionPort {
       return const [];
     }
   }
+
+  static bool _isDynamicInt8Model(String modelPath) {
+    final lower = modelPath.toLowerCase();
+    return lower.contains('int8') || lower.contains('quant');
+  }
+
+  static bool _containsHardwareProvider(List<fort.OrtProvider> providers) {
+    for (final p in providers) {
+      if (p == fort.OrtProvider.CORE_ML ||
+          p == fort.OrtProvider.NNAPI ||
+          p == fort.OrtProvider.XNNPACK) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
 
 class _FlutterOrtSession implements OrtSession {
-  _FlutterOrtSession(this._inner);
+  _FlutterOrtSession(
+    this._inner, {
+    required this.modelPath,
+    required this.usedHardwareEp,
+    this.reopenCpuSession,
+  });
 
-  final fort.OrtSession _inner;
+  fort.OrtSession _inner;
+  final String modelPath;
+  bool usedHardwareEp;
+  final Future<fort.OrtSession> Function()? reopenCpuSession;
+  bool _hasSucceededOnce = false;
   bool _closed = false;
 
   @override
@@ -185,7 +275,46 @@ class _FlutterOrtSession implements OrtSession {
     if (_closed) {
       throw StateError('ONNX Runtime session already closed');
     }
+    try {
+      final out = await _runOnce(inputs);
+      _hasSucceededOnce = true;
+      return out;
+    } on PlatformException catch (e, stack) {
+      if (usedHardwareEp &&
+          !_hasSucceededOnce &&
+          reopenCpuSession != null &&
+          !_isInputSchemaError(e)) {
+        logger.w(
+          'ORT first inference on hardware EP failed for $modelPath '
+          '(${e.code}: ${e.message}); recreating CPU session and retrying',
+          stackTrace: stack,
+        );
+        try {
+          await _inner.close();
+        } catch (_) {}
+        _inner = await reopenCpuSession!();
+        usedHardwareEp = false;
+        try {
+          final out = await _runOnce(inputs);
+          _hasSucceededOnce = true;
+          return out;
+        } on PlatformException catch (retryErr) {
+          throw LocalRecognitionFailed(
+            retryErr.message?.isNotEmpty == true
+                ? '[${retryErr.code}] ${retryErr.message}'
+                : 'ONNX Runtime inference failed (${retryErr.code})',
+          );
+        }
+      }
+      throw LocalRecognitionFailed(
+        e.message?.isNotEmpty == true
+            ? '[${e.code}] ${e.message}'
+            : 'ONNX Runtime inference failed (${e.code})',
+      );
+    }
+  }
 
+  Future<Map<String, OrtTensor>> _runOnce(Map<String, OrtTensor> inputs) async {
     final ortInputs = <String, fort.OrtValue>{};
     Map<String, fort.OrtValue>? ortOutputs;
     try {
@@ -199,10 +328,6 @@ class _FlutterOrtSession implements OrtSession {
         result[entry.key] = await _fromOrtValue(entry.value);
       }
       return result;
-    } on PlatformException catch (e) {
-      throw SourceUnavailable(
-        e.message ?? 'ONNX Runtime inference failed (${e.code})',
-      );
     } finally {
       for (final val in ortInputs.values) {
         try {
@@ -217,6 +342,14 @@ class _FlutterOrtSession implements OrtSession {
         }
       }
     }
+  }
+
+  static bool _isInputSchemaError(PlatformException e) {
+    final msg = '${e.code} ${e.message ?? ''}'.toLowerCase();
+    return msg.contains('invalid feed input name') ||
+        msg.contains('invalid dimensions') ||
+        msg.contains('unexpected input data type') ||
+        msg.contains('missing required inputs');
   }
 
   @override
@@ -274,7 +407,7 @@ class _FlutterOrtSession implements OrtSession {
       case fort.OrtDataType.string:
       case fort.OrtDataType.complex64:
       case fort.OrtDataType.complex128:
-        throw SourceUnavailable(
+        throw LocalRecognitionFailed(
           'Unsupported ONNX Runtime output tensor type: ${value.dataType}',
         );
     }

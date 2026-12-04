@@ -1231,5 +1231,20 @@
   "img_tr_cost_offline": "Офлайн · Бесплатно",
   "img_tr_cost_free": "Бесплатно",
   "img_tr_cost_paid": "Платный API",
-  "img_tr_service_unavailable": "Движок перевода изображений ещё не подключён."
+  "img_tr_service_unavailable": "Движок перевода изображений ещё не подключён.",
+  "img_tr_notice_recog_failed": "Ошибка распознавания: {reason}",
+  "img_tr_notice_source_failed": "Ошибка {source}: {reason}",
+  "img_tr_notice_switch_reason": "Ошибка {source}: {reason}",
+  "img_tr_notice_retry": "Повторить",
+  "img_tr_set_models_section_header": "Модели распознавания (обязательно · ~127 МБ)",
+  "img_tr_set_models_required_badge": "Не загружены · Обязательно",
+  "img_tr_set_models_failed_badge": "Ошибка загрузки",
+  "img_tr_set_models_ready_badge": "Готово · ~127 МБ",
+  "img_tr_set_models_desc": "Локальные модели детекции облачков и японского OCR. Требуются перед использованием системного или Google перевода.",
+  "img_tr_set_models_download_now": "Скачать сейчас",
+  "img_tr_set_models_details": "Файлы моделей и лицензии",
+  "img_tr_set_storage_header": "Хранилище",
+  "img_tr_set_test_translate": "Тест перевода",
+  "img_tr_set_test_translate_ok": "Успешно: {text}",
+  "img_tr_set_test_translate_fail": "Ошибка: {reason}"
 }

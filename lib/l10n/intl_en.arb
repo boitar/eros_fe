@@ -1231,5 +1231,20 @@
   "img_tr_cost_offline": "Offline · Free",
   "img_tr_cost_free": "Free",
   "img_tr_cost_paid": "Paid API",
-  "img_tr_service_unavailable": "Image translation service is not initialized yet."
+  "img_tr_service_unavailable": "Image translation service is not initialized yet.",
+  "img_tr_notice_recog_failed": "Recognition failed: {reason}",
+  "img_tr_notice_source_failed": "{source} failed: {reason}",
+  "img_tr_notice_switch_reason": "{source} failed: {reason}",
+  "img_tr_notice_retry": "Retry",
+  "img_tr_set_models_section_header": "Recognition Models (Required · ~127 MB)",
+  "img_tr_set_models_required_badge": "Not downloaded · Required",
+  "img_tr_set_models_failed_badge": "Download failed",
+  "img_tr_set_models_ready_badge": "Ready · ~127 MB",
+  "img_tr_set_models_desc": "On-device bubble detection & Japanese OCR models. Required before using System or Google Translate.",
+  "img_tr_set_models_download_now": "Download Now",
+  "img_tr_set_models_details": "Model Files & Licenses",
+  "img_tr_set_storage_header": "Storage",
+  "img_tr_set_test_translate": "Test Translation",
+  "img_tr_set_test_translate_ok": "Success: {text}",
+  "img_tr_set_test_translate_fail": "Failed: {reason}"
 }

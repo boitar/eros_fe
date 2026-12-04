@@ -11003,6 +11003,156 @@ class L10n {
       args: [],
     );
   }
+
+  /// `Recognition failed: {reason}`
+  String img_tr_notice_recog_failed(Object reason) {
+    return Intl.message(
+      'Recognition failed: $reason',
+      name: 'img_tr_notice_recog_failed',
+      desc: '',
+      args: [reason],
+    );
+  }
+
+  /// `{source} failed: {reason}`
+  String img_tr_notice_source_failed(Object source, Object reason) {
+    return Intl.message(
+      '$source failed: $reason',
+      name: 'img_tr_notice_source_failed',
+      desc: '',
+      args: [source, reason],
+    );
+  }
+
+  /// `{source} failed: {reason}`
+  String img_tr_notice_switch_reason(Object source, Object reason) {
+    return Intl.message(
+      '$source failed: $reason',
+      name: 'img_tr_notice_switch_reason',
+      desc: '',
+      args: [source, reason],
+    );
+  }
+
+  /// `Retry`
+  String get img_tr_notice_retry {
+    return Intl.message(
+      'Retry',
+      name: 'img_tr_notice_retry',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Recognition Models (Required · ~127 MB)`
+  String get img_tr_set_models_section_header {
+    return Intl.message(
+      'Recognition Models (Required · ~127 MB)',
+      name: 'img_tr_set_models_section_header',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not downloaded · Required`
+  String get img_tr_set_models_required_badge {
+    return Intl.message(
+      'Not downloaded · Required',
+      name: 'img_tr_set_models_required_badge',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Download failed`
+  String get img_tr_set_models_failed_badge {
+    return Intl.message(
+      'Download failed',
+      name: 'img_tr_set_models_failed_badge',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Ready · ~127 MB`
+  String get img_tr_set_models_ready_badge {
+    return Intl.message(
+      'Ready · ~127 MB',
+      name: 'img_tr_set_models_ready_badge',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `On-device bubble detection & Japanese OCR models. Required before using System or Google Translate.`
+  String get img_tr_set_models_desc {
+    return Intl.message(
+      'On-device bubble detection & Japanese OCR models. Required before using System or Google Translate.',
+      name: 'img_tr_set_models_desc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Download Now`
+  String get img_tr_set_models_download_now {
+    return Intl.message(
+      'Download Now',
+      name: 'img_tr_set_models_download_now',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Model Files & Licenses`
+  String get img_tr_set_models_details {
+    return Intl.message(
+      'Model Files & Licenses',
+      name: 'img_tr_set_models_details',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Storage`
+  String get img_tr_set_storage_header {
+    return Intl.message(
+      'Storage',
+      name: 'img_tr_set_storage_header',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Test Translation`
+  String get img_tr_set_test_translate {
+    return Intl.message(
+      'Test Translation',
+      name: 'img_tr_set_test_translate',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Success: {text}`
+  String img_tr_set_test_translate_ok(Object text) {
+    return Intl.message(
+      'Success: $text',
+      name: 'img_tr_set_test_translate_ok',
+      desc: '',
+      args: [text],
+    );
+  }
+
+  /// `Failed: {reason}`
+  String img_tr_set_test_translate_fail(Object reason) {
+    return Intl.message(
+      'Failed: $reason',
+      name: 'img_tr_set_test_translate_fail',
+      desc: '',
+      args: [reason],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<L10n> {

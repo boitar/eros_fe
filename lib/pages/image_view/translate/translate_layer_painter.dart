@@ -408,7 +408,10 @@ abstract final class TranslateLayerPainter {
             destinationRect.left + glyph.center.dx * destinationRect.width;
         final gy =
             destinationRect.top + glyph.center.dy * destinationRect.height;
-        final fontSize = glyph.fontSize * destinationRect.width;
+        final fontSize = (glyph.fontSize * destinationRect.height).clamp(
+          6.0,
+          128.0,
+        );
         final col =
             ((maxX - glyph.center.dx) *
                     destinationRect.width /
@@ -505,7 +508,7 @@ abstract final class TranslateLayerPainter {
     for (final glyph in bubble.glyphs) {
       final gx = destinationRect.left + glyph.center.dx * destinationRect.width;
       final gy = destinationRect.top + glyph.center.dy * destinationRect.height;
-      final fontSize = (glyph.fontSize * destinationRect.width).clamp(
+      final fontSize = (glyph.fontSize * destinationRect.height).clamp(
         6.0,
         128.0,
       );

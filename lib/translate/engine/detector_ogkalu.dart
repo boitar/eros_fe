@@ -74,20 +74,23 @@ class DetectorOgkalu implements BubbleDetector {
     }
     assets.markUsed();
 
-    final prep = preprocessLetterbox(input, inputSize);
+    final tensor = preprocessDirectResize(input, inputSize);
     final outputs = await session.run({
-      'images': OrtTensor.float32(prep.tensor, [1, 3, inputSize, inputSize]),
+      'images': OrtTensor.float32(tensor, [1, 3, inputSize, inputSize]),
+      // Verified against real detector-v4-s_int8.onnx on non-square pages:
+      // orig_target_sizes order is [width, height], returning boxes in original
+      // image pixel space [x0, y0, x1, y1].
       'orig_target_sizes': OrtTensor.int64(
-        Int64List.fromList([inputSize, inputSize]),
+        Int64List.fromList([input.width, input.height]),
         const [1, 2],
       ),
     });
 
     final rawBoxes = parseOutputs(
       outputs: outputs,
-      scale: prep.scale,
-      padX: prep.padX,
-      padY: prep.padY,
+      scale: 1.0,
+      padX: 0,
+      padY: 0,
       srcWidth: input.width,
       srcHeight: input.height,
       scoreThreshold: scoreThreshold,
@@ -97,6 +100,36 @@ class DetectorOgkalu implements BubbleDetector {
     final sorted = sortMangaReadingOrder(filtered);
     sw.stop();
     return DetectionResult(sorted, sw.elapsed);
+  }
+
+  /// Directly resizes RGBA input to `[1, 3, size, size]` float32 RGB normalized
+  /// `[0, 1]` matching `ogkalu/comic-text-and-bubble-detector`
+  /// `preprocessor_config.json` (`do_pad: false, size: 640x640`).
+  static Float32List preprocessDirectResize(DetectorInput input, int size) {
+    final plane = size * size;
+    final tensor = Float32List(3 * plane);
+    if (input.width <= 0 || input.height <= 0 || input.rgba.isEmpty) {
+      return tensor;
+    }
+    final rgba = input.rgba;
+    for (var dy = 0; dy < size; dy++) {
+      final sy = ((dy + 0.5) * input.height / size).floor().clamp(
+        0,
+        input.height - 1,
+      );
+      for (var dx = 0; dx < size; dx++) {
+        final sx = ((dx + 0.5) * input.width / size).floor().clamp(
+          0,
+          input.width - 1,
+        );
+        final srcIdx = (sy * input.width + sx) * 4;
+        final dstIdx = dy * size + dx;
+        tensor[dstIdx] = rgba[srcIdx] / 255.0;
+        tensor[plane + dstIdx] = rgba[srcIdx + 1] / 255.0;
+        tensor[2 * plane + dstIdx] = rgba[srcIdx + 2] / 255.0;
+      }
+    }
+    return tensor;
   }
 
   /// Letterboxes RGBA input to `[1, 3, size, size]` float32 RGB normalized `[0, 1]`.

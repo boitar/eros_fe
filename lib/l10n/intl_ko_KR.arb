@@ -1231,5 +1231,20 @@
   "img_tr_cost_offline": "오프라인 · 무료",
   "img_tr_cost_free": "무료",
   "img_tr_cost_paid": "유료 API",
-  "img_tr_service_unavailable": "이미지 번역 엔진이 아직 연결되지 않았습니다."
+  "img_tr_service_unavailable": "이미지 번역 엔진이 아직 연결되지 않았습니다.",
+  "img_tr_notice_recog_failed": "인식 실패: {reason}",
+  "img_tr_notice_source_failed": "{source} 실패: {reason}",
+  "img_tr_notice_switch_reason": "{source} 실패: {reason}",
+  "img_tr_notice_retry": "다시 시도",
+  "img_tr_set_models_section_header": "인식 모델 (오프라인 필수 · 약 127 MB)",
+  "img_tr_set_models_required_badge": "미설치 · 필수",
+  "img_tr_set_models_failed_badge": "다운로드 실패",
+  "img_tr_set_models_ready_badge": "준비됨 · 약 127 MB",
+  "img_tr_set_models_desc": "온디바이스 말풍선 감지 및 일본어 OCR 모델입니다. 시스템 번역이나 Google 번역 사용 전 설치가 필요합니다.",
+  "img_tr_set_models_download_now": "지금 다운로드",
+  "img_tr_set_models_details": "모델 파일 및 라이선스",
+  "img_tr_set_storage_header": "저장 공간",
+  "img_tr_set_test_translate": "번역 테스트",
+  "img_tr_set_test_translate_ok": "성공: {text}",
+  "img_tr_set_test_translate_fail": "실패: {reason}"
 }

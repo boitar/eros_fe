@@ -19,6 +19,7 @@ import 'package:eros_fe/translate/store/secret_store.dart';
 import 'package:eros_fe/translate/store/settings_store.dart';
 import 'package:eros_fe/translate/translate.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 
 class _StubDetector implements BubbleDetector {
   int detectCalls = 0;
@@ -106,6 +107,12 @@ class _StubBridge implements NativeTranslateBridge {
   Future<void> deleteLanguagePack(String from, String to) async {}
 }
 
+final Uint8List _kSamplePngBytes = Uint8List.fromList(
+  img.encodePng(
+    img.Image(width: 2, height: 2)..clear(img.ColorRgb8(255, 255, 255)),
+  ),
+);
+
 class _StubImages implements ReaderImageSource {
   _StubImages({this.count = 6, this.doublePage = false});
 
@@ -134,7 +141,7 @@ class _StubImages implements ReaderImageSource {
       imageKey: 'eh:000000000$ser',
       width: 400,
       height: 600,
-      loadBytes: () async => Uint8List(0),
+      loadBytes: () async => _kSamplePngBytes,
     );
   }
 }
@@ -376,7 +383,12 @@ void main() {
     expect(controller.requiredPreloadCount, 6);
 
     // Wait for visible spread [1, 2] to finish translating with system source.
-    await Future<void>.delayed(const Duration(milliseconds: 120));
+    final spreadDeadline = DateTime.now().add(const Duration(seconds: 2));
+    while ((controller.page(1).value.phase != PageTranslatePhase.ready ||
+            controller.page(2).value.phase != PageTranslatePhase.ready) &&
+        DateTime.now().isBefore(spreadDeadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
     expect(controller.page(1).value.phase, PageTranslatePhase.ready);
     expect(controller.page(2).value.phase, PageTranslatePhase.ready);
     expect(controller.page(1).value.bubbles.first.text, '系统译:原文b0');
@@ -488,7 +500,7 @@ void main() {
         firstImage: TranslateImageRef(
           ser: 1,
           imageKey: 'eh:1111111111',
-          loadBytes: () async => Uint8List(0),
+          loadBytes: () async => _kSamplePngBytes,
         ),
       ),
     );
@@ -577,7 +589,7 @@ void main() {
         firstImage: TranslateImageRef(
           ser: 1,
           imageKey: 'eh:2222222222',
-          loadBytes: () async => Uint8List(0),
+          loadBytes: () async => _kSamplePngBytes,
         ),
       ),
     );
@@ -781,7 +793,11 @@ void main() {
 
     // Now B finishes -> UI displays B cleanly.
     sourceBGate.complete();
-    await Future<void>.delayed(const Duration(milliseconds: 80));
+    final deadline = DateTime.now().add(const Duration(seconds: 2));
+    while (controller.page(1).value.resultKey != 'google:v1:-:zh-Hans' &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
     expect(controller.page(1).value.resultKey, 'google:v1:-:zh-Hans');
     expect(controller.page(1).value.bubbles.first.text, '谷歌最终:原文b0');
   });

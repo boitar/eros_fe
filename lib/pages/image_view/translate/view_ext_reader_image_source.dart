@@ -13,36 +13,10 @@ import 'package:extended_image/extended_image.dart';
 /// Matches E-Hentai single-image hrefs such as `/s/<imgkey10>/<gid>-<ser>`.
 final RegExp _kEhHrefKeyPattern = RegExp(r'/s/([0-9a-fA-F]{10,})/');
 
-/// Normalizes gallery language metadata (e.g. `"Japanese"`, `"Chinese"`) into
-/// a compact BCP-47 tag suitable for [ImageTranslateHost] checks.
-String? normalizeGalleryLanguageTag(String? raw) {
-  final trimmed = raw?.trim();
-  if (trimmed == null || trimmed.isEmpty) {
-    return null;
-  }
-  final lower = trimmed.toLowerCase();
-  if (lower.startsWith('zh') || lower.contains('chinese') || lower == '中文') {
-    if (lower.contains('hant') ||
-        lower.contains('tw') ||
-        lower.contains('hk')) {
-      return 'zh-Hant';
-    }
-    return 'zh-Hans';
-  }
-  if (lower == 'ja' || lower.startsWith('ja-') || lower.contains('japanese')) {
-    return 'ja';
-  }
-  if (lower == 'en' || lower.startsWith('en-') || lower.contains('english')) {
-    return 'en';
-  }
-  if (lower == 'ko' || lower.startsWith('ko-') || lower.contains('korean')) {
-    return 'ko';
-  }
-  if (lower == 'ru' || lower.startsWith('ru-') || lower.contains('russian')) {
-    return 'ru';
-  }
-  return lower;
-}
+/// Normalizes gallery language metadata (e.g. `"Japanese"`, `"日语"`, `"Chinese"`)
+/// into a compact BCP-47 tag suitable for [ImageTranslateHost] checks.
+String? normalizeGalleryLanguageTag(String? raw) =>
+    normalizeTranslateLanguageTag(raw);
 
 /// Derives a stable [ImageKey] from an E-Hentai image href when available, or
 /// falls back to `sha1:<40hex>` over [bytes].
@@ -221,15 +195,23 @@ class ViewExtReaderImageSource implements ReaderImageSource {
     Future<Uint8List> loadNetworkBytes() async {
       final File? cached = await getCachedImageFile(url, cacheKey: cacheKey);
       if (cached != null && await cached.exists()) {
-        return cached.readAsBytes();
+        final bytes = await cached.readAsBytes();
+        if (bytes.isNotEmpty) {
+          return bytes;
+        }
       }
       final data = await ExtendedNetworkImageProvider(
         url,
         cache: true,
         cacheKey: cacheKey,
+        retries: 2,
+        timeRetry: const Duration(seconds: 2),
+        timeLimit: const Duration(seconds: 15),
       ).getNetworkImageData();
-      if (data == null) {
-        throw StateError('Failed to load network image bytes for ser $ser');
+      if (data == null || data.isEmpty) {
+        throw LocalRecognitionFailed(
+          'Failed to load network image for page $ser',
+        );
       }
       return data;
     }

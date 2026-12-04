@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:eros_fe/utils/logger.dart';
 import 'package:flutter/foundation.dart';
 
 import '../contract/engine_ports.dart';
+import '../contract/language_utils.dart';
 import '../contract/models.dart';
 import '../contract/reader_translate_controller.dart';
 import '../contract/settings.dart';
@@ -103,8 +105,19 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
   ImageTranslateSettings get _settings => settingsListenable.value;
 
+  /// Normalized gallery language tag, or `''` when gallery metadata is absent
+  /// or unrecognized (so [TranslateScheduler.ensureDetectedLayer] infers the
+  /// source language from OCR scripts).
+  String get _rawNormalizedSourceLang =>
+      normalizeTranslateLanguageTag(session.galleryLanguage) ?? '';
+
   String get _sourceLang =>
-      TranslateScheduler.normalizeGalleryLanguage(session.galleryLanguage);
+      _rawNormalizedSourceLang.isEmpty ? 'ja' : _rawNormalizedSourceLang;
+
+  bool get _needsOnDeviceModels =>
+      _settings.recognition == RecognitionMode.onDevice &&
+      requireModelsReadyOnDevice &&
+      modelStateListenable.value.phase != ModelPhase.ready;
 
   @override
   ValueListenable<ReaderTranslateSnapshot> get snapshot => _snapshot;
@@ -197,10 +210,13 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
     ReaderTranslateNotice? notice = old.notice;
     if (on) {
-      if (_settings.recognition == RecognitionMode.onDevice &&
-          requireModelsReadyOnDevice &&
-          modelStateListenable.value.phase != ModelPhase.ready) {
-        notice = ModelDownloadRequired(modelExpectedBytes);
+      if (_needsOnDeviceModels) {
+        final phase = modelStateListenable.value.phase;
+        if (phase != ModelPhase.downloading && phase != ModelPhase.verifying) {
+          notice = ModelDownloadRequired(modelExpectedBytes);
+        } else {
+          notice = null;
+        }
       } else if (!_settings.longPressDiscovered && notice == null) {
         notice = const FirstUseLongPressHint();
       }
@@ -259,7 +275,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       activeSourceId: sourceId,
       clearNotice:
           old.notice is SuggestSwitchSource ||
-          old.notice is ConfirmPaidBulkRetranslate,
+          old.notice is ConfirmPaidBulkRetranslate ||
+          old.notice is TranslateErrorNotice ||
+          old.notice is LanguagePackRequired,
     );
 
     await repository.saveGalleryPref(
@@ -793,6 +811,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final targetResultKey = provider.resultKeyFor(jobTargetLang);
     final tag = isPrefetch ? _prefetchTag(ser) : _visibleTag(ser);
     final cancel = SimpleCancelToken();
+    var stage = _PipelineStage.recognition;
 
     try {
       final imageRef = await session.images.resolve(ser, cancel: cancel);
@@ -807,6 +826,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         final staleForTarget = staleBubbleIdsFor(cachedLayer, targetResultKey);
         if (cachedLayer.results.containsKey(targetResultKey) &&
             staleForTarget.isEmpty) {
+          stage = _PipelineStage.render;
           final rendered = await scheduler.renderLayer(
             layer: cachedLayer,
             resultKey: targetResultKey,
@@ -847,6 +867,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             excludeKey: targetResultKey,
           );
           if (fallbackKey != null) {
+            stage = _PipelineStage.render;
             final fallbackRendered = await scheduler.renderLayer(
               layer: cachedLayer,
               resultKey: fallbackKey,
@@ -877,6 +898,23 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         }
       }
 
+      // Guard: when on-device recognition is active and models are not yet
+      // ready (and no cached detection layer exists for this page), do NOT
+      // invoke detector.load() — keep the ModelDownloadRequired notice instead
+      // of letting a missing-model exception overwrite it with a misleading
+      // SuggestSwitchSource notice.
+      if (cachedLayer == null && _needsOnDeviceModels) {
+        if (!isPrefetch && isStillCurrent()) {
+          final phase = modelStateListenable.value.phase;
+          if (phase != ModelPhase.downloading &&
+              phase != ModelPhase.verifying) {
+            _updateSnapshot(notice: ModelDownloadRequired(modelExpectedBytes));
+          }
+        }
+        return;
+      }
+
+      stage = _PipelineStage.recognition;
       if (isStillCurrent() && page(ser).value.bubbles.isEmpty) {
         _setPageState(
           ser,
@@ -892,7 +930,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       final detected = await scheduler.ensureDetectedLayer(
         gid: session.gid,
         imageRef: imageRef,
-        sourceLang: _sourceLang,
+        sourceLang: _rawNormalizedSourceLang,
         priority: priority,
         tag: tag,
         cancel: cancel,
@@ -929,6 +967,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         return;
       }
 
+      stage = _PipelineStage.translation;
       final prevContext = await _previousPageContext(ser);
       final translatedLayer = await scheduler.translateLayer(
         layer: detected.layer,
@@ -973,6 +1012,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         return;
       }
 
+      stage = _PipelineStage.render;
       final rendered = await scheduler.renderLayer(
         layer: translatedLayer,
         resultKey: targetResultKey,
@@ -1008,17 +1048,39 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       }
     } on TranslateCancelled {
       // Expected on jump or toggle-off; leave cached/idle state intact.
-    } on TranslateFailure catch (failure) {
+    } on TranslateFailure catch (failure, stack) {
+      logger.e(
+        'ImageTranslate failed [stage=${stage.name}, ser=$ser, source=$jobSourceId]: $failure',
+        error: failure,
+        stackTrace: stack,
+      );
       if (isStillCurrent()) {
-        _handleProviderFailure(ser, jobSourceId, failure);
+        if (stage != _PipelineStage.translation ||
+            failure is LocalRecognitionFailed) {
+          _handleLocalRecognitionFailure(ser, failure);
+        } else {
+          _handleProviderFailure(ser, jobSourceId, failure);
+        }
       }
-    } catch (error) {
+    } catch (error, stack) {
+      logger.e(
+        'ImageTranslate unexpected error [stage=${stage.name}, ser=$ser, source=$jobSourceId]: $error',
+        error: error,
+        stackTrace: stack,
+      );
       if (isStillCurrent()) {
-        _handleProviderFailure(
-          ser,
-          jobSourceId,
-          SourceUnavailable(error.toString()),
-        );
+        if (stage != _PipelineStage.translation) {
+          _handleLocalRecognitionFailure(
+            ser,
+            LocalRecognitionFailed(error.toString()),
+          );
+        } else {
+          _handleProviderFailure(
+            ser,
+            jobSourceId,
+            SourceUnavailable(error.toString()),
+          );
+        }
       }
     }
   }
@@ -1039,6 +1101,50 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       }
     }
     return null;
+  }
+
+  void _handleLocalRecognitionFailure(int ser, TranslateFailure failure) {
+    final prev = page(ser).value;
+    _setPageState(
+      ser,
+      PageTranslateState(
+        ser: ser,
+        phase: prev.bubbles.isNotEmpty
+            ? PageTranslatePhase.ready
+            : PageTranslatePhase.failed,
+        progress: prev.bubbles.isNotEmpty ? 1.0 : 0.0,
+        resultKey: prev.resultKey,
+        showingFallbackSource: prev.showingFallbackSource,
+        fromCache: prev.fromCache,
+        bubbles: prev.bubbles,
+        detectedBoxes: prev.detectedBoxes,
+        failure: failure,
+        revision: prev.revision + 1,
+      ),
+    );
+
+    final reason = describeTranslateFailure(failure);
+    if (reason.contains('is not downloaded')) {
+      _updateSnapshot(notice: ModelDownloadRequired(modelExpectedBytes));
+      return;
+    }
+    if (failure is SourceUnavailable &&
+        (reason.contains('ONNX Runtime plugin is not registered') ||
+            reason.contains('ONNX Runtime unavailable') ||
+            reason.contains('ONNX Runtime is unsupported'))) {
+      // Never silently upload images to cloud OCR; surface suggestion notice.
+      _updateSnapshot(notice: const CloudRecognitionSuggested());
+      return;
+    }
+    // Local recognition / image decode / ORT failure must NEVER tell the user
+    // to switch translation source (e.g. System <-> Google ping-pong).
+    _updateSnapshot(
+      notice: TranslateErrorNotice(
+        isLocalRecognition: true,
+        reason: _compactReason(reason),
+        canOpenSettings: reason.contains('SHA-256'),
+      ),
+    );
   }
 
   void _handleProviderFailure(
@@ -1077,6 +1183,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       return;
     }
 
+    final reason = _compactReason(describeTranslateFailure(failure));
+
     if (failure is RateLimited ||
         failure is NetworkFailed ||
         failure is SourceUnavailable) {
@@ -1084,18 +1192,39 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         failedId: failedSourceId,
         settings: _settings,
       );
-      if (fallback == null) {
+      if (fallback != null) {
+        if (_settings.onSourceError == SourceErrorPolicy.autoNextFree &&
+            fallback.config.autoAllowed) {
+          unawaited(switchSource(fallback.config.id));
+        } else {
+          _updateSnapshot(
+            notice: SuggestSwitchSource(
+              failedSourceId,
+              fallback.config.id,
+              reason: reason,
+            ),
+          );
+        }
         return;
       }
-      if (_settings.onSourceError == SourceErrorPolicy.autoNextFree &&
-          fallback.config.autoAllowed) {
-        unawaited(switchSource(fallback.config.id));
-      } else {
-        _updateSnapshot(
-          notice: SuggestSwitchSource(failedSourceId, fallback.config.id),
-        );
-      }
     }
+
+    _updateSnapshot(
+      notice: TranslateErrorNotice(
+        isLocalRecognition: false,
+        sourceId: failedSourceId,
+        reason: reason,
+        canOpenSettings: failure is AuthFailed || failure is UnsupportedPair,
+      ),
+    );
+  }
+
+  static String _compactReason(String raw) {
+    final singleLine = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (singleLine.length <= 96) {
+      return singleLine;
+    }
+    return '${singleLine.substring(0, 95)}…';
   }
 
   Future<void> _rerenderAndPublish(int ser, TranslationLayer layer) async {
@@ -1337,13 +1466,22 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     if (_disposed) {
       return;
     }
+    final prevPhase = _snapshot.value.modelState.phase;
     final state = modelStateListenable.value;
+    final becameReady =
+        state.phase == ModelPhase.ready && prevPhase != ModelPhase.ready;
+    final isDownloading =
+        state.phase == ModelPhase.downloading ||
+        state.phase == ModelPhase.verifying;
     _updateSnapshot(
       modelState: state,
       clearNotice:
-          state.phase == ModelPhase.ready &&
+          (state.phase == ModelPhase.ready || isDownloading) &&
           _snapshot.value.notice is ModelDownloadRequired,
     );
+    if (becameReady && _snapshot.value.enabled) {
+      _scheduleCurrentAndPrefetch(jump: false);
+    }
   }
 
   void _onDeviceConditionChanged(DeviceCondition _) {
@@ -1371,7 +1509,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       tag.startsWith('reader:${session.gid}:prefetch:');
 
   static bool _isChineseLanguage(String? lang) {
-    final lower = (lang ?? '').trim().toLowerCase();
-    return lower.startsWith('zh') || lower.contains('chinese');
+    final normalized = normalizeTranslateLanguageTag(lang);
+    return normalized != null && normalized.startsWith('zh');
   }
 }
+
+enum _PipelineStage { recognition, translation, render }

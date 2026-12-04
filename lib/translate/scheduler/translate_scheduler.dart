@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
+import 'dart:ui' as ui show ImageByteFormat, instantiateImageCodec;
 
 import 'package:image/image.dart' as img;
 
 import '../contract/engine_ports.dart';
 import '../contract/host.dart';
+import '../contract/language_utils.dart';
 import '../contract/models.dart';
 import '../contract/reader_translate_controller.dart';
 import '../contract/settings.dart';
@@ -81,12 +83,10 @@ class TranslateScheduler {
             }
             onStage?.call(PageTranslatePhase.detecting, progress: 0.15);
 
-            final decoded = bytes.isNotEmpty ? img.decodeImage(bytes) : null;
-            final width = decoded?.width ?? imageRef.width ?? 800;
-            final height = decoded?.height ?? imageRef.height ?? 1200;
-            final rgba = decoded != null
-                ? _extractRgba(decoded)
-                : Uint8List(width * height * 4);
+            final decoded = await decodeImageToRgba(bytes);
+            final width = decoded.width;
+            final height = decoded.height;
+            final rgba = decoded.rgba;
 
             final detection = await detector.detect(
               DetectorInput(rgba, width, height),
@@ -154,6 +154,14 @@ class TranslateScheduler {
               );
             }
 
+            final normalizedSource = normalizeTranslateLanguageTag(sourceLang);
+            final resolvedSourceLang =
+                normalizedSource ??
+                inferSourceLanguageFromTexts(
+                  bubbles.map((b) => b.sourceText),
+                  fallback: 'ja',
+                );
+
             final layer = TranslationLayer(
               imageKey: imageRef.imageKey,
               gid: gid,
@@ -162,7 +170,7 @@ class TranslateScheduler {
               imageHeight: height,
               detectorId: detector.id,
               ocrId: ocr.id,
-              sourceLang: sourceLang,
+              sourceLang: resolvedSourceLang,
               bubbles: bubbles,
               updatedAt: DateTime.now().toUtc(),
             );
@@ -479,12 +487,10 @@ class TranslateScheduler {
       tag: tag,
       action: () async {
         final bytes = await imageRef.loadBytes();
-        final decoded = bytes.isNotEmpty ? img.decodeImage(bytes) : null;
-        final width = decoded?.width ?? layer.imageWidth;
-        final height = decoded?.height ?? layer.imageHeight;
-        final rgba = decoded != null
-            ? _extractRgba(decoded)
-            : Uint8List(width * height * 4);
+        final decoded = await decodeImageToRgba(bytes);
+        final width = decoded.width;
+        final height = decoded.height;
+        final rgba = decoded.rgba;
         final crop = _cropGrayscale(
           bubbleId: bubble.id,
           rgba: rgba,
@@ -531,24 +537,58 @@ class TranslateScheduler {
     return isVersionFreshForBubble(res.versions[idx], bubble);
   }
 
-  static String normalizeGalleryLanguage(String? galleryLanguage) {
-    final lower = (galleryLanguage ?? '').trim().toLowerCase();
-    if (lower.isEmpty ||
-        lower == 'japanese' ||
-        lower == 'ja' ||
-        lower == 'jp') {
-      return 'ja';
+  static String normalizeGalleryLanguage(String? galleryLanguage) =>
+      normalizeTranslateLanguageTag(galleryLanguage) ?? 'ja';
+
+  /// Decodes image bytes to RGBA pixels. Tries pure-Dart `package:image` first,
+  /// then falls back to Flutter's native codec (which supports WebP / AVIF /
+  /// HEIC / JPG / PNG). Throws [LocalRecognitionFailed] on empty or corrupt
+  /// bytes instead of synthesizing a blank image.
+  static Future<({Uint8List rgba, int width, int height})> decodeImageToRgba(
+    Uint8List bytes,
+  ) async {
+    if (bytes.isEmpty) {
+      throw const LocalRecognitionFailed('Empty image bytes');
     }
-    if (lower.startsWith('english') || lower == 'en') {
-      return 'en';
+    try {
+      final decoded = img.decodeImage(bytes);
+      if (decoded != null && decoded.width > 0 && decoded.height > 0) {
+        return (
+          rgba: _extractRgba(decoded),
+          width: decoded.width,
+          height: decoded.height,
+        );
+      }
+    } catch (_) {
+      // Fall through to Flutter's native image codec.
     }
-    if (lower.startsWith('korean') || lower == 'ko') {
-      return 'ko';
+
+    try {
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      final uiImage = frame.image;
+      try {
+        final byteData = await uiImage.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        );
+        if (byteData != null && uiImage.width > 0 && uiImage.height > 0) {
+          return (
+            rgba: byteData.buffer.asUint8List(
+              byteData.offsetInBytes,
+              byteData.lengthInBytes,
+            ),
+            width: uiImage.width,
+            height: uiImage.height,
+          );
+        }
+      } finally {
+        uiImage.dispose();
+        codec.dispose();
+      }
+    } catch (e) {
+      throw LocalRecognitionFailed('Image decode failed: $e');
     }
-    if (lower.startsWith('chinese') || lower.startsWith('zh')) {
-      return 'zh-Hans';
-    }
-    return lower;
+    throw const LocalRecognitionFailed('Unsupported or corrupted image data');
   }
 
   static Uint8List _extractRgba(img.Image image) {

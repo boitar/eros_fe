@@ -6,6 +6,8 @@ import 'package:eros_fe/component/setting/setting_scaffold.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/pages/setting/setting_items/selector_Item.dart';
 import 'package:eros_fe/route/routes.dart';
+import 'package:eros_fe/translate/engine/model_assets.dart';
+import 'package:eros_fe/translate/providers/cancel_token_impl.dart';
 import 'package:eros_fe/translate/translate.dart';
 import 'package:eros_fe/widget/cupertino/list_tile.dart';
 import 'package:eros_fe/widget/cupertino/sliver_list_section.dart';
@@ -79,6 +81,7 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
   List<SourceMenuEntry> _sources = const <SourceMenuEntry>[];
   TranslateAvailability? _systemPack;
   CacheUsage _cacheUsage = const CacheUsage(0, 0);
+  SimpleCancelToken? _modelDownloadCancel;
 
   @override
   void initState() {
@@ -161,6 +164,189 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
     }
     await host.removeCustomSource(config.id);
     await _reloadAsyncData();
+  }
+
+  void _startModelDownload(ImageTranslateHost host) {
+    final cancel = SimpleCancelToken();
+    _modelDownloadCancel = cancel;
+    unawaited(
+      host.downloadModels(cancel: cancel).catchError((Object _) {
+        // ModelDownloadState already reflects ModelPhase.failed with error.
+      }),
+    );
+  }
+
+  void _cancelModelDownload() {
+    _modelDownloadCancel?.cancel();
+    _modelDownloadCancel = null;
+  }
+
+  Widget _buildModelsTopSection(
+    BuildContext context, {
+    required ImageTranslateHost host,
+    required ModelDownloadState modelState,
+  }) {
+    final l10n = L10n.of(context);
+    final phase = modelState.phase;
+    final isReady = phase == ModelPhase.ready;
+    final isBusy =
+        phase == ModelPhase.downloading || phase == ModelPhase.verifying;
+    final isFailed = phase == ModelPhase.failed;
+    final progress = modelState.total > 0
+        ? (modelState.received / modelState.total).clamp(0.0, 1.0)
+        : 0.0;
+    final pct = (progress * 100).round();
+
+    final Color badgeColor = isReady
+        ? CupertinoColors.systemGreen
+        : isFailed
+        ? CupertinoColors.systemRed
+        : isBusy
+        ? CupertinoTheme.of(context).primaryColor
+        : CupertinoColors.systemOrange;
+
+    final String badgeText = isReady
+        ? l10n.img_tr_set_models_ready_badge
+        : isFailed
+        ? l10n.img_tr_set_models_failed_badge
+        : isBusy
+        ? '${l10n.img_tr_phase_model} $pct%'
+        : l10n.img_tr_set_models_required_badge;
+
+    final errorDetail = isFailed && modelState.error != null
+        ? modelState.error.toString().replaceAll(RegExp(r'\s+'), ' ').trim()
+        : null;
+
+    return _section(
+      header: l10n.img_tr_set_models_section_header,
+      children: <Widget>[
+        EhCupertinoListTile(
+          key: const ValueKey<String>('img-tr-models-row'),
+          title: Row(
+            children: <Widget>[
+              Text(l10n.img_tr_set_models),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  badgeText,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: badgeColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          subtitle: isReady
+              ? Text(l10n.img_tr_set_models_details)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const SizedBox(height: 2),
+                    Text(l10n.img_tr_set_models_desc),
+                    if (errorDetail != null &&
+                        errorDetail.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 4),
+                      Text(
+                        errorDetail,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: CupertinoColors.systemRed,
+                        ),
+                      ),
+                    ],
+                    if (isBusy) ...<Widget>[
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(3),
+                        child: SizedBox(
+                          height: 5,
+                          child: LayoutBuilder(
+                            builder: (context, constraints) => Stack(
+                              children: <Widget>[
+                                Container(
+                                  color: CupertinoColors.systemGrey4
+                                      .resolveFrom(context),
+                                ),
+                                Container(
+                                  width: constraints.maxWidth * progress,
+                                  color: CupertinoTheme.of(context)
+                                      .primaryColor,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        modelState.total > 0
+                            ? '${_formatBytes(modelState.received)} / ${_formatBytes(modelState.total)} ($pct%)'
+                            : l10n.img_tr_phase_model,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: CupertinoColors.secondaryLabel.resolveFrom(
+                            context,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+          trailing: isBusy
+              ? CupertinoButton(
+                  key: const ValueKey<String>(
+                    'img-tr-inline-cancel-models-btn',
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  minimumSize: const Size(44, 28),
+                  onPressed: _cancelModelDownload,
+                  child: Text(
+                    l10n.cancel,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: CupertinoColors.systemRed,
+                    ),
+                  ),
+                )
+              : !isReady
+              ? CupertinoButton.filled(
+                  key: const ValueKey<String>(
+                    'img-tr-inline-download-models-btn',
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  minimumSize: const Size(44, 30),
+                  borderRadius: BorderRadius.circular(8),
+                  onPressed: () => _startModelDownload(host),
+                  child: Text(
+                    isFailed
+                        ? l10n.img_tr_notice_retry
+                        : l10n.img_tr_set_models_download_now,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                )
+              : const CupertinoListTileChevron(),
+          onTap: () => _openModelsPage(context, host),
+        ),
+      ],
+    );
   }
 
   @override
@@ -250,7 +436,16 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                           ],
                         ),
 
-                        // 2. Target language & open-gallery behavior.
+                        // 2. On-device recognition models (required offline
+                        // pack, elevated right below master switch so status
+                        // and one-tap download are immediately visible).
+                        _buildModelsTopSection(
+                          context,
+                          host: host,
+                          modelState: modelState,
+                        ),
+
+                        // 3. Target language & open-gallery behavior.
                         _section(
                           footer: l10n.img_tr_set_on_open_footer,
                           children: <Widget>[
@@ -364,7 +559,7 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                           ],
                         ),
 
-                        // 4. Typesetting + live preview.
+                        // 5. Typesetting + live preview.
                         _section(
                           header: l10n.img_tr_set_typeset_header,
                           children: <Widget>[
@@ -378,6 +573,8 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                                 fontLabel:
                                     fontLabels[settings.fontFamily] ??
                                     l10n.img_tr_set_font_system,
+                                fontSizePolicy: settings.fontSize,
+                                horizontalPolicy: settings.horizontal,
                               ),
                             ),
                             SelectorCupertinoListTile<String>(
@@ -468,7 +665,7 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                           ],
                         ),
 
-                        // 6. Recognition & Storage.
+                        // 7. Recognition mode & Storage.
                         _section(
                           header: l10n.img_tr_set_recog_header,
                           footer: settings.recognition == RecognitionMode.cloud
@@ -509,15 +706,6 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                                   ),
                                 ),
                               ),
-                            EhCupertinoListTile(
-                              key: const ValueKey<String>('img-tr-models-row'),
-                              title: Text(l10n.img_tr_set_models),
-                              additionalInfo: Text(
-                                _modelStatusLabel(l10n, modelState),
-                              ),
-                              trailing: const CupertinoListTileChevron(),
-                              onTap: () => _openModelsPage(context, host),
-                            ),
                             EhCupertinoListTile(
                               key: const ValueKey<String>('img-tr-cache-row'),
                               title: Text(l10n.img_tr_set_cache),
@@ -619,6 +807,7 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
     final l10n = L10n.of(context);
     final config = entry.config;
     final isSystem = config.kind == TranslateSourceKind.system;
+    final isGoogle = config.kind == TranslateSourceKind.google;
     final subtitleParts = <String>[
       switch (config.cost) {
         TranslateCostTier.offline => l10n.img_tr_cost_offline,
@@ -702,7 +891,7 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                 ),
               ],
             )
-          : isSystem
+          : (isSystem || isGoogle)
           ? const CupertinoListTileChevron()
           : null,
       onTap: _editingSources
@@ -719,6 +908,15 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                 ),
               );
               await _reloadAsyncData();
+            }
+          : isGoogle
+          ? () async {
+              await Navigator.of(context).push<void>(
+                CupertinoPageRoute<void>(
+                  builder: (_) =>
+                      _GoogleSourceTestPage(host: host, to: targetLang),
+                ),
+              );
             }
           : null,
     );
@@ -740,18 +938,6 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
         TranslateAvailabilityStatus.unavailable => l10n.img_tr_pack_unsupported,
         TranslateAvailabilityStatus.needsKey => l10n.img_tr_api_key,
       };
-
-  String _modelStatusLabel(L10n l10n, ModelDownloadState state) {
-    return switch (state.phase) {
-      ModelPhase.ready => l10n.img_tr_set_models_ready,
-      ModelPhase.notDownloaded => l10n.img_tr_set_models_not_downloaded,
-      ModelPhase.downloading || ModelPhase.verifying =>
-        state.total > 0
-            ? '${((state.received / state.total) * 100).round()}%'
-            : l10n.img_tr_phase_model,
-      ModelPhase.failed => l10n.img_tr_phase_failed,
-    };
-  }
 
   String _formatBytes(int bytes) {
     if (bytes <= 0) {
@@ -806,6 +992,8 @@ class _SystemLanguagePackPage extends StatefulWidget {
 class _SystemLanguagePackPageState extends State<_SystemLanguagePackPage> {
   TranslateAvailability? _availability;
   bool _requesting = false;
+  bool _testing = false;
+  SourceTestResult? _testResult;
 
   @override
   void initState() {
@@ -828,6 +1016,29 @@ class _SystemLanguagePackPageState extends State<_SystemLanguagePackPage> {
     } finally {
       if (mounted) {
         setState(() => _requesting = false);
+      }
+    }
+  }
+
+  Future<void> _runTest() async {
+    setState(() {
+      _testing = true;
+      _testResult = null;
+    });
+    try {
+      final res = await widget.host.testSource(
+        TranslateSourceDraft(
+          kind: TranslateSourceKind.system,
+          displayName: 'System',
+          endpoint: Uri.parse('system://local'),
+        ),
+      );
+      if (mounted) {
+        setState(() => _testResult = res);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _testing = false);
       }
     }
   }
@@ -880,6 +1091,14 @@ class _SystemLanguagePackPageState extends State<_SystemLanguagePackPage> {
                       ),
                   ],
                 ),
+                _buildTestTranslateSection(
+                  context,
+                  from: widget.from,
+                  to: widget.to,
+                  testing: _testing,
+                  result: _testResult,
+                  onRun: _runTest,
+                ),
               ],
             ),
           ),
@@ -887,6 +1106,121 @@ class _SystemLanguagePackPageState extends State<_SystemLanguagePackPage> {
       ),
     );
   }
+}
+
+class _GoogleSourceTestPage extends StatefulWidget {
+  const _GoogleSourceTestPage({required this.host, required this.to});
+
+  final ImageTranslateHost host;
+  final String to;
+
+  @override
+  State<_GoogleSourceTestPage> createState() => _GoogleSourceTestPageState();
+}
+
+class _GoogleSourceTestPageState extends State<_GoogleSourceTestPage> {
+  bool _testing = false;
+  SourceTestResult? _testResult;
+
+  Future<void> _runTest() async {
+    setState(() {
+      _testing = true;
+      _testResult = null;
+    });
+    try {
+      final res = await widget.host.testSource(
+        TranslateSourceDraft(
+          kind: TranslateSourceKind.google,
+          displayName: 'Google',
+          endpoint: Uri.parse('https://translate.googleapis.com'),
+        ),
+      );
+      if (mounted) {
+        setState(() => _testResult = res);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _testing = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingScaffold(
+      title: defaultSourceDisplayName(context, 'google'),
+      child: CustomScrollView(
+        slivers: <Widget>[
+          SliverSafeArea(
+            sliver: MultiSliver(
+              children: <Widget>[
+                _buildTestTranslateSection(
+                  context,
+                  from: 'ja',
+                  to: widget.to,
+                  testing: _testing,
+                  result: _testResult,
+                  onRun: _runTest,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Widget _buildTestTranslateSection(
+  BuildContext context, {
+  required String from,
+  required String to,
+  required bool testing,
+  required SourceTestResult? result,
+  required Future<void> Function() onRun,
+}) {
+  final l10n = L10n.of(context);
+  final resultText = result == null
+      ? null
+      : result.ok
+      ? l10n.img_tr_set_test_translate_ok(result.translated ?? '')
+      : l10n.img_tr_set_test_translate_fail(
+          result.failure != null
+              ? describeTranslateFailure(result.failure!)
+              : l10n.img_tr_api_test_fail,
+        );
+  final latencyStr = result?.latency != null
+      ? ' (${result!.latency!.inMilliseconds} ms)'
+      : '';
+
+  return SliverCupertinoListSection.listInsetGrouped(
+    header: Text(l10n.img_tr_set_test_translate),
+    footer: Text('今日はいい天気ですね ($from → $to)'),
+    children: <Widget>[
+      EhCupertinoListTile(
+        key: const ValueKey<String>('img-tr-run-test-translate-btn'),
+        title: Text(
+          testing ? l10n.img_tr_api_testing : l10n.img_tr_set_test_translate,
+          style: TextStyle(color: CupertinoTheme.of(context).primaryColor),
+        ),
+        trailing: testing ? const CupertinoActivityIndicator() : null,
+        onTap: testing ? null : () => unawaited(onRun()),
+      ),
+      if (resultText != null)
+        EhCupertinoListTile(
+          key: const ValueKey<String>('img-tr-test-translate-result'),
+          title: Text(
+            '$resultText$latencyStr',
+            style: TextStyle(
+              fontSize: 13.5,
+              color: result!.ok
+                  ? CupertinoColors.systemGreen
+                  : CupertinoColors.systemRed,
+            ),
+          ),
+        ),
+    ],
+  );
 }
 
 class _TranslateModelsPage extends StatelessWidget {
@@ -911,6 +1245,7 @@ class _TranslateModelsPage extends StatelessWidget {
                 sliver: MultiSliver(
                   children: <Widget>[
                     SliverCupertinoListSection.listInsetGrouped(
+                      footer: Text(l10n.img_tr_set_models_desc),
                       children: <Widget>[
                         EhCupertinoListTile(
                           title: Text(l10n.img_tr_set_models),
@@ -919,6 +1254,8 @@ class _TranslateModelsPage extends StatelessWidget {
                                 ? l10n.img_tr_set_models_ready
                                 : isBusy
                                 ? l10n.img_tr_phase_model
+                                : state.phase == ModelPhase.failed
+                                ? l10n.img_tr_set_models_failed_badge
                                 : l10n.img_tr_set_models_not_downloaded,
                           ),
                         ),
@@ -928,7 +1265,9 @@ class _TranslateModelsPage extends StatelessWidget {
                               'img-tr-download-models-btn',
                             ),
                             title: Text(
-                              l10n.img_tr_notice_download,
+                              state.phase == ModelPhase.failed
+                                  ? l10n.img_tr_notice_retry
+                                  : l10n.img_tr_notice_download,
                               style: TextStyle(
                                 color: CupertinoTheme.of(context).primaryColor,
                               ),
@@ -952,6 +1291,24 @@ class _TranslateModelsPage extends StatelessWidget {
                               ),
                             ),
                             onTap: () => unawaited(host.deleteModels()),
+                          ),
+                      ],
+                    ),
+                    SliverCupertinoListSection.listInsetGrouped(
+                      header: Text(l10n.img_tr_set_models_details),
+                      children: <Widget>[
+                        for (final spec in ModelAssetsManager.defaultSpecs)
+                          EhCupertinoListTile(
+                            title: Text(
+                              spec.filename,
+                              style: const TextStyle(fontSize: 13.5),
+                            ),
+                            subtitle: Text(spec.license),
+                            additionalInfo: Text(
+                              spec.expectedBytes >= 1024 * 1024
+                                  ? '${(spec.expectedBytes / (1024 * 1024)).toStringAsFixed(1)} MB'
+                                  : '${(spec.expectedBytes / 1024).toStringAsFixed(0)} KB',
+                            ),
                           ),
                       ],
                     ),

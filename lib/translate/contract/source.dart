@@ -138,36 +138,86 @@ sealed class TranslateFailure implements Exception {
 }
 
 final class RateLimited extends TranslateFailure {
-  const RateLimited({this.retryAfter});
+  const RateLimited({this.retryAfter, this.reason});
   final Duration? retryAfter;
+  final String? reason;
+
+  @override
+  String toString() => reason == null || reason!.isEmpty
+      ? 'RateLimited'
+      : 'RateLimited: $reason';
 }
 
 final class SourceUnavailable extends TranslateFailure {
   const SourceUnavailable(this.reason);
   final String reason;
+
+  @override
+  String toString() => 'SourceUnavailable: $reason';
+}
+
+final class LocalRecognitionFailed extends TranslateFailure {
+  const LocalRecognitionFailed(this.reason);
+  final String reason;
+
+  @override
+  String toString() => 'LocalRecognitionFailed: $reason';
 }
 
 final class AuthFailed extends TranslateFailure {
-  const AuthFailed();
+  const AuthFailed([this.reason]);
+  final String? reason;
+
+  @override
+  String toString() =>
+      reason == null || reason!.isEmpty ? 'AuthFailed' : 'AuthFailed: $reason';
 }
 
 final class NetworkFailed extends TranslateFailure {
-  const NetworkFailed();
+  const NetworkFailed([this.reason]);
+  final String? reason;
+
+  @override
+  String toString() => reason == null || reason!.isEmpty
+      ? 'NetworkFailed'
+      : 'NetworkFailed: $reason';
 }
 
 final class LanguagePackMissing extends TranslateFailure {
   const LanguagePackMissing(this.from, this.to);
   final String from, to;
+
+  @override
+  String toString() => 'LanguagePackMissing($from -> $to)';
 }
 
 final class UnsupportedPair extends TranslateFailure {
   const UnsupportedPair(this.from, this.to);
   final String from, to;
+
+  @override
+  String toString() => 'UnsupportedPair($from -> $to)';
 }
 
 final class TranslateCancelled extends TranslateFailure {
   const TranslateCancelled();
 }
+
+/// Concise human-readable description of a [TranslateFailure] for notices and
+/// connection test feedback.
+String describeTranslateFailure(TranslateFailure failure) => switch (failure) {
+  RateLimited(:final reason) =>
+    reason != null && reason.isNotEmpty ? reason : 'HTTP 429',
+  SourceUnavailable(:final reason) => reason,
+  LocalRecognitionFailed(:final reason) => reason,
+  AuthFailed(:final reason) =>
+    reason != null && reason.isNotEmpty ? reason : 'Authentication failed',
+  NetworkFailed(:final reason) =>
+    reason != null && reason.isNotEmpty ? reason : 'Network error',
+  LanguagePackMissing(:final from, :final to) => '$from → $to',
+  UnsupportedPair(:final from, :final to) => 'Unsupported pair ($from → $to)',
+  TranslateCancelled() => 'Cancelled',
+};
 
 abstract interface class CancelToken {
   bool get isCancelled;

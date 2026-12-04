@@ -152,6 +152,12 @@ class ReaderTranslateStatusOverlay extends StatelessWidget {
     final l10n = L10n.of(context);
     if (snap.modelState.phase == ModelPhase.downloading ||
         snap.modelState.phase == ModelPhase.verifying) {
+      if (snap.modelState.total > 0) {
+        final pct = ((snap.modelState.received / snap.modelState.total) * 100)
+            .clamp(0, 100)
+            .round();
+        return '${l10n.img_tr_phase_model} $pct%';
+      }
       return l10n.img_tr_phase_model;
     }
     return switch (pageState.phase) {
@@ -225,18 +231,65 @@ class _NoticeCard extends StatelessWidget {
     late final VoidCallback onAction;
 
     switch (notice) {
-      case SuggestSwitchSource(:final suggestedSourceId):
+      case SuggestSwitchSource(
+        :final failedSourceId,
+        :final suggestedSourceId,
+        :final reason,
+      ):
         final suggested = bridge.snapshot.sources
             .where((s) => s.config.id == suggestedSourceId)
             .firstOrNull;
         final name = suggested != null
             ? resolveTranslateSourceDisplayName(context, suggested.config)
             : defaultSourceDisplayName(context, suggestedSourceId);
-        message = l10n.img_tr_notice_switch_source;
+        final failed = bridge.snapshot.sources
+            .where((s) => s.config.id == failedSourceId)
+            .firstOrNull;
+        final failedName = failed != null
+            ? resolveTranslateSourceDisplayName(context, failed.config)
+            : defaultSourceDisplayName(context, failedSourceId);
+        message = (reason != null && reason.isNotEmpty)
+            ? l10n.img_tr_notice_switch_reason(failedName, reason)
+            : l10n.img_tr_notice_switch_source;
         actionLabel = l10n.img_tr_notice_switch_action(name);
         onAction = () {
           bridge.controller.dismissNotice(notice.id);
           unawaited(bridge.controller.switchSource(suggestedSourceId));
+        };
+      case TranslateErrorNotice(
+        :final isLocalRecognition,
+        :final reason,
+        :final sourceId,
+        :final canOpenSettings,
+      ):
+        if (isLocalRecognition) {
+          message = l10n.img_tr_notice_recog_failed(reason);
+        } else {
+          final srcEntry = sourceId == null
+              ? null
+              : bridge.snapshot.sources
+                    .where((s) => s.config.id == sourceId)
+                    .firstOrNull;
+          final srcName = srcEntry != null
+              ? resolveTranslateSourceDisplayName(context, srcEntry.config)
+              : (sourceId == null
+                    ? l10n.img_tr_title
+                    : defaultSourceDisplayName(context, sourceId));
+          message = l10n.img_tr_notice_source_failed(srcName, reason);
+        }
+        actionLabel = canOpenSettings
+            ? l10n.img_tr_action_settings
+            : l10n.img_tr_notice_retry;
+        onAction = () {
+          bridge.controller.dismissNotice(notice.id);
+          if (canOpenSettings) {
+            unawaited(openImageTranslateSettings());
+          } else {
+            final currentSer = bridge.snapshot.currentSers.isNotEmpty
+                ? bridge.snapshot.currentSers.first
+                : 1;
+            unawaited(bridge.controller.retranslatePage(currentSer));
+          }
         };
       case ModelDownloadRequired(:final bytes):
         final mb = (bytes / (1024 * 1024)).toStringAsFixed(0);

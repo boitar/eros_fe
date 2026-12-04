@@ -68,9 +68,27 @@ sealed class ReaderTranslateNotice {
 }
 
 final class SuggestSwitchSource extends ReaderTranslateNotice {
-  const SuggestSwitchSource(this.failedSourceId, this.suggestedSourceId)
-    : super('suggest-switch');
+  const SuggestSwitchSource(
+    this.failedSourceId,
+    this.suggestedSourceId, {
+    this.reason,
+  }) : super('suggest-switch');
   final String failedSourceId, suggestedSourceId;
+  final String? reason;
+}
+
+final class TranslateErrorNotice extends ReaderTranslateNotice {
+  const TranslateErrorNotice({
+    required this.isLocalRecognition,
+    required this.reason,
+    this.sourceId,
+    this.canOpenSettings = false,
+  }) : super(isLocalRecognition ? 'recognition-error' : 'source-error');
+
+  final bool isLocalRecognition;
+  final String reason;
+  final String? sourceId;
+  final bool canOpenSettings;
 }
 
 final class FirstUseLongPressHint extends ReaderTranslateNotice {

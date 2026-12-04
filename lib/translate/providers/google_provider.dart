@@ -1,5 +1,8 @@
-import 'package:google_translator/translator.dart';
+import 'dart:convert';
 
+import 'package:dio/dio.dart' as dio;
+
+import '../contract/language_utils.dart';
 import '../contract/models.dart';
 import '../contract/source.dart';
 
@@ -10,12 +13,23 @@ typedef GoogleTranslateFn = Future<String> Function(
   required String to,
 });
 
-/// Built-in free online provider reusing `google_translator`.
+/// Built-in free online provider using Google Translate's `client=gtx` endpoint.
+///
+/// Uses `dio` (which automatically inherits `HttpOverrides.global` proxy
+/// settings) instead of `google_translator`'s `client=t` default, which returns
+/// HTTP 403 in production.
 ///
 /// Privacy rule: ONLY OCR text strings are sent; image bytes are never uploaded.
 class GoogleProvider implements TranslateProvider {
-  GoogleProvider({GoogleTranslateFn? translateFn})
-    : _translateFn = translateFn ?? _defaultGoogleTranslate;
+  GoogleProvider({GoogleTranslateFn? translateFn, dio.Dio? httpClient})
+    : _translateFn =
+          translateFn ??
+          ((text, {required from, required to}) => _defaultGoogleTranslate(
+            text,
+            from: from,
+            to: to,
+            httpClient: httpClient,
+          ));
 
   static const TranslateSourceConfig defaultConfig = TranslateSourceConfig(
     id: 'google',
@@ -25,7 +39,40 @@ class GoogleProvider implements TranslateProvider {
     cost: TranslateCostTier.free,
   );
 
+  static const String _endpoint =
+      'https://translate.googleapis.com/translate_a/single';
   static const String _batchDelimiter = '\n<<<EROS_SEG>>>\n';
+  static const int _getQueryUtf8Limit = 1200;
+  static const int _maxSingleChunkChars = 3500;
+
+  static final RegExp _batchSplitPattern = RegExp(
+    r'\s*(?:<{2,3}|《{2,3})\s*EROS[_\s-]*SEG\s*(?:>{2,3}|》{2,3})\s*',
+    caseSensitive: false,
+  );
+
+  static const Set<String> _supportedGoogleCodes = {
+    'auto',
+    'zh-cn',
+    'zh-tw',
+    'ja',
+    'en',
+    'ko',
+    'ru',
+    'fr',
+    'de',
+    'es',
+    'pt',
+    'it',
+    'th',
+    'vi',
+    'id',
+    'ar',
+    'hi',
+    'nl',
+    'pl',
+    'tr',
+    'uk',
+  };
 
   final GoogleTranslateFn _translateFn;
 
@@ -53,8 +100,8 @@ class GoogleProvider implements TranslateProvider {
       throw const TranslateCancelled();
     }
 
-    final fromCode = _mapGoogleCode(req.from, allowAuto: true);
-    final toCode = _mapGoogleCode(req.to, allowAuto: false);
+    final fromCode = mapGoogleCode(req.from, allowAuto: true);
+    final toCode = mapGoogleCode(req.to, allowAuto: false);
 
     // Attempt single batched request first to reduce rate-limit exposure.
     if (req.segments.length > 1) {
@@ -64,15 +111,22 @@ class GoogleProvider implements TranslateProvider {
         if (cancel?.isCancelled == true) {
           throw const TranslateCancelled();
         }
-        final parts = raw.split(RegExp(r'\s*<<<\s*EROS_SEG\s*>>>\s*'));
+        final parts = splitBatchedResponse(raw);
         if (parts.length == req.segments.length) {
           for (var i = 0; i < req.segments.length; i++) {
             yield TranslateChunk(req.segments[i].bubbleId, parts[i].trim());
           }
           return;
         }
+      } on TranslateCancelled {
+        rethrow;
       } catch (e) {
-        throw _mapFailure(e);
+        final mapped = _mapFailure(e);
+        if (mapped is RateLimited) {
+          throw mapped;
+        }
+        // For length / formatting / transient batch failures, fall back to
+        // per-segment translation before surfacing an error.
       }
     }
 
@@ -100,50 +154,200 @@ class GoogleProvider implements TranslateProvider {
   @override
   Future<double?> estimateCostCny(TranslatePageRequest req) async => 0.0;
 
+  /// Splits a batched response tolerating ASCII/fullwidth brackets and spaces.
+  static List<String> splitBatchedResponse(String raw) =>
+      raw.split(_batchSplitPattern);
+
+  /// Parses `translate.googleapis.com/translate_a/single?client=gtx&dt=t` JSON
+  /// response by concatenating every translated fragment in `jsonData[0]`.
+  static String parseGtxResponse(Object? data) {
+    final Object? decoded = data is String ? jsonDecode(data) : data;
+    if (decoded is! List || decoded.isEmpty) {
+      throw const SourceUnavailable('Google Translate returned empty response');
+    }
+    final sentences = decoded.first;
+    if (sentences is! List) {
+      throw const SourceUnavailable('Unexpected Google Translate payload');
+    }
+    final buffer = StringBuffer();
+    for (final item in sentences) {
+      if (item is List && item.isNotEmpty && item.first is String) {
+        buffer.write(item.first as String);
+      }
+    }
+    return buffer.toString();
+  }
+
   static Future<String> _defaultGoogleTranslate(
     String text, {
     required String from,
     required String to,
+    dio.Dio? httpClient,
   }) async {
-    final translator = GoogleTranslator();
-    final res = await translator.translate(text, from: from, to: to);
-    return res.text;
+    if (text.trim().isEmpty) {
+      return '';
+    }
+    final client =
+        httpClient ??
+        dio.Dio(
+          dio.BaseOptions(
+            connectTimeout: const Duration(seconds: 12),
+            receiveTimeout: const Duration(seconds: 20),
+            headers: const {
+              'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
+            },
+          ),
+        );
+
+    final chunks = _splitLongText(text, _maxSingleChunkChars);
+    final results = <String>[];
+    for (final chunk in chunks) {
+      results.add(await _requestGtxSingle(client, chunk, from: from, to: to));
+    }
+    return results.join('\n');
   }
 
-  static String _mapGoogleCode(String tag, {required bool allowAuto}) {
-    final lower = tag.trim().toLowerCase();
-    if (lower.isEmpty || lower == 'auto' || lower == 'und') {
+  static Future<String> _requestGtxSingle(
+    dio.Dio client,
+    String text, {
+    required String from,
+    required String to,
+  }) async {
+    final queryBytes = utf8.encode(text).length;
+    final dio.Response<Object?> response;
+    if (queryBytes > _getQueryUtf8Limit) {
+      response = await client.post<Object?>(
+        _endpoint,
+        queryParameters: <String, Object?>{
+          'client': 'gtx',
+          'sl': from,
+          'tl': to,
+          'dt': 't',
+        },
+        data: <String, String>{'q': text},
+        options: dio.Options(
+          contentType: dio.Headers.formUrlEncodedContentType,
+          responseType: dio.ResponseType.plain,
+        ),
+      );
+    } else {
+      response = await client.get<Object?>(
+        _endpoint,
+        queryParameters: <String, Object?>{
+          'client': 'gtx',
+          'sl': from,
+          'tl': to,
+          'dt': 't',
+          'q': text,
+        },
+        options: dio.Options(responseType: dio.ResponseType.plain),
+      );
+    }
+
+    final status = response.statusCode ?? 0;
+    if (status == 429) {
+      throw const RateLimited(
+        retryAfter: Duration(seconds: 30),
+        reason: 'HTTP 429 Too Many Requests',
+      );
+    }
+    if (status < 200 || status >= 300) {
+      throw NetworkFailed('HTTP $status');
+    }
+    return parseGtxResponse(response.data);
+  }
+
+  static List<String> _splitLongText(String text, int maxChars) {
+    if (text.length <= maxChars) {
+      return [text];
+    }
+    final chunks = <String>[];
+    final lines = text.split('\n');
+    final current = StringBuffer();
+    for (final line in lines) {
+      if (current.isNotEmpty && current.length + line.length + 1 > maxChars) {
+        chunks.add(current.toString());
+        current.clear();
+      }
+      if (line.length > maxChars) {
+        if (current.isNotEmpty) {
+          chunks.add(current.toString());
+          current.clear();
+        }
+        for (var i = 0; i < line.length; i += maxChars) {
+          final end = i + maxChars > line.length ? line.length : i + maxChars;
+          chunks.add(line.substring(i, end));
+        }
+      } else {
+        if (current.isNotEmpty) {
+          current.write('\n');
+        }
+        current.write(line);
+      }
+    }
+    if (current.isNotEmpty) {
+      chunks.add(current.toString());
+    }
+    return chunks;
+  }
+
+  /// Maps normalized or raw language metadata to Google Translate's `sl`/`tl`
+  /// code. Unknown or non-standard `from` values always map to `'auto'`.
+  static String mapGoogleCode(String tag, {required bool allowAuto}) {
+    final normalized = normalizeTranslateLanguageTag(tag);
+    if (normalized == null) {
       return allowAuto ? 'auto' : 'zh-cn';
     }
+    final lower = normalized.toLowerCase();
     if (lower == 'zh-hans' || lower == 'zh-cn' || lower == 'zh') {
       return 'zh-cn';
     }
     if (lower == 'zh-hant' || lower == 'zh-tw' || lower == 'zh-hk') {
       return 'zh-tw';
     }
-    if (lower.startsWith('ja') || lower == 'jp') {
-      return 'ja';
+    final base = lower.split('-').first;
+    if (_supportedGoogleCodes.contains(lower)) {
+      return lower;
     }
-    if (lower.startsWith('en')) {
-      return 'en';
+    if (_supportedGoogleCodes.contains(base)) {
+      return base;
     }
-    if (lower.startsWith('ko')) {
-      return 'ko';
-    }
-    return lower;
+    return allowAuto ? 'auto' : 'zh-cn';
   }
 
   static TranslateFailure _mapFailure(Object error) {
     if (error is TranslateFailure) {
       return error;
     }
-    final msg = error.toString().toLowerCase();
-    if (msg.contains('429') ||
-        msg.contains('too many requests') ||
-        msg.contains('rate limit') ||
-        msg.contains('quota')) {
-      return const RateLimited(retryAfter: Duration(seconds: 30));
+    if (error is dio.DioException) {
+      final status = error.response?.statusCode;
+      if (status == 429) {
+        return const RateLimited(
+          retryAfter: Duration(seconds: 30),
+          reason: 'HTTP 429 Too Many Requests',
+        );
+      }
+      if (status != null) {
+        final statusMsg = error.response?.statusMessage;
+        final detail = (statusMsg != null && statusMsg.isNotEmpty)
+            ? 'HTTP $status $statusMsg'
+            : 'HTTP $status';
+        return NetworkFailed(detail);
+      }
+      final detail = error.message ?? error.type.name;
+      return NetworkFailed(detail);
     }
-    return const NetworkFailed();
+    final rawMsg = error.toString();
+    final lower = rawMsg.toLowerCase();
+    if (lower.contains('429') ||
+        lower.contains('too many requests') ||
+        lower.contains('rate limit') ||
+        lower.contains('quota')) {
+      return RateLimited(
+        retryAfter: const Duration(seconds: 30),
+        reason: rawMsg,
+      );
+    }
+    return NetworkFailed(rawMsg);
   }
 }

@@ -323,10 +323,13 @@ void main() {
       // Mutable OCR token sequence: initially 'こん' (4, 5), later '新' (6).
       var ocrTokenIds = <int>[4, 5];
 
-      final detSession = _FakeOrtSession((_) {
+      final detSession = _FakeOrtSession((inputs) {
+        final origSizes = inputs['orig_target_sizes']!.asInt64;
+        final w = origSizes[0].toDouble();
+        final h = origSizes[1].toDouble();
         return {
           'boxes': OrtTensor.float32(
-            Float32List.fromList([128, 128, 512, 512]),
+            Float32List.fromList([w * 0.2, h * 0.2, w * 0.8, h * 0.8]),
             const [1, 1, 4],
           ),
           'scores': OrtTensor.float32(Float32List.fromList([0.96]), const [

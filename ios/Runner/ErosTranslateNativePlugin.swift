@@ -213,8 +213,9 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
         if #available(iOS 18.0, *) {
             Task {
                 let availability = LanguageAvailability()
-                let source = Locale.Language(identifier: from)
-                let target = Locale.Language(identifier: to)
+                let supported = await availability.supportedLanguages
+                let source = Self.resolveLanguage(from, supported: supported)
+                let target = Self.resolveLanguage(to, supported: supported)
                 let status = await availability.status(from: source, to: target)
                 let statusString: String
                 switch status {
@@ -240,48 +241,57 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
     private func handleRequestLanguagePack(from: String, to: String, result: @escaping FlutterResult) {
         #if canImport(Translation)
         if #available(iOS 18.0, *) {
-            DispatchQueue.main.async {
-                guard let presenter = Self.topViewController() else {
-                    result(false)
-                    return
-                }
-                let source = Locale.Language(identifier: from)
-                let target = Locale.Language(identifier: to)
-                let config = TranslationSession.Configuration(source: source, target: target)
-
-                var completed = false
-                weak var hostingRef: UIViewController?
-
-                let finish: (Bool) -> Void = { ok in
-                    guard !completed else { return }
-                    completed = true
-                    DispatchQueue.main.async {
-                        if let vc = hostingRef {
-                            vc.willMove(toParent: nil)
-                            vc.view.removeFromSuperview()
-                            vc.removeFromParent()
-                        }
-                        result(ok)
+            Task {
+                let availability = LanguageAvailability()
+                let supported = await availability.supportedLanguages
+                let source = Self.resolveLanguage(from, supported: supported)
+                let target = Self.resolveLanguage(to, supported: supported)
+                await MainActor.run {
+                    guard let presenter = Self.topViewController() else {
+                        result(false)
+                        return
                     }
-                }
+                    let config = TranslationSession.Configuration(source: source, target: target)
 
-                let hostView = ErosTranslationTaskHostView(configuration: config) { session in
-                    do {
-                        try await session.prepareTranslation()
-                        finish(true)
-                    } catch {
+                    var completed = false
+                    weak var hostingRef: UIViewController?
+
+                    let finish: (Bool) -> Void = { ok in
+                        DispatchQueue.main.async {
+                            guard !completed else { return }
+                            completed = true
+                            if let vc = hostingRef {
+                                vc.willMove(toParent: nil)
+                                vc.view.removeFromSuperview()
+                                vc.removeFromParent()
+                            }
+                            result(ok)
+                        }
+                    }
+
+                    // Guard against .translationTask never firing in restricted containers.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 30.0) {
                         finish(false)
                     }
-                }
-                let hosting = UIHostingController(rootView: hostView)
-                hosting.view.backgroundColor = .clear
-                hosting.view.isUserInteractionEnabled = false
-                hosting.view.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
-                hostingRef = hosting
 
-                presenter.addChild(hosting)
-                presenter.view.addSubview(hosting.view)
-                hosting.didMove(toParent: presenter)
+                    let hostView = ErosTranslationTaskHostView(configuration: config) { session in
+                        do {
+                            try await session.prepareTranslation()
+                            finish(true)
+                        } catch {
+                            finish(false)
+                        }
+                    }
+                    let hosting = UIHostingController(rootView: hostView)
+                    hosting.view.backgroundColor = .clear
+                    hosting.view.isUserInteractionEnabled = false
+                    hosting.view.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+                    hostingRef = hosting
+
+                    presenter.addChild(hosting)
+                    presenter.view.addSubview(hosting.view)
+                    hosting.didMove(toParent: presenter)
+                }
             }
             return
         }
@@ -303,30 +313,44 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
         if #available(iOS 18.0, *) {
             Task {
                 let availability = LanguageAvailability()
-                let source = Locale.Language(identifier: from)
-                let target = Locale.Language(identifier: to)
+                let supported = await availability.supportedLanguages
+                let source = Self.resolveLanguage(from, supported: supported)
+                let target = Self.resolveLanguage(to, supported: supported)
                 let status = await availability.status(from: source, to: target)
 
                 switch status {
                 case .unsupported:
                     DispatchQueue.main.async {
-                        result(FlutterError(code: "unsupported_pair", message: "Unsupported pair", details: nil))
+                        result(FlutterError(
+                            code: "unsupported_pair",
+                            message: "Unsupported language pair: \(from) -> \(to)",
+                            details: nil
+                        ))
                     }
                     return
                 case .supported:
                     DispatchQueue.main.async {
-                        result(FlutterError(code: "language_pack_missing", message: "Language pack not installed", details: nil))
+                        result(FlutterError(
+                            code: "language_pack_missing",
+                            message: "Language pack not installed: \(from) -> \(to)",
+                            details: nil
+                        ))
                     }
                     return
                 case .installed:
                     break
                 @unknown default:
                     DispatchQueue.main.async {
-                        result(FlutterError(code: "unsupported_pair", message: "Unknown status", details: nil))
+                        result(FlutterError(
+                            code: "unsupported_pair",
+                            message: "Unknown availability status for \(from) -> \(to)",
+                            details: nil
+                        ))
                     }
                     return
                 }
 
+                var directFailureMessage: String?
                 if #available(iOS 26.0, *) {
                     do {
                         let session = TranslationSession(installedSource: source, target: target)
@@ -338,71 +362,24 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
                         DispatchQueue.main.async {
                             result(translated)
                         }
+                        return
                     } catch {
-                        DispatchQueue.main.async {
-                            result(FlutterError(
-                                code: "translate_failed",
-                                message: error.localizedDescription,
-                                details: nil
-                            ))
-                        }
+                        // In containerized environments (e.g. LiveContainer), direct
+                        // TranslationSession(installedSource:target:) may fail even when
+                        // the language pack is installed. Fall back once to SwiftUI's
+                        // .translationTask(configuration) host before surfacing the error.
+                        directFailureMessage = Self.formatError(error)
                     }
-                    return
                 }
 
-                // iOS 18.0 - 25.x: drive TranslationSession via a transparent SwiftUI host.
-                DispatchQueue.main.async {
-                    guard let presenter = Self.topViewController() else {
-                        result(FlutterError(code: "unavailable", message: "No active UIViewController", details: nil))
-                        return
-                    }
-                    let config = TranslationSession.Configuration(source: source, target: target)
-                    var completed = false
-                    weak var hostingRef: UIViewController?
-
-                    let finish: (Result<[String], Error>) -> Void = { outcome in
-                        guard !completed else { return }
-                        completed = true
-                        DispatchQueue.main.async {
-                            if let vc = hostingRef {
-                                vc.willMove(toParent: nil)
-                                vc.view.removeFromSuperview()
-                                vc.removeFromParent()
-                            }
-                            switch outcome {
-                            case .success(let list):
-                                result(list)
-                            case .failure(let error):
-                                result(FlutterError(
-                                    code: "translate_failed",
-                                    message: error.localizedDescription,
-                                    details: nil
-                                ))
-                            }
-                        }
-                    }
-
-                    let hostView = ErosTranslationTaskHostView(configuration: config) { session in
-                        do {
-                            let requests = texts.enumerated().map { idx, text in
-                                TranslationSession.Request(sourceText: text, clientIdentifier: "\(idx)")
-                            }
-                            let responses = try await session.translations(from: requests)
-                            let translated = Self.orderResponses(responses, expectedCount: texts.count, fallback: texts)
-                            finish(.success(translated))
-                        } catch {
-                            finish(.failure(error))
-                        }
-                    }
-                    let hosting = UIHostingController(rootView: hostView)
-                    hosting.view.backgroundColor = .clear
-                    hosting.view.isUserInteractionEnabled = false
-                    hosting.view.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
-                    hostingRef = hosting
-
-                    presenter.addChild(hosting)
-                    presenter.view.addSubview(hosting.view)
-                    hosting.didMove(toParent: presenter)
+                await MainActor.run {
+                    self.translateViaSwiftUIHost(
+                        source: source,
+                        target: target,
+                        texts: texts,
+                        priorError: directFailureMessage,
+                        result: result
+                    )
                 }
             }
             return
@@ -410,6 +387,124 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
         #endif
         result(FlutterError(code: "unsupported_pair", message: "iOS 18+ required", details: nil))
     }
+
+    #if canImport(Translation)
+    @available(iOS 18.0, *)
+    @MainActor
+    private func translateViaSwiftUIHost(
+        source: Locale.Language,
+        target: Locale.Language,
+        texts: [String],
+        priorError: String?,
+        result: @escaping FlutterResult
+    ) {
+        guard let presenter = Self.topViewController() else {
+            let suffix = priorError.map { " (direct: \($0))" } ?? ""
+            result(FlutterError(
+                code: "unavailable",
+                message: "No active UIViewController\(suffix)",
+                details: nil
+            ))
+            return
+        }
+        let config = TranslationSession.Configuration(source: source, target: target)
+        var completed = false
+        weak var hostingRef: UIViewController?
+
+        let finish: (Result<[String], Error>) -> Void = { outcome in
+            DispatchQueue.main.async {
+                guard !completed else { return }
+                completed = true
+                if let vc = hostingRef {
+                    vc.willMove(toParent: nil)
+                    vc.view.removeFromSuperview()
+                    vc.removeFromParent()
+                }
+                switch outcome {
+                case .success(let list):
+                    result(list)
+                case .failure(let error):
+                    let hostErr = Self.formatError(error)
+                    let fullMsg: String
+                    if let prior = priorError, !prior.isEmpty {
+                        fullMsg = "direct: \(prior); host: \(hostErr)"
+                    } else {
+                        fullMsg = hostErr
+                    }
+                    result(FlutterError(
+                        code: "translate_failed",
+                        message: fullMsg,
+                        details: nil
+                    ))
+                }
+            }
+        }
+
+        // Prevent hanging indefinitely if .translationTask never fires.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25.0) {
+            let timeoutErr = NSError(
+                domain: "ErosTranslate",
+                code: -1001,
+                userInfo: [NSLocalizedDescriptionKey: "Translation host timed out"]
+            )
+            finish(.failure(timeoutErr))
+        }
+
+        let hostView = ErosTranslationTaskHostView(configuration: config) { session in
+            do {
+                let requests = texts.enumerated().map { idx, text in
+                    TranslationSession.Request(sourceText: text, clientIdentifier: "\(idx)")
+                }
+                let responses = try await session.translations(from: requests)
+                let translated = Self.orderResponses(responses, expectedCount: texts.count, fallback: texts)
+                finish(.success(translated))
+            } catch {
+                finish(.failure(error))
+            }
+        }
+        let hosting = UIHostingController(rootView: hostView)
+        hosting.view.backgroundColor = .clear
+        hosting.view.isUserInteractionEnabled = false
+        hosting.view.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        hostingRef = hosting
+
+        presenter.addChild(hosting)
+        presenter.view.addSubview(hosting.view)
+        hosting.didMove(toParent: presenter)
+    }
+
+    @available(iOS 18.0, *)
+    private static func resolveLanguage(
+        _ identifier: String,
+        supported: [Locale.Language]
+    ) -> Locale.Language {
+        let candidate = Locale.Language(identifier: identifier)
+        let normId = identifier.lowercased().replacingOccurrences(of: "_", with: "-")
+        if let exact = supported.first(where: {
+            $0.minimalIdentifier.lowercased() == normId ||
+            $0.maximalIdentifier.lowercased() == normId
+        }) {
+            return exact
+        }
+        if let langCode = candidate.languageCode {
+            if let script = candidate.script,
+               let scriptMatch = supported.first(where: {
+                   $0.languageCode == langCode && $0.script == script
+               }) {
+                return scriptMatch
+            }
+            if let langMatch = supported.first(where: { $0.languageCode == langCode }) {
+                return langMatch
+            }
+        }
+        return candidate
+    }
+
+    private static func formatError(_ error: Error) -> String {
+        let nsErr = error as NSError
+        return "\(nsErr.domain)(\(nsErr.code)): \(nsErr.localizedDescription)"
+    }
+    #endif
 
     #if canImport(Translation)
     @available(iOS 18.0, *)

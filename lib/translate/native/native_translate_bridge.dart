@@ -5,6 +5,7 @@ import 'package:google_mlkit_translation/google_mlkit_translation.dart'
     as mlkit;
 
 import '../contract/engine_ports.dart';
+import '../contract/language_utils.dart';
 import '../contract/source.dart';
 
 /// Platform bridge implementing [NativeTranslateBridge].
@@ -73,10 +74,12 @@ class PlatformNativeTranslateBridge implements NativeTranslateBridge {
       );
     }
     if (_isApple) {
+      final normFrom = normalizeTranslateLanguageTag(from) ?? 'ja';
+      final normTo = normalizeTranslateLanguageTag(to) ?? 'zh-Hans';
       try {
         final raw = await _channel.invokeMapMethod<String, Object?>(
           'availability',
-          {'from': from, 'to': to},
+          {'from': normFrom, 'to': normTo},
         );
         if (raw == null) {
           return const TranslateAvailability(
@@ -128,10 +131,12 @@ class PlatformNativeTranslateBridge implements NativeTranslateBridge {
       return false;
     }
     if (_isApple) {
+      final normFrom = normalizeTranslateLanguageTag(from) ?? 'ja';
+      final normTo = normalizeTranslateLanguageTag(to) ?? 'zh-Hans';
       try {
         final ok = await _channel.invokeMethod<bool>('requestLanguagePack', {
-          'from': from,
-          'to': to,
+          'from': normFrom,
+          'to': normTo,
         });
         return ok ?? false;
       } on MissingPluginException {
@@ -167,10 +172,12 @@ class PlatformNativeTranslateBridge implements NativeTranslateBridge {
       throw UnsupportedPair(from, to);
     }
     if (_isApple) {
+      final normFrom = normalizeTranslateLanguageTag(from) ?? 'ja';
+      final normTo = normalizeTranslateLanguageTag(to) ?? 'zh-Hans';
       try {
         final raw = await _channel.invokeListMethod<String>('translateBatch', {
-          'from': from,
-          'to': to,
+          'from': normFrom,
+          'to': normTo,
           'texts': texts,
         });
         if (raw == null) {
@@ -181,12 +188,16 @@ class PlatformNativeTranslateBridge implements NativeTranslateBridge {
         throw const SourceUnavailable('Native translation bridge unavailable');
       } on PlatformException catch (e) {
         if (e.code == 'language_pack_missing') {
-          throw LanguagePackMissing(from, to);
+          throw LanguagePackMissing(normFrom, normTo);
         }
         if (e.code == 'unsupported_pair') {
-          throw UnsupportedPair(from, to);
+          throw UnsupportedPair(normFrom, normTo);
         }
-        throw SourceUnavailable(e.message ?? e.code);
+        final msg = e.message?.trim();
+        final detail = (msg != null && msg.isNotEmpty)
+            ? '[${e.code}] $msg'
+            : '[${e.code}]';
+        throw SourceUnavailable(detail);
       }
     }
     if (_isAndroid) {

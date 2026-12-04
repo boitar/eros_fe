@@ -238,16 +238,14 @@ class ContourTypesetter {
   }) {
     final boxWInH = safeBox.width * aspect;
     final boxH = safeBox.height;
-    final usableArea = math.max(1e-5, boxWInH * boxH * 0.72);
+    final usableArea = math.max(1e-5, boxWInH * boxH * 0.62);
     final perCharSide = math.sqrt(
       usableArea /
           math.max(1, charCount * lineSpacingRatio * glyphAdvanceRatio),
     );
-    final maxAllowed = math.min(boxWInH, boxH) * 0.75;
-    return perCharSide.clamp(
-      0.012,
-      math.max(0.012, math.min(0.06, maxAllowed)),
-    );
+    final maxAllowed = math.min(boxWInH, boxH) * 0.55;
+    final upper = math.max(0.012, math.min(0.11, maxAllowed));
+    return perCharSide.clamp(0.012, upper);
   }
 
   ({List<GlyphPlacement> glyphs, bool fitsAll}) _layoutVertical({
@@ -303,7 +301,7 @@ class ContourTypesetter {
           validColumns = false;
           break;
         }
-        final contourSpan = field.verticalSpanAt(cx, marginPx: 0.75);
+        final contourSpan = field.verticalSpanAt(cx, marginPx: 1.5);
         final top = math.max(
           safeBox.top,
           contourSpan == null ? safeBox.top : contourSpan.$1,
@@ -407,7 +405,7 @@ class ContourTypesetter {
           validRows = false;
           break;
         }
-        final contourSpan = field.horizontalSpanAt(cy, marginPx: 0.75);
+        final contourSpan = field.horizontalSpanAt(cy, marginPx: 1.5);
         final left = math.max(
           safeBox.left,
           contourSpan == null ? safeBox.left : contourSpan.$1,

@@ -1231,5 +1231,20 @@
   "img_tr_cost_offline": "オフライン · 無料",
   "img_tr_cost_free": "無料",
   "img_tr_cost_paid": "有料 API",
-  "img_tr_service_unavailable": "画像翻訳エンジンは未接続です。"
+  "img_tr_service_unavailable": "画像翻訳エンジンは未接続です。",
+  "img_tr_notice_recog_failed": "認識に失敗しました：{reason}",
+  "img_tr_notice_source_failed": "{source}に失敗しました：{reason}",
+  "img_tr_notice_switch_reason": "{source}に失敗しました：{reason}",
+  "img_tr_notice_retry": "再試行",
+  "img_tr_set_models_section_header": "認識モデル（オフライン必須・約 127 MB）",
+  "img_tr_set_models_required_badge": "未ダウンロード・必須",
+  "img_tr_set_models_failed_badge": "ダウンロード失敗",
+  "img_tr_set_models_ready_badge": "準備完了・約 127 MB",
+  "img_tr_set_models_desc": "吹き出し検出と日本語 OCR のローカルモデルです。システム翻訳や Google 翻訳を使う前にインストールが必要です。",
+  "img_tr_set_models_download_now": "今すぐダウンロード",
+  "img_tr_set_models_details": "モデルファイルとライセンス",
+  "img_tr_set_storage_header": "ストレージ",
+  "img_tr_set_test_translate": "翻訳テスト",
+  "img_tr_set_test_translate_ok": "成功：{text}",
+  "img_tr_set_test_translate_fail": "失敗：{reason}"
 }

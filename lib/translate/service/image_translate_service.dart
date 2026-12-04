@@ -340,7 +340,7 @@ class ImageTranslateService implements ImageTranslateHost {
         }
         final sw = Stopwatch()..start();
         try {
-          const sample = 'こんにちは';
+          const sample = '今日はいい天気ですね';
           final chunks = await provider
               .translatePage(
                 TranslatePageRequest(
@@ -365,9 +365,17 @@ class ImageTranslateService implements ImageTranslateHost {
           sw.stop();
           return SourceTestResult(
             ok: false,
-            sample: 'こんにちは',
+            sample: '今日はいい天気ですね',
             latency: sw.elapsed,
             failure: failure,
+          );
+        } catch (error) {
+          sw.stop();
+          return SourceTestResult(
+            ok: false,
+            sample: '今日はいい天気ですね',
+            latency: sw.elapsed,
+            failure: SourceUnavailable(error.toString()),
           );
         }
     }
@@ -408,6 +416,31 @@ class ImageTranslateService implements ImageTranslateHost {
     }
   }
 
+  /// Shared geometry for the 560x280 settings typesetting preview card so the
+  /// vector bubbles in [ImageTranslatePreviewCard] and [renderPreview] always
+  /// use identical normalized coordinates and aspect ratio.
+  static const int previewCanvasWidth = 560;
+  static const int previewCanvasHeight = 280;
+  static const Rect previewOvalBubbleRect = Rect.fromLTRB(
+    0.50,
+    0.08,
+    0.90,
+    0.84,
+  );
+  static const Rect previewOvalTextRect = Rect.fromLTRB(0.55, 0.16, 0.85, 0.76);
+  static const Rect previewNarrationRect = Rect.fromLTRB(
+    0.06,
+    0.10,
+    0.44,
+    0.44,
+  );
+  static const Rect previewNarrationTextRect = Rect.fromLTRB(
+    0.09,
+    0.14,
+    0.41,
+    0.40,
+  );
+
   @override
   Future<PreviewRender> renderPreview({
     required String fontFamily,
@@ -418,8 +451,8 @@ class ImageTranslateService implements ImageTranslateHost {
         bubbleId: 'preview-0',
         order: 0,
         kind: BubbleKind.dialogue,
-        textBox: Rect.fromLTRB(0.58, 0.12, 0.88, 0.48),
-        bubbleBox: Rect.fromLTRB(0.54, 0.08, 0.92, 0.52),
+        textBox: previewOvalTextRect,
+        bubbleBox: previewOvalBubbleRect,
         orientation: TextOrientation.vertical,
         sourceText: '今日もいい天気だね！',
         translatedText: '今天天气真不错呢！',
@@ -428,7 +461,8 @@ class ImageTranslateService implements ImageTranslateHost {
         bubbleId: 'preview-1',
         order: 1,
         kind: BubbleKind.narration,
-        textBox: Rect.fromLTRB(0.10, 0.62, 0.44, 0.86),
+        textBox: previewNarrationTextRect,
+        bubbleBox: previewNarrationRect,
         orientation: TextOrientation.horizontal,
         sourceText: '放課後の教室にて',
         translatedText: '放学后的教室里',
@@ -437,8 +471,8 @@ class ImageTranslateService implements ImageTranslateHost {
 
     final outputs = LayoutIsolateRunner.computePageLayoutSync(
       PageLayoutInput(
-        imageWidth: 800,
-        imageHeight: 1200,
+        imageWidth: previewCanvasWidth,
+        imageHeight: previewCanvasHeight,
         bubbles: sampleBubbles,
         fontSizePolicy: _settings.value.fontSize,
         horizontalPolicy: _settings.value.horizontal,

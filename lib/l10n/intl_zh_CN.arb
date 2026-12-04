@@ -1231,5 +1231,20 @@
   "img_tr_cost_offline": "离线 · 免费",
   "img_tr_cost_free": "免费",
   "img_tr_cost_paid": "自费",
-  "img_tr_service_unavailable": "图片翻译引擎尚未接入，接线完成后即可使用。"
+  "img_tr_service_unavailable": "图片翻译引擎尚未接入，接线完成后即可使用。",
+  "img_tr_notice_recog_failed": "识别失败：{reason}",
+  "img_tr_notice_source_failed": "{source}失败：{reason}",
+  "img_tr_notice_switch_reason": "{source}失败：{reason}",
+  "img_tr_notice_retry": "重试",
+  "img_tr_set_models_section_header": "识别模型（离线必装 · 约 127 MB）",
+  "img_tr_set_models_required_badge": "未下载 · 必装",
+  "img_tr_set_models_failed_badge": "下载失败",
+  "img_tr_set_models_ready_badge": "已就绪 · 约 127 MB",
+  "img_tr_set_models_desc": "本地气泡检测与日文 OCR 模型，使用本机系统翻译或谷歌翻译前必须先安装。",
+  "img_tr_set_models_download_now": "立即下载",
+  "img_tr_set_models_details": "模型文件与许可详情",
+  "img_tr_set_storage_header": "存储",
+  "img_tr_set_test_translate": "试译测试",
+  "img_tr_set_test_translate_ok": "成功：{text}",
+  "img_tr_set_test_translate_fail": "失败：{reason}"
 }

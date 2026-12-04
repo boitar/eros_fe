@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart' as dio;
@@ -182,6 +183,8 @@ class ModelAssetsManager {
   final ValueNotifier<ModelDownloadState> _state;
   Timer? _idleTimer;
   Future<void>? _activeDownload;
+  final Map<String, ({int length, int modifiedMicros, String sha256})>
+  _verifiedCache = {};
 
   ValueListenable<ModelDownloadState> get state => _state;
 
@@ -200,18 +203,36 @@ class ModelAssetsManager {
   }
 
   /// Resolves [assetId] and verifies its on-disk SHA-256 checksum before load.
+  ///
+  /// Caches verified `(path, length, modified, sha256)` tuples in-process to
+  /// avoid re-hashing ~127 MB on the UI isolate on every reload while keeping
+  /// fail-closed integrity guarantees whenever a file changes on disk.
   Future<String> verifiedFilePathFor(String assetId) async {
     final spec = _specFor(assetId);
     _assertChecksumConfigured(spec);
     final path = p.join(modelsDir, spec.filename);
     final file = File(path);
     if (!file.existsSync() || file.lengthSync() == 0) {
+      _verifiedCache.remove(path);
       throw SourceUnavailable('Model asset ${spec.id} is not downloaded');
     }
     if (!allowUnverifiedForTest) {
-      final valid = await verifySha256(file, spec.sha256);
-      if (!valid) {
-        throw StateError('SHA-256 verification failed for ${spec.id}');
+      final stat = await file.stat();
+      final cached = _verifiedCache[path];
+      if (cached == null ||
+          cached.length != stat.size ||
+          cached.modifiedMicros != stat.modified.microsecondsSinceEpoch ||
+          cached.sha256 != spec.sha256) {
+        final valid = await verifySha256(file, spec.sha256);
+        if (!valid) {
+          _verifiedCache.remove(path);
+          throw StateError('SHA-256 verification failed for ${spec.id}');
+        }
+        _verifiedCache[path] = (
+          length: stat.size,
+          modifiedMicros: stat.modified.microsecondsSinceEpoch,
+          sha256: spec.sha256,
+        );
       }
     }
     return path;
@@ -376,6 +397,14 @@ class ModelAssetsManager {
         }
 
         await partFile.rename(targetPath);
+        if (!allowUnverifiedForTest) {
+          final stat = await File(targetPath).stat();
+          _verifiedCache[targetPath] = (
+            length: stat.size,
+            modifiedMicros: stat.modified.microsecondsSinceEpoch,
+            sha256: spec.sha256,
+          );
+        }
         completedBytes += spec.expectedBytes;
       }
 
@@ -396,6 +425,7 @@ class ModelAssetsManager {
 
   Future<void> deleteAll() async {
     await unloadLoadedModels();
+    _verifiedCache.clear();
     final dir = Directory(modelsDir);
     if (dir.existsSync()) {
       await dir.delete(recursive: true);
@@ -406,6 +436,7 @@ class ModelAssetsManager {
   Future<void> dispose() async {
     _idleTimer?.cancel();
     _idleTimer = null;
+    _verifiedCache.clear();
     _state.dispose();
   }
 
@@ -413,8 +444,12 @@ class ModelAssetsManager {
     if (!file.existsSync() || !isValidSha256(expectedHex)) {
       return false;
     }
-    final digest = await sha256.bind(file.openRead()).first;
-    return digest.toString().toLowerCase() == expectedHex;
+    final path = file.path;
+    final digestHex = await Isolate.run<String>(() async {
+      final digest = await sha256.bind(File(path).openRead()).first;
+      return digest.toString().toLowerCase();
+    });
+    return digestHex == expectedHex;
   }
 
   static Future<void> _defaultDioDownloader({
