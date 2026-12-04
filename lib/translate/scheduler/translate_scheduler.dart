@@ -395,6 +395,17 @@ class TranslateScheduler {
     return handle.future;
   }
 
+  /// Returns `true` when [layer] is still the active detection generation in
+  /// [repository] (or carries no persisted generation guard `<= 0`).
+  Future<bool> _isLayerGenerationCurrent(TranslationLayer layer) async {
+    if (layer.detectionGeneration <= 0) {
+      return true;
+    }
+    final latest = await repository.getLayer(layer.imageKey);
+    return latest != null &&
+        latest.detectionGeneration == layer.detectionGeneration;
+  }
+
   /// Runs contour layout & PNG patch generation on the `render` lane.
   ///
   /// Returns `committed == false` if the layer's `detectionGeneration` was
@@ -413,7 +424,12 @@ class TranslateScheduler {
   }) async {
     final visibleBubbles = visibleBubblesFor(layer, settings.freeText);
     if (visibleBubbles.isEmpty) {
-      return (layer: layer, renders: const <BubbleRender>[], committed: true);
+      final isCurrent = await _isLayerGenerationCurrent(layer);
+      return (
+        layer: layer,
+        renders: const <BubbleRender>[],
+        committed: isCurrent,
+      );
     }
 
     final handle = lanes.render
@@ -487,10 +503,11 @@ class TranslateScheduler {
             }
 
             if (resolvedById.isEmpty) {
+              final isCurrent = await _isLayerGenerationCurrent(layer);
               return (
                 layer: layer,
                 renders: const <BubbleRender>[],
-                committed: true,
+                committed: isCurrent,
               );
             }
 
@@ -593,16 +610,12 @@ class TranslateScheduler {
             }
 
             if (missIds.isEmpty) {
-              if (layer.detectionGeneration > 0) {
-                final latest = await repository.getLayer(layer.imageKey);
-                if (latest == null ||
-                    latest.detectionGeneration != layer.detectionGeneration) {
-                  return (
-                    layer: layer,
-                    renders: const <BubbleRender>[],
-                    committed: false,
-                  );
-                }
+              if (!await _isLayerGenerationCurrent(layer)) {
+                return (
+                  layer: layer,
+                  renders: const <BubbleRender>[],
+                  committed: false,
+                );
               }
               return (
                 layer: layer,
@@ -681,10 +694,11 @@ class TranslateScheduler {
             }
 
             if (inputs.isEmpty) {
+              final isCurrent = await _isLayerGenerationCurrent(layer);
               return (
                 layer: layer,
                 renders: const <BubbleRender>[],
-                committed: true,
+                committed: isCurrent,
               );
             }
 
@@ -1080,16 +1094,12 @@ class TranslateScheduler {
                   committed: false,
                 );
               }
-            } else if (layer.detectionGeneration > 0) {
-              final latest = await repository.getLayer(layer.imageKey);
-              if (latest == null ||
-                  latest.detectionGeneration != layer.detectionGeneration) {
-                return (
-                  layer: finalLayer,
-                  renders: const <BubbleRender>[],
-                  committed: false,
-                );
-              }
+            } else if (!await _isLayerGenerationCurrent(layer)) {
+              return (
+                layer: finalLayer,
+                renders: const <BubbleRender>[],
+                committed: false,
+              );
             }
 
             final visibleAfter = visibleBubblesFor(

@@ -3445,6 +3445,350 @@ void main() {
       );
     });
   });
+
+  group('13. Codex R3 final Important fixes (empty exits & path lock)', () {
+    test('R3 Important #1: renderLayer empty exits (visibleBubbles & resolvedById) enforce detectionGeneration', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r3_empty_gen_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore(tempDir.path);
+      final lanes = TranslateLanePool();
+      addTearDown(lanes.dispose);
+      final scheduler = TranslateScheduler(
+        lanes: lanes,
+        detector: _StaticDetector(const []),
+        ocr: _StaticOcr(const {}),
+        repository: repo,
+        patchStore: patchStore,
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      // 1. visibleBubbles.isEmpty path (free-text bubble hidden by FreeTextPolicy.off).
+      final gen1EmptyVis = await repo.commitDetectedLayer(
+        TranslationLayer(
+          imageKey: 'r3-empty-vis',
+          gid: '250',
+          ser: 1,
+          imageWidth: 800,
+          imageHeight: 1200,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.narration,
+              textBox: Rect.fromLTRB(0.1, 0.1, 0.3, 0.3),
+              orientation: TextOrientation.vertical,
+              sourceText: '框外字',
+              isFreeText: true,
+            ),
+          ],
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+      const offSettings = ImageTranslateSettings(freeText: FreeTextPolicy.off);
+      final currentVis = await scheduler.renderLayer(
+        layer: gen1EmptyVis,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: offSettings,
+        priority: 0,
+        tag: 'vis-current',
+      );
+      expect(currentVis.committed, isTrue);
+      expect(currentVis.renders, isEmpty);
+
+      // Supersede with gen2 -> rendering stale gen1 empty-visible snapshot must return committed == false.
+      await repo.commitDetectedLayer(
+        gen1EmptyVis.copyWith(
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: Rect.fromLTRB(0.2, 0.2, 0.4, 0.4),
+              orientation: TextOrientation.vertical,
+              sourceText: '新对白',
+            ),
+          ],
+        ),
+      );
+      final staleVisAfterGen2 = await scheduler.renderLayer(
+        layer: gen1EmptyVis,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: offSettings,
+        priority: 0,
+        tag: 'vis-gen2',
+      );
+      expect(staleVisAfterGen2.committed, isFalse);
+
+      // Clear gallery -> rendering stale snapshot must also return committed == false.
+      await repo.deleteGallery('250');
+      final staleVisAfterClear = await scheduler.renderLayer(
+        layer: gen1EmptyVis,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: offSettings,
+        priority: 0,
+        tag: 'vis-clear',
+      );
+      expect(staleVisAfterClear.committed, isFalse);
+
+      // 2. resolvedById.isEmpty path (visible dialogue bubble, no translation for resultKey).
+      final gen1EmptyRes = await repo.commitDetectedLayer(
+        TranslationLayer(
+          imageKey: 'r3-empty-res',
+          gid: '250',
+          ser: 2,
+          imageWidth: 800,
+          imageHeight: 1200,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: Rect.fromLTRB(0.1, 0.1, 0.3, 0.3),
+              orientation: TextOrientation.vertical,
+              sourceText: '未翻译气泡',
+            ),
+          ],
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+      final currentRes = await scheduler.renderLayer(
+        layer: gen1EmptyRes,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: const ImageTranslateSettings(),
+        priority: 0,
+        tag: 'res-current',
+      );
+      expect(currentRes.committed, isTrue);
+      expect(currentRes.renders, isEmpty);
+
+      // Supersede with gen2 -> rendering stale gen1 must return committed == false.
+      await repo.commitDetectedLayer(gen1EmptyRes);
+      final staleResAfterGen2 = await scheduler.renderLayer(
+        layer: gen1EmptyRes,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: const ImageTranslateSettings(),
+        priority: 0,
+        tag: 'res-gen2',
+      );
+      expect(staleResAfterGen2.committed, isFalse);
+
+      // Clear gallery -> rendering stale gen1 must return committed == false.
+      await repo.deleteGallery('250');
+      final staleResAfterClear = await scheduler.renderLayer(
+        layer: gen1EmptyRes,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: const ImageTranslateSettings(),
+        priority: 0,
+        tag: 'res-clear',
+      );
+      expect(staleResAfterClear.committed, isFalse);
+    });
+
+    test('R3 Important #2a: PatchStore per-path lock serializes interleaved deletePatchFileIfMatches & savePatch without deleting valid bytes', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r3_path_lock_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final patchStore = PatchStore(tempDir.path);
+      final corruptBytes = Uint8List.fromList([0x00, 0x11, 0x22, 0x33, 0x44]);
+      final validBytes = Uint8List.fromList([
+        0x89,
+        0x50,
+        0x4E,
+        0x47,
+        0x0D,
+        0x0A,
+        0x1A,
+        0x0A,
+        0x99,
+        0xAA,
+      ]);
+
+      // Stress 20 rounds of interleaved compare-delete vs atomic savePatch on
+      // the exact same path, alternating launch order. In every single round
+      // the newly written validBytes MUST survive intact on disk.
+      for (var round = 0; round < 20; round++) {
+        final path = await patchStore.savePatch(
+          gid: '250',
+          imageKey: 'lock-img-$round',
+          bubbleId: 'b0',
+          pngBytes: corruptBytes,
+          detectionGeneration: 100 + round,
+        );
+        if (round.isEven) {
+          final delFut = patchStore.deletePatchFileIfMatches(
+            path,
+            corruptBytes,
+          );
+          final saveFut = patchStore.savePatch(
+            gid: '250',
+            imageKey: 'lock-img-$round',
+            bubbleId: 'b0',
+            pngBytes: validBytes,
+            detectionGeneration: 100 + round,
+          );
+          await Future.wait([delFut, saveFut]);
+        } else {
+          final saveFut = patchStore.savePatch(
+            gid: '250',
+            imageKey: 'lock-img-$round',
+            bubbleId: 'b0',
+            pngBytes: validBytes,
+            detectionGeneration: 100 + round,
+          );
+          final delFut = patchStore.deletePatchFileIfMatches(
+            path,
+            corruptBytes,
+          );
+          final results = await Future.wait([saveFut, delFut]);
+          expect(
+            results[1],
+            isFalse,
+            reason: 'deletePatchFileIfMatches queued after savePatch(validBytes) must see mismatch and skip delete',
+          );
+        }
+        expect(await patchStore.patchExistsOnDisk(path), isTrue);
+        expect(await patchStore.readPatchBytes(path), equals(validBytes));
+      }
+    });
+
+    test('R3 Important #2b: failed corrupt decode after disk replacement does NOT evict cached valid image or abort concurrent new load', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r3_load_tok_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final patchStore = PatchStore(tempDir.path);
+      final corruptBytes = Uint8List.fromList([0xBA, 0xAD, 0xF0, 0x0D]);
+      final validImg = img.Image(width: 4, height: 4, numChannels: 4);
+      img.fill(validImg, color: img.ColorRgba8(40, 80, 120, 255));
+      final validPng = Uint8List.fromList(img.encodePng(validImg));
+
+      Future<ui.Image> makeUiImage() {
+        final c = Completer<ui.Image>();
+        ui.decodeImageFromPixels(
+          Uint8List(4),
+          1,
+          1,
+          ui.PixelFormat.rgba8888,
+          c.complete,
+        );
+        return c.future;
+      }
+
+      // Case A: Old corrupt decode fails AFTER disk is atomically replaced
+      // (WITHOUT calling invalidate) and a concurrent new load ALREADY
+      // completed and cached the valid image -> must NOT evict/dispose it.
+      final pathA = await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'tok-cached',
+        bubbleId: 'b0',
+        pngBytes: corruptBytes,
+        detectionGeneration: 5,
+      );
+      final corruptGateA = Completer<void>();
+      final cacheA = PatchImageLruCache(
+        store: patchStore,
+        decoder: (bytes) async {
+          if (bytes.length == corruptBytes.length) {
+            await corruptGateA.future;
+            return null;
+          }
+          return makeUiImage();
+        },
+      );
+      addTearDown(cacheA.dispose);
+
+      final oldLoadA = cacheA.getOrLoad(1, pathA);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'tok-cached',
+        bubbleId: 'b0',
+        pngBytes: validPng,
+        detectionGeneration: 5,
+      );
+      // No invalidate() call! New load reads validPng and caches it.
+      final freshA = await cacheA.getOrLoad(1, pathA);
+      expect(freshA, isNotNull);
+      expect(cacheA.length, equals(1));
+
+      // Release old corrupt decode -> deletePatchFileIfMatches returns false
+      // -> must NOT call invalidate() or evict freshA!
+      corruptGateA.complete();
+      expect(await oldLoadA, isNull);
+      expect(cacheA.length, equals(1));
+      final stillCached = await cacheA.getOrLoad(1, pathA);
+      expect(identical(stillCached, freshA), isTrue);
+
+      // Case B: Old corrupt decode fails while a concurrent valid load is
+      // STILL IN FLIGHT -> old failure must NOT invalidate/abort the newer
+      // in-flight load!
+      final pathB = await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'tok-inflight',
+        bubbleId: 'b0',
+        pngBytes: corruptBytes,
+        detectionGeneration: 5,
+      );
+      final corruptGateB = Completer<void>();
+      final validGateB = Completer<void>();
+      final cacheB = PatchImageLruCache(
+        store: patchStore,
+        decoder: (bytes) async {
+          if (bytes.length == corruptBytes.length) {
+            await corruptGateB.future;
+            return null;
+          }
+          await validGateB.future;
+          return makeUiImage();
+        },
+      );
+      addTearDown(cacheB.dispose);
+
+      final oldLoadB = cacheB.getOrLoad(1, pathB);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'tok-inflight',
+        bubbleId: 'b0',
+        pngBytes: validPng,
+        detectionGeneration: 5,
+      );
+      final newLoadB = cacheB.getOrLoad(1, pathB);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      // Old corrupt decode finishes first while newLoadB is still decoding.
+      corruptGateB.complete();
+      expect(await oldLoadB, isNull);
+
+      // Now newLoadB completes and MUST succeed and populate cacheB!
+      validGateB.complete();
+      final freshB = await newLoadB;
+      expect(
+        freshB,
+        isNotNull,
+        reason: 'Old corrupt decode failure must not invalidate an active newer load',
+      );
+      expect(cacheB.length, equals(1));
+    });
+  });
 }
 
 class _CountingLayoutRunner extends LayoutIsolateRunner {

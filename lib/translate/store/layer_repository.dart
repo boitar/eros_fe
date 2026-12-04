@@ -803,7 +803,8 @@ migrateManualPinsWithFallback(
   final oldCount = oldBubbles.length;
   final newCount = nextBubbles.length;
 
-  // O(M + N) single-pass tracking of (bestIdx, bestIou, secondIou) per row/col.
+  // O(M * N) time, O(M + N) auxiliary space tracking of (bestIdx, bestIou,
+  // secondIou) per row/col.
   final oldBestIdx = Int32List(oldCount)..fillRange(0, oldCount, -1);
   final oldBestIou = Float64List(oldCount);
   final oldSecondIou = Float64List(oldCount);
