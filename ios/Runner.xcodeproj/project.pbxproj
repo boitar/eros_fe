@@ -224,6 +224,7 @@
 				3B06AD1E1E4923F5004D2608 /* Thin Binary */,
 				BA0498CA2553F1EA008DE488 /* Embed App Extensions */,
 				DD3B3EBCA8C60D8AE3DF5046 /* [CP] Copy Pods Resources */,
+				85906ACD5D1B5884530B9A79 /* [CP] Embed Pods Frameworks */,
 			);
 			buildRules = (
 			);
@@ -324,6 +325,23 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "if [ \"$CONFIGURATION\" = \"Debug-SimulatorUI\" ]; then\n  /bin/sh \"$SRCROOT/Runner/filter_simulator_plugin_registrant.sh\" \"$SRCROOT/Runner/GeneratedPluginRegistrant.m\"\nfi\n";
+		};
+		85906ACD5D1B5884530B9A79 /* [CP] Embed Pods Frameworks */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-Runner/Pods-Runner-frameworks-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Embed Pods Frameworks";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-Runner/Pods-Runner-frameworks-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-Runner/Pods-Runner-frameworks.sh\"\n";
+			showEnvVarsInLog = 0;
 		};
 		9740EEB61CF901F6004384FC /* Run Script */ = {
 			isa = PBXShellScriptBuildPhase;

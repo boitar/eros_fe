@@ -69,7 +69,11 @@ Future<void> main() async {
   await initializeOfflineGridTags();
   await initializeOfflineGlass();
   getinit();
-  await registerImageTranslate();
+  try {
+    await registerImageTranslate();
+  } catch (e, stack) {
+    logger.e('registerImageTranslate failed', error: e, stackTrace: stack);
+  }
   await probeOfflineHaptics();
   await Global.proxyInit();
 

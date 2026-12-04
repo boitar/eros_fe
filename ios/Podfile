@@ -34,7 +34,7 @@ flutter_ios_podfile_setup
 # pod 'GoogleMLKit/LanguageID'
 
 target 'Runner' do
-  use_frameworks! :linkage => :static
+  use_frameworks!
   use_modular_headers!
 
   # Use verified GitHub mirrors for ORT 1.28.0 pods while download.onnxruntime.ai is offline.
@@ -42,6 +42,20 @@ target 'Runner' do
   pod 'onnxruntime-objc', :podspec => 'Runner/Podspecs/onnxruntime-objc.podspec'
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+end
+
+# Keep global dynamic frameworks (required for FFI plugins such as isar_community_flutter_libs
+# and blurhash_ffi whose symbols/frameworks are loaded dynamically at runtime) while building
+# only the ONNX Runtime pods as static frameworks to satisfy onnxruntime-c's static xcframework.
+pre_install do |installer|
+  static_pods = %w[flutter_onnxruntime onnxruntime-c onnxruntime-objc]
+  installer.pod_targets.each do |pod|
+    if static_pods.include?(pod.name)
+      def pod.build_type
+        Pod::BuildType.static_framework
+      end
+    end
+  end
 end
 
 post_install do |installer|
