@@ -17,6 +17,64 @@ typedef ImageKey = String;
 typedef ResultKey = String;
 
 @immutable
+class CachedBubbleLayout {
+  const CachedBubbleLayout({
+    required this.resultKey,
+    required this.version,
+    required this.text,
+    required this.fontSizePolicy,
+    required this.horizontalPolicy,
+    required this.glyphs,
+    this.overflowFallback = false,
+  });
+
+  factory CachedBubbleLayout.fromJson(Map<String, Object?> json) =>
+      CachedBubbleLayout(
+        resultKey: json['resultKey'] as String,
+        version: json['version'] as int,
+        text: json['text'] as String,
+        fontSizePolicy: json['fontSizePolicy'] as String,
+        horizontalPolicy: json['horizontalPolicy'] as String,
+        glyphs: (json['glyphs'] as List<Object?>)
+            .cast<Map<String, Object?>>()
+            .map(GlyphPlacement.fromJson)
+            .toList(growable: false),
+        overflowFallback: json['overflowFallback'] as bool? ?? false,
+      );
+
+  final ResultKey resultKey;
+  final int version;
+  final String text;
+  final String fontSizePolicy;
+  final String horizontalPolicy;
+  final List<GlyphPlacement> glyphs;
+  final bool overflowFallback;
+
+  bool matches({
+    required ResultKey resultKey,
+    required int version,
+    required String text,
+    required String fontSizePolicy,
+    required String horizontalPolicy,
+  }) =>
+      this.resultKey == resultKey &&
+      this.version == version &&
+      this.text == text &&
+      this.fontSizePolicy == fontSizePolicy &&
+      this.horizontalPolicy == horizontalPolicy;
+
+  Map<String, Object?> toJson() => {
+    'resultKey': resultKey,
+    'version': version,
+    'text': text,
+    'fontSizePolicy': fontSizePolicy,
+    'horizontalPolicy': horizontalPolicy,
+    'glyphs': [for (final g in glyphs) g.toJson()],
+    if (overflowFallback) 'overflowFallback': overflowFallback,
+  };
+}
+
+@immutable
 class TranslationBubble {
   const TranslationBubble({
     required this.id,
@@ -27,6 +85,7 @@ class TranslationBubble {
     required this.orientation,
     required this.sourceText,
     this.ocrRevision = 0,
+    this.hasAnalyzedMetrics = false,
     this.inkArgb,
     this.outlineArgb,
     this.outlineWidthNorm,
@@ -39,6 +98,7 @@ class TranslationBubble {
     this.isLikelySfx = false,
     this.patchFile,
     this.patchRect,
+    this.cachedLayout,
   });
 
   factory TranslationBubble.fromJson(Map<String, Object?> json) =>
@@ -55,6 +115,7 @@ class TranslationBubble {
         ),
         sourceText: json['sourceText'] as String,
         ocrRevision: json['ocrRevision'] as int? ?? 0,
+        hasAnalyzedMetrics: json['hasAnalyzedMetrics'] as bool? ?? false,
         inkArgb: json['inkArgb'] as int?,
         outlineArgb: json['outlineArgb'] as int?,
         outlineWidthNorm: (json['outlineWidthNorm'] as num?)?.toDouble(),
@@ -69,6 +130,11 @@ class TranslationBubble {
         patchRect: json['patchRect'] == null
             ? null
             : _readRect(json['patchRect'] as Map<String, Object?>),
+        cachedLayout: json['cachedLayout'] == null
+            ? null
+            : CachedBubbleLayout.fromJson(
+                json['cachedLayout'] as Map<String, Object?>,
+              ),
       );
 
   final String id;
@@ -81,6 +147,11 @@ class TranslationBubble {
   final TextOrientation orientation;
   final String sourceText;
   final int ocrRevision;
+
+  /// True once real source-pixel visual metrics (`inkArgb`, `outlineArgb`,
+  /// `backdropArgb`, `sourceEmNorm`, etc.) have been analyzed, allowing
+  /// warm-cache merges to distinguish "analyzed as null" from "not yet analyzed".
+  final bool hasAnalyzedMetrics;
   final int? inkArgb;
   final int? outlineArgb;
   final double? outlineWidthNorm;
@@ -96,6 +167,10 @@ class TranslationBubble {
   final String? patchFile;
   final Rect? patchRect;
 
+  /// Compact cached glyph layout produced from the real contour during cold
+  /// render so warm re-opens match cold rendering 100% without contour drift.
+  final CachedBubbleLayout? cachedLayout;
+
   Map<String, Object?> toJson() => {
     'id': id,
     'order': order,
@@ -105,6 +180,7 @@ class TranslationBubble {
     'orientation': orientation.name,
     'sourceText': sourceText,
     'ocrRevision': ocrRevision,
+    if (hasAnalyzedMetrics) 'hasAnalyzedMetrics': hasAnalyzedMetrics,
     'inkArgb': inkArgb,
     if (outlineArgb != null) 'outlineArgb': outlineArgb,
     if (outlineWidthNorm != null) 'outlineWidthNorm': outlineWidthNorm,
@@ -117,6 +193,7 @@ class TranslationBubble {
     if (isLikelySfx) 'isLikelySfx': isLikelySfx,
     'patchFile': patchFile,
     'patchRect': patchRect == null ? null : _rectJson(patchRect!),
+    if (cachedLayout != null) 'cachedLayout': cachedLayout!.toJson(),
   };
 }
 
@@ -242,6 +319,7 @@ class TranslationLayer {
     required this.updatedAt,
     this.pipelineVersion = 1,
     this.freeTextPolicy,
+    this.detectionGeneration = 0,
   });
 
   factory TranslationLayer.fromJson(Map<String, Object?> json) =>
@@ -271,6 +349,7 @@ class TranslationLayer {
         updatedAt: DateTime.parse(json['updatedAt'] as String),
         pipelineVersion: json['pipelineVersion'] as int? ?? 1,
         freeTextPolicy: json['freeTextPolicy'] as String?,
+        detectionGeneration: json['detectionGeneration'] as int? ?? 0,
       );
 
   /// Current v3 pipeline version (ink-projection orientation, true color +
@@ -290,6 +369,11 @@ class TranslationLayer {
   final DateTime updatedAt;
   final int pipelineVersion;
   final String? freeTextPolicy;
+
+  /// Monotonically incremented on every fresh detection / pipeline upgrade so
+  /// stale in-flight translations, renders, and cached patch files targeting
+  /// previous `b$i` IDs are atomically rejected.
+  final int detectionGeneration;
 
   /// 决议顺序：pin.editedText > pin(resultKey,version) > results[resultKey].current > null
   ///
@@ -356,6 +440,7 @@ class TranslationLayer {
     DateTime? updatedAt,
     int? pipelineVersion,
     String? freeTextPolicy,
+    int? detectionGeneration,
   }) => TranslationLayer(
     imageKey: imageKey ?? this.imageKey,
     gid: gid ?? this.gid,
@@ -371,6 +456,7 @@ class TranslationLayer {
     updatedAt: updatedAt ?? this.updatedAt,
     pipelineVersion: pipelineVersion ?? this.pipelineVersion,
     freeTextPolicy: freeTextPolicy ?? this.freeTextPolicy,
+    detectionGeneration: detectionGeneration ?? this.detectionGeneration,
   );
 
   Map<String, Object?> toJson() => {
@@ -388,6 +474,7 @@ class TranslationLayer {
     'updatedAt': updatedAt.toUtc().toIso8601String(),
     'pipelineVersion': pipelineVersion,
     if (freeTextPolicy != null) 'freeTextPolicy': freeTextPolicy,
+    if (detectionGeneration != 0) 'detectionGeneration': detectionGeneration,
   };
 }
 
@@ -433,6 +520,16 @@ class GlyphPlacement {
     this.isTcy = false,
     this.fontWeight = 500,
   });
+
+  factory GlyphPlacement.fromJson(Map<String, Object?> json) => GlyphPlacement(
+    json['c'] as String,
+    Offset((json['x'] as num).toDouble(), (json['y'] as num).toDouble()),
+    (json['s'] as num).toDouble(),
+    rotate90: json['r'] as bool? ?? false,
+    isTcy: json['t'] as bool? ?? false,
+    fontWeight: json['w'] as int? ?? 500,
+  );
+
   final String char;
   final Offset center;
   final double fontSize;
@@ -443,6 +540,16 @@ class GlyphPlacement {
 
   /// CSS-style numeric font weight (`400`..`700`, default `500`).
   final int fontWeight;
+
+  Map<String, Object?> toJson() => {
+    'c': char,
+    'x': center.dx,
+    'y': center.dy,
+    's': fontSize,
+    if (rotate90) 'r': true,
+    if (isTcy) 't': true,
+    if (fontWeight != 500) 'w': fontWeight,
+  };
 }
 
 @immutable

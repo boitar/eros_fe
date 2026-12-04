@@ -238,18 +238,21 @@ class ContourTypesetter {
           field: field,
           aspect: aspect,
         );
-    final minFontSize = math.max(0.008, baseFontSize * minScale);
+    final minNormalFontSize = math.max(0.008, baseFontSize * minScale);
+    final deepMinFontSize = math.max(0.0045, baseFontSize * 0.22);
 
-    List<GlyphPlacement>? lastAttempt;
-    var lastFontSize = minFontSize;
-
-    // Smoothly step down from 100% to 60% (`em *= 0.95`, app.js:224).
+    // Phase 1: smooth step down from 100% to 60% (`em *= 0.95`, app.js:224).
+    // Phase 2 (zero-drop guarantee): if long translated text still does not
+    // fit at 60%, continue shrinking smoothly down to `deepMinFontSize` so
+    // every single translated cell stays inside the contour without dropping
+    // a single character.
     var em = baseFontSize;
-    for (var step = 0; step < 14; step++) {
-      final fontSize = math.max(0.008, em);
+    for (var step = 0; step < 36; step++) {
+      final fontSize = math.max(deepMinFontSize, em);
       final attempt = orientation == TextOrientation.vertical
           ? _layoutVerticalContour(
               segments: segments,
+              totalCells: totalCells,
               safeBox: safeBox,
               field: field,
               fontSize: fontSize,
@@ -258,18 +261,15 @@ class ContourTypesetter {
             )
           : _layoutHorizontalContour(
               segments: segments,
+              totalCells: totalCells,
               safeBox: safeBox,
               field: field,
               fontSize: fontSize,
               aspect: aspect,
               fontWeight: fontWeight,
             );
-      if (attempt.glyphs.isNotEmpty) {
-        lastAttempt = attempt.glyphs;
-        lastFontSize = fontSize;
-      }
       if (attempt.fitsAll &&
-          attempt.glyphs.isNotEmpty &&
+          attempt.glyphs.length == totalCells &&
           _allGlyphsInBounds(
             attempt.glyphs,
             safeBox: safeBox,
@@ -279,26 +279,29 @@ class ContourTypesetter {
         return (
           glyphs: attempt.glyphs,
           usedFontSize: fontSize,
-          overflowFallback: false,
+          overflowFallback: fontSize < minNormalFontSize - 1e-6,
         );
       }
-      if (em <= minFontSize + 1e-6) {
+      if (em <= deepMinFontSize + 1e-6) {
         break;
       }
-      em = math.max(minFontSize, em * 0.95);
+      final factor = em > minNormalFontSize ? 0.95 : 0.90;
+      em = math.max(deepMinFontSize, em * factor);
     }
 
-    // Even at 60% minimum scale, guarantee 0 out-of-bounds glyphs by clipping
-    // strictly inside safeBox + contour and marking overflowFallback = true.
-    final fallback = _clipToBounds(
-      lastAttempt ?? const [],
+    // Phase 3: guaranteed complete-fit grid inside safeBox. NEVER delete or
+    // truncate any translated character (`glyphs.length == totalCells`).
+    final complete = _layoutGuaranteedCompleteGrid(
+      segments: segments,
+      orientation: orientation,
       safeBox: safeBox,
-      field: field,
+      startFontSize: deepMinFontSize,
       aspect: aspect,
+      fontWeight: fontWeight,
     );
     return (
-      glyphs: fallback,
-      usedFontSize: lastFontSize.clamp(0.008, minFontSize),
+      glyphs: complete.glyphs,
+      usedFontSize: complete.usedFontSize,
       overflowFallback: true,
     );
   }
@@ -580,6 +583,7 @@ class ContourTypesetter {
 
   ({List<GlyphPlacement> glyphs, bool fitsAll}) _layoutVerticalContour({
     required List<List<_LayoutCell>> segments,
+    required int totalCells,
     required Rect safeBox,
     required BubbleContourField field,
     required double fontSize,
@@ -611,7 +615,7 @@ class ContourTypesetter {
     final gridScaleY = field.roiNorm.height > 0
         ? field.height / field.roiNorm.height
         : 0.0;
-    final mg = math.max(2.5, (fontSize * gridScaleY * 0.28).clamp(2.5, 10.0));
+    final mg = math.max(2.0, (fontSize * gridScaleY * 0.25).clamp(2.0, 9.0));
     final halfWGrid =
         halfW *
         (field.roiNorm.width > 0 ? field.width / field.roiNorm.width : 0.0);
@@ -657,9 +661,120 @@ class ContourTypesetter {
       }
     }
 
-    List<GlyphPlacement>? bestPartial;
+    final validCandidates =
+        <
+          ({
+            List<GlyphPlacement> glyphs,
+            int usedCols,
+            int minColLen,
+            int spread,
+          })
+        >[];
+    final seenColCounts = <int>{};
 
-    for (var n = 1; n <= 14; n++) {
+    void evaluatePartition(
+      List<List<_LayoutCell>> cols,
+      int n,
+      List<double> xs,
+      List<(double, double)> runs,
+    ) {
+      final usedN = cols.length;
+      if (usedN == 0 || seenColCounts.contains(usedN)) {
+        return;
+      }
+      var cellTotal = 0;
+      var longestIdx = 0;
+      var longestCells = 0;
+      var shortestCells = 1 << 30;
+      for (var j = 0; j < usedN; j++) {
+        final len = cols[j].length;
+        cellTotal += len;
+        if (len > longestCells) {
+          longestCells = len;
+          longestIdx = j;
+        }
+        if (len < shortestCells) {
+          shortestCells = len;
+        }
+      }
+      if (cellTotal != totalCells) {
+        return;
+      }
+
+      final usedXs = usedN == n
+          ? xs
+          : <double>[
+              for (var j = 0; j < usedN; j++)
+                xc + (usedN - 1) * pitchX * 0.5 - j * pitchX,
+            ];
+      final usedRuns = usedN == n
+          ? runs
+          : <(double, double)?>[
+              for (final x in usedXs)
+                field.verticalSpanAt(
+                  x,
+                  marginPx: mg,
+                  halfWidthNorm: halfW,
+                  seedYNorm: yc,
+                ),
+            ].map((s) => s ?? (safeBox.top, safeBox.bottom)).toList();
+
+      final lMax = longestCells * adv;
+      final rm = usedRuns[longestIdx];
+      final rmTop = math.max(safeBox.top, rm.$1);
+      final rmBot = math.min(safeBox.bottom, rm.$2);
+      final padHalf = (adv - glyphH) * 0.5;
+      final blockTop = _clampRange(
+        (rmTop + rmBot) * 0.5 - lMax * 0.5,
+        rmTop - padHalf,
+        rmBot - lMax + padHalf,
+      );
+
+      final glyphs = <GlyphPlacement>[];
+      for (var j = 0; j < usedN; j++) {
+        final col = cols[j];
+        final r = usedRuns[j];
+        final rTop = math.max(safeBox.top, r.$1);
+        final rBot = math.min(safeBox.bottom, r.$2);
+        final colL = col.length * adv;
+        final colTop = _clampRange(
+          blockTop,
+          rTop - padHalf,
+          rBot - colL + padHalf,
+        );
+        for (var i = 0; i < col.length; i++) {
+          final cell = col[i];
+          glyphs.add(
+            GlyphPlacement(
+              cell.display,
+              Offset(usedXs[j], colTop + (i + 0.5) * adv),
+              fontSize,
+              rotate90: cell.rotate90,
+              isTcy: cell.isTcy,
+              fontWeight: fontWeight,
+            ),
+          );
+        }
+      }
+
+      if (_allGlyphsInBounds(
+        glyphs,
+        safeBox: safeBox,
+        field: field,
+        aspect: aspect,
+        minDistGridPx: math.max(1.6, mg * 0.60),
+      )) {
+        seenColCounts.add(usedN);
+        validCandidates.add((
+          glyphs: glyphs,
+          usedCols: usedN,
+          minColLen: shortestCells,
+          spread: longestCells - shortestCells,
+        ));
+      }
+    }
+
+    for (var n = 1; n <= 16; n++) {
       final totalSpanX = (n - 1) * pitchX;
       final xs = <double>[
         for (var j = 0; j < n; j++) xc + totalSpanX * 0.5 - j * pitchX,
@@ -707,8 +822,7 @@ class ContourTypesetter {
         continue;
       }
 
-      // Balance column lengths without increasing column count (`app.js:212`):
-      // eliminates ugly single-character orphan columns.
+      // Balance column lengths without increasing column count (`app.js:212`).
       final maxLen0 = cols.fold<int>(
         0,
         (acc, col) => math.max(acc, col.length),
@@ -721,105 +835,146 @@ class ContourTypesetter {
         }
         cols = balanced;
       }
+      evaluatePartition(cols!, n, xs, runs);
 
-      // Shared top-line alignment (`app.js:214-219`): center the longest column
-      // within its run to determine `blockTop`, then align other columns to
-      // `blockTop` unless pushed down/up by the curved bubble contour.
-      var longestIdx = 0;
-      var longestCells = 0;
-      for (var j = 0; j < cols!.length; j++) {
-        if (cols[j].length > longestCells) {
-          longestCells = cols[j].length;
-          longestIdx = j;
+      // Multi-column preservation (Important C): when greedy filling collapsed
+      // into fewer than `n` columns (e.g. a 2-column original collapsing into
+      // 1 skinny column), also evaluate an evenly-balanced `n`-column split!
+      if (n >= 2 && cols.length < n && totalCells >= n * 2) {
+        final targetMax = (totalCells / n).ceil();
+        for (var lim = targetMax; lim <= targetMax + 2; lim++) {
+          final capped = <int>[for (final c in caps) math.min(c, lim)];
+          final multi = _layoutColsWithHangingKinsoku(segments, capped);
+          if (multi != null && multi.length == n) {
+            evaluatePartition(multi, n, xs, runs);
+            break;
+          }
         }
-      }
-      final lMax = longestCells * adv;
-      final rm = runs[longestIdx];
-      final padHalf = (adv - glyphH) * 0.5;
-      final blockTop = _clampRange(
-        (rm.$1 + rm.$2) * 0.5 - lMax * 0.5,
-        rm.$1 - padHalf,
-        rm.$2 - lMax + padHalf,
-      );
-
-      // Recenter if fewer columns were used than `n`.
-      final usedN = cols.length;
-      final usedXs = usedN == n
-          ? xs
-          : <double>[
-              for (var j = 0; j < usedN; j++)
-                xc + (usedN - 1) * pitchX * 0.5 - j * pitchX,
-            ];
-      final usedRuns = usedN == n
-          ? runs
-          : <(double, double)?>[
-              for (final x in usedXs)
-                field.verticalSpanAt(
-                  x,
-                  marginPx: mg,
-                  halfWidthNorm: halfW,
-                  seedYNorm: yc,
-                ),
-            ].map((s) => s ?? (safeBox.top, safeBox.bottom)).toList();
-
-      final glyphs = <GlyphPlacement>[];
-      for (var j = 0; j < usedN; j++) {
-        final col = cols[j];
-        final r = usedRuns[j];
-        final rTop = math.max(safeBox.top, r.$1);
-        final rBot = math.min(safeBox.bottom, r.$2);
-        final colL = col.length * adv;
-        final colTop = _clampRange(
-          blockTop,
-          rTop - padHalf,
-          rBot - colL + padHalf,
-        );
-        for (var i = 0; i < col.length; i++) {
-          final cell = col[i];
-          glyphs.add(
-            GlyphPlacement(
-              cell.display,
-              Offset(usedXs[j], colTop + (i + 0.5) * adv),
-              fontSize,
-              rotate90: cell.rotate90,
-              isTcy: cell.isTcy,
-              fontWeight: fontWeight,
-            ),
-          );
-        }
-      }
-
-      bestPartial = glyphs;
-      // Check hanging kinsoku / edge bounds (`app.js:220`): require clean
-      // distance from curved black borders; if any glyph touches the margin,
-      // try `n + 1` columns or smoothly shrink font size.
-      if (_allGlyphsInBounds(
-        glyphs,
-        safeBox: safeBox,
-        field: field,
-        aspect: aspect,
-        minDistGridPx: math.max(1.8, mg * 0.65),
-      )) {
-        return (glyphs: glyphs, fitsAll: true);
       }
     }
 
-    if (bestPartial != null) {
-      return (glyphs: bestPartial, fitsAll: false);
+    if (validCandidates.isEmpty) {
+      return (glyphs: const [], fitsAll: false);
     }
 
-    // Fallback: simple grid inside safeBox so caller can clip/shrink cleanly.
-    return _layoutVerticalSimpleFallback(
-      segments: segments,
-      safeBox: safeBox,
-      fontSize: fontSize,
-      aspect: aspect,
-      fontWeight: fontWeight,
-    );
+    final wantMultiCol = field.sourceColumnCount >= 2 && totalCells >= 4;
+    if (wantMultiCol) {
+      final multiChoices = validCandidates
+          .where((c) => c.usedCols >= 2 && c.minColLen >= 2)
+          .toList();
+      if (multiChoices.isNotEmpty) {
+        final target = field.sourceColumnCount;
+        multiChoices.sort((a, b) {
+          final da = (a.usedCols - target).abs();
+          final db = (b.usedCols - target).abs();
+          if (da != db) {
+            return da.compareTo(db);
+          }
+          if (a.spread != b.spread) {
+            return a.spread.compareTo(b.spread);
+          }
+          return a.usedCols.compareTo(b.usedCols);
+        });
+        return (glyphs: multiChoices.first.glyphs, fitsAll: true);
+      }
+    }
+
+    validCandidates.sort((a, b) {
+      if (a.usedCols != b.usedCols) {
+        return a.usedCols.compareTo(b.usedCols);
+      }
+      return a.spread.compareTo(b.spread);
+    });
+    return (glyphs: validCandidates.first.glyphs, fitsAll: true);
   }
 
-  ({List<GlyphPlacement> glyphs, bool fitsAll}) _layoutVerticalSimpleFallback({
+  /// Guaranteed zero-drop fallback grid inside [safeBox] used only when even
+  /// `deepMinFontSize` could not fit inside the chamfer contour. Solves for the
+  /// largest font size that fits 100% of [segments] cells with zero truncation.
+  ({List<GlyphPlacement> glyphs, double usedFontSize})
+  _layoutGuaranteedCompleteGrid({
     required List<List<_LayoutCell>> segments,
+    required TextOrientation orientation,
+    required Rect safeBox,
+    required double startFontSize,
+    required double aspect,
+    required int fontWeight,
+  }) {
+    final flat = <_LayoutCell>[for (final s in segments) ...s];
+    if (flat.isEmpty) {
+      return (glyphs: const [], usedFontSize: startFontSize);
+    }
+    const minFallbackEm = 0.0035;
+    final boxW = math.max(1e-4, safeBox.width);
+    final boxH = math.max(1e-4, safeBox.height);
+    final areaEm = math.sqrt(
+      (boxW * aspect * boxH) /
+          (flat.length * glyphAdvanceRatio * lineSpacingRatio),
+    );
+    var em = math.min(startFontSize, areaEm * 1.15).clamp(minFallbackEm, 0.12);
+
+    for (var iter = 0; iter < 40; iter++) {
+      final placed = _trySimpleGrid(
+        flat: flat,
+        orientation: orientation,
+        safeBox: safeBox,
+        fontSize: em,
+        aspect: aspect,
+        fontWeight: fontWeight,
+      );
+      if (placed != null) {
+        return (glyphs: placed, usedFontSize: em);
+      }
+      if (em <= minFallbackEm + 1e-6) {
+        break;
+      }
+      em = math.max(minFallbackEm, em * 0.88);
+    }
+
+    final n = flat.length;
+    final isVert = orientation == TextOrientation.vertical;
+    final tracks = math
+        .sqrt(n * (isVert ? (boxW * aspect) / boxH : boxH / (boxW * aspect)))
+        .ceil()
+        .clamp(1, n);
+    final perTrack = (n / tracks).ceil();
+    final stepMain = isVert ? boxH / perTrack : boxW / perTrack;
+    final stepCross = isVert ? boxW / tracks : boxH / tracks;
+    final finalEm = math
+        .min(
+          isVert ? stepMain : stepCross,
+          (isVert ? stepCross : stepMain) * aspect,
+        )
+        .clamp(minFallbackEm, startFontSize);
+
+    final glyphs = <GlyphPlacement>[];
+    for (var idx = 0; idx < n; idx++) {
+      final t = idx ~/ perTrack;
+      final r = idx % perTrack;
+      final cx = isVert
+          ? safeBox.right - (t + 0.5) * stepCross
+          : safeBox.left + (r + 0.5) * stepMain;
+      final cy = isVert
+          ? safeBox.top + (r + 0.5) * stepMain
+          : safeBox.top + (t + 0.5) * stepCross;
+      final cell = flat[idx];
+      glyphs.add(
+        GlyphPlacement(
+          cell.display,
+          Offset(cx, cy),
+          finalEm,
+          rotate90: cell.rotate90,
+          isTcy: cell.isTcy,
+          fontWeight: fontWeight,
+        ),
+      );
+    }
+    return (glyphs: glyphs, usedFontSize: finalEm);
+  }
+
+  List<GlyphPlacement>? _trySimpleGrid({
+    required List<_LayoutCell> flat,
+    required TextOrientation orientation,
     required Rect safeBox,
     required double fontSize,
     required double aspect,
@@ -828,46 +983,101 @@ class ContourTypesetter {
     final glyphW = fontSize / aspect;
     final glyphH = fontSize;
     final adv = glyphH * glyphAdvanceRatio;
-    final pitchX = (fontSize * lineSpacingRatio) / aspect;
-    final maxCols = math.max(
-      1,
-      ((safeBox.width - glyphW) / pitchX).floor() + 1,
-    );
-    final cap = math.max(1, ((safeBox.height - glyphH) / adv).floor() + 1);
-    final flat = <_LayoutCell>[for (final s in segments) ...s];
-    final cols = <List<_LayoutCell>>[];
-    var i = 0;
-    while (i < flat.length && cols.length < maxCols) {
-      final end = math.min(flat.length, i + cap);
-      cols.add(flat.sublist(i, end));
-      i = end;
-    }
-    final glyphs = <GlyphPlacement>[];
-    final totalW = (cols.length - 1) * pitchX;
-    for (var j = 0; j < cols.length; j++) {
-      final col = cols[j];
-      final cx = safeBox.center.dx + totalW * 0.5 - j * pitchX;
-      final colH = col.length * adv;
-      final top = safeBox.center.dy - colH * 0.5;
-      for (var r = 0; r < col.length; r++) {
-        final cell = col[r];
-        glyphs.add(
-          GlyphPlacement(
-            cell.display,
-            Offset(cx, top + (r + 0.5) * adv),
-            fontSize,
-            rotate90: cell.rotate90,
-            isTcy: cell.isTcy,
-            fontWeight: fontWeight,
-          ),
-        );
+    if (orientation == TextOrientation.vertical) {
+      final pitchX = (fontSize * lineSpacingRatio) / aspect;
+      final maxCols = math.max(
+        1,
+        ((safeBox.width - glyphW) / math.max(1e-6, pitchX)).floor() + 1,
+      );
+      final cap = math.max(
+        1,
+        ((safeBox.height - glyphH) / math.max(1e-6, adv)).floor() + 1,
+      );
+      if (maxCols * cap < flat.length) {
+        return null;
       }
+      final colsNeeded = (flat.length / cap).ceil().clamp(1, maxCols);
+      final balancedCap = (flat.length / colsNeeded).ceil();
+      final cols = <List<_LayoutCell>>[];
+      var i = 0;
+      while (i < flat.length) {
+        final end = math.min(flat.length, i + balancedCap);
+        cols.add(flat.sublist(i, end));
+        i = end;
+      }
+      final glyphs = <GlyphPlacement>[];
+      final totalW = (cols.length - 1) * pitchX;
+      for (var j = 0; j < cols.length; j++) {
+        final col = cols[j];
+        final cx = safeBox.center.dx + totalW * 0.5 - j * pitchX;
+        final colH = col.length * adv;
+        final top = safeBox.center.dy - colH * 0.5;
+        for (var r = 0; r < col.length; r++) {
+          final cell = col[r];
+          glyphs.add(
+            GlyphPlacement(
+              cell.display,
+              Offset(cx, top + (r + 0.5) * adv),
+              fontSize,
+              rotate90: cell.rotate90,
+              isTcy: cell.isTcy,
+              fontWeight: fontWeight,
+            ),
+          );
+        }
+      }
+      return glyphs;
+    } else {
+      final charStepX = glyphW * glyphAdvanceRatio;
+      final rowStepY = glyphH * 1.24;
+      final maxRows = math.max(
+        1,
+        ((safeBox.height - glyphH) / math.max(1e-6, rowStepY)).floor() + 1,
+      );
+      final cap = math.max(
+        1,
+        ((safeBox.width - glyphW) / math.max(1e-6, charStepX)).floor() + 1,
+      );
+      if (maxRows * cap < flat.length) {
+        return null;
+      }
+      final rowsNeeded = (flat.length / cap).ceil().clamp(1, maxRows);
+      final balancedCap = (flat.length / rowsNeeded).ceil();
+      final rows = <List<_LayoutCell>>[];
+      var i = 0;
+      while (i < flat.length) {
+        final end = math.min(flat.length, i + balancedCap);
+        rows.add(flat.sublist(i, end));
+        i = end;
+      }
+      final glyphs = <GlyphPlacement>[];
+      final totalH = (rows.length - 1) * rowStepY;
+      for (var r = 0; r < rows.length; r++) {
+        final row = rows[r];
+        final cy = safeBox.center.dy - totalH * 0.5 + r * rowStepY;
+        final rowW = row.length * charStepX;
+        final left = safeBox.center.dx - rowW * 0.5;
+        for (var c = 0; c < row.length; c++) {
+          final cell = row[c];
+          glyphs.add(
+            GlyphPlacement(
+              cell.display,
+              Offset(left + (c + 0.5) * charStepX, cy),
+              fontSize,
+              rotate90: cell.rotate90,
+              isTcy: cell.isTcy,
+              fontWeight: fontWeight,
+            ),
+          );
+        }
+      }
+      return glyphs;
     }
-    return (glyphs: glyphs, fitsAll: i >= flat.length);
   }
 
   ({List<GlyphPlacement> glyphs, bool fitsAll}) _layoutHorizontalContour({
     required List<List<_LayoutCell>> segments,
+    required int totalCells,
     required Rect safeBox,
     required BubbleContourField field,
     required double fontSize,
@@ -888,7 +1098,6 @@ class ContourTypesetter {
       ((safeBox.height - glyphH) / rowStepY).floor() + 1,
     );
 
-    List<GlyphPlacement>? bestPartial;
     for (var rowCount = 1; rowCount <= maxRows; rowCount++) {
       final totalH = (rowCount - 1) * rowStepY + glyphH;
       final topMostY = safeBox.center.dy - totalH * 0.5 + glyphH * 0.5;
@@ -975,18 +1184,18 @@ class ContourTypesetter {
         }
       }
 
-      bestPartial = glyphs;
-      if (_allGlyphsInBounds(
-        glyphs,
-        safeBox: safeBox,
-        field: field,
-        aspect: aspect,
-      )) {
+      if (glyphs.length == totalCells &&
+          _allGlyphsInBounds(
+            glyphs,
+            safeBox: safeBox,
+            field: field,
+            aspect: aspect,
+          )) {
         return (glyphs: glyphs, fitsAll: true);
       }
     }
 
-    return (glyphs: bestPartial ?? const [], fitsAll: false);
+    return (glyphs: const [], fitsAll: false);
   }
 
   static double _clampRange(double value, double minVal, double maxVal) {
@@ -1046,21 +1255,6 @@ class ContourTypesetter {
       halfH,
       minDistGridPx: minDistGridPx,
     );
-  }
-
-  List<GlyphPlacement> _clipToBounds(
-    List<GlyphPlacement> glyphs, {
-    required Rect safeBox,
-    required BubbleContourField field,
-    required double aspect,
-  }) {
-    final kept = <GlyphPlacement>[];
-    for (final g in glyphs) {
-      if (_glyphInBounds(g, safeBox: safeBox, field: field, aspect: aspect)) {
-        kept.add(g);
-      }
-    }
-    return kept;
   }
 }
 

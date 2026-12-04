@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:eros_fe/generated/l10n.dart';
+import 'package:eros_fe/pages/image_view/translate/reader_translate_bridge.dart';
 import 'package:eros_fe/pages/image_view/translate/translate_layer_painter.dart';
 import 'package:eros_fe/pages/setting/image_translate/image_translate_setting_page.dart';
 import 'package:eros_fe/translate/engine/detector_ogkalu.dart';
@@ -23,6 +24,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 import 'fakes/fake_image_translate_host.dart';
+import 'fakes/fake_reader_translate_controller.dart';
 
 /// Draws a simple bubble filled with [bg] and crisp multi-glyph ink blocks
 /// painted in [ink], returning the image and normalized [textBox].
@@ -1098,5 +1100,801 @@ void main() {
         expect(host.settings.value.freeText, equals(FreeTextPolicy.all));
       },
     );
+  });
+
+  group('10. Codex R1 review fixes (all 11 items)', () {
+    test('Blocking #1: zero-drop typesetting preserves 100% of long p024 sentence & dense fallback', () {
+      const analyzer = BubbleRoiAnalyzer();
+      const typesetter = ContourTypesetter();
+      const longText = '然而，如果发生交通事故，情况就有点不同了……';
+      final field = analyzer.buildSyntheticContour(
+        textBox: const Rect.fromLTRB(0.80, 0.08, 0.94, 0.24),
+        bubbleBox: const Rect.fromLTRB(0.78, 0.06, 0.96, 0.26),
+        imageWidth: 960,
+        imageHeight: 1358,
+        sourceEmNorm: 0.036,
+        sourceColumnCount: 3,
+      );
+      final res = typesetter.typeset(
+        text: longText,
+        textBox: const Rect.fromLTRB(0.80, 0.08, 0.94, 0.24),
+        bubbleBox: const Rect.fromLTRB(0.78, 0.06, 0.96, 0.26),
+        field: field,
+        orientation: TextOrientation.vertical,
+        imageWidth: 960,
+        imageHeight: 1358,
+      );
+      // Every single character of the normalized text must be present!
+      expect(res.glyphs.length, equals(longText.runes.length));
+      expect(res.glyphs.first.char, equals('然'));
+      expect(res.glyphs.map((g) => g.char).join(), contains('然而'));
+      expect(res.glyphs.map((g) => g.char).join(), contains('发生交通事故'));
+
+      // Extreme dense fallback: 60 chars inside tiny 0.10x0.12 bubble still drops 0 chars.
+      const denseText =
+          '这是一段极长的译文用来验证极端小气泡绝对不会静默丢弃任何一个字符哪怕字号需要进一步缩小到完整网格兜底也能全部完整保留';
+      final tinyField = analyzer.buildSyntheticContour(
+        textBox: const Rect.fromLTRB(0.45, 0.45, 0.55, 0.57),
+        bubbleBox: const Rect.fromLTRB(0.44, 0.44, 0.56, 0.58),
+        imageWidth: 800,
+        imageHeight: 1200,
+        sourceEmNorm: 0.040,
+      );
+      final tinyRes = typesetter.typeset(
+        text: denseText,
+        textBox: const Rect.fromLTRB(0.45, 0.45, 0.55, 0.57),
+        bubbleBox: const Rect.fromLTRB(0.44, 0.44, 0.56, 0.58),
+        field: tinyField,
+        orientation: TextOrientation.vertical,
+        imageWidth: 800,
+        imageHeight: 1200,
+      );
+      expect(tinyRes.glyphs.length, equals(denseText.runes.length));
+    });
+
+    test('Blocking #2: transactional pin migration never resurrects deleted pins, preserves concurrent edits, and rejects ties', () async {
+      final repo = InMemoryLayerRepository();
+      const boxA = Rect.fromLTRB(0.10, 0.10, 0.30, 0.30);
+      const boxB = Rect.fromLTRB(0.60, 0.10, 0.80, 0.30);
+
+      // Initial persisted layer has a pin on old_a.
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'tx-pin-img',
+          gid: '250',
+          ser: 1,
+          imageWidth: 800,
+          imageHeight: 1200,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: 2,
+          detectionGeneration: 1,
+          bubbles: const [
+            TranslationBubble(
+              id: 'old_a',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: boxA,
+              orientation: TextOrientation.vertical,
+              sourceText: 'A',
+            ),
+            TranslationBubble(
+              id: 'old_b',
+              order: 1,
+              kind: BubbleKind.dialogue,
+              textBox: boxB,
+              orientation: TextOrientation.vertical,
+              sourceText: 'B',
+            ),
+          ],
+          pins: const {
+            'old_a': BubblePin(bubbleId: 'old_a', editedText: '已删除的旧手改'),
+          },
+          updatedAt: DateTime.utc(2026, 12, 4),
+        ),
+      );
+
+      // Simulate concurrent user mutations DURING detection: delete old_a pin, add old_b edit.
+      await repo.unpinBubble('tx-pin-img', 'old_a');
+      await repo.pinBubble(
+        'tx-pin-img',
+        const BubblePin(bubbleId: 'old_b', editedText: '检测期间新保存的手改'),
+      );
+
+      // Now detection finishes and commits atomically via commitDetectedLayer.
+      final committed = await repo.commitDetectedLayer(
+        TranslationLayer(
+          imageKey: 'tx-pin-img',
+          gid: '250',
+          ser: 1,
+          imageWidth: 800,
+          imageHeight: 1200,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: Rect.fromLTRB(0.605, 0.102, 0.798, 0.298),
+              orientation: TextOrientation.vertical,
+              sourceText: 'B',
+            ),
+            TranslationBubble(
+              id: 'b1',
+              order: 1,
+              kind: BubbleKind.dialogue,
+              textBox: Rect.fromLTRB(0.102, 0.101, 0.299, 0.299),
+              orientation: TextOrientation.vertical,
+              sourceText: 'A',
+            ),
+          ],
+          updatedAt: DateTime.utc(2026, 12, 4),
+        ),
+      );
+
+      expect(committed.detectionGeneration, equals(2));
+      expect(
+        committed.pins.containsKey('b1'),
+        isFalse,
+        reason: 'Pin deleted during detection must NEVER be resurrected',
+      );
+      expect(
+        committed.pins['b0']?.editedText,
+        equals('检测期间新保存的手改'),
+        reason: 'Pin edited during detection must migrate to mutual-best new bubble',
+      );
+
+      // Ambiguous tie test: two identical overlapping new bubbles must NOT misassign.
+      final tiePrevious = TranslationLayer(
+        imageKey: 'tie-img',
+        gid: '250',
+        ser: 1,
+        imageWidth: 800,
+        imageHeight: 1200,
+        detectorId: 'det',
+        ocrId: 'ocr',
+        sourceLang: 'ja',
+        bubbles: const [
+          TranslationBubble(
+            id: 'old_0',
+            order: 0,
+            kind: BubbleKind.dialogue,
+            textBox: boxA,
+            orientation: TextOrientation.vertical,
+            sourceText: 'A',
+          ),
+        ],
+        pins: const {'old_0': BubblePin(bubbleId: 'old_0', editedText: '手改')},
+        updatedAt: DateTime.utc(2026, 12, 4),
+      );
+      final tieResult = migrateManualPinsMutualBest(tiePrevious, const [
+        TranslationBubble(
+          id: 'new_0',
+          order: 0,
+          kind: BubbleKind.dialogue,
+          textBox: boxA,
+          orientation: TextOrientation.vertical,
+          sourceText: 'A1',
+        ),
+        TranslationBubble(
+          id: 'new_1',
+          order: 1,
+          kind: BubbleKind.dialogue,
+          textBox: boxA,
+          orientation: TextOrientation.vertical,
+          sourceText: 'A2',
+        ),
+      ]);
+      expect(tieResult, isEmpty);
+    });
+
+    test('Blocking #3: stale detectionGeneration translations and render saves are atomically rejected', () async {
+      final repo = InMemoryLayerRepository();
+      final gen1 = await repo.commitDetectedLayer(
+        TranslationLayer(
+          imageKey: 'gen-race-img',
+          gid: '250',
+          ser: 1,
+          imageWidth: 800,
+          imageHeight: 1200,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: Rect.fromLTRB(0.1, 0.1, 0.3, 0.3),
+              orientation: TextOrientation.vertical,
+              sourceText: '旧B0',
+            ),
+          ],
+          updatedAt: DateTime.utc(2026, 12, 4),
+        ),
+      );
+      expect(gen1.detectionGeneration, equals(1));
+
+      // Re-detect advances generation to 2 with completely different b0.
+      final gen2 = await repo.commitDetectedLayer(
+        gen1.copyWith(
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.narration,
+              textBox: Rect.fromLTRB(0.6, 0.6, 0.8, 0.8),
+              orientation: TextOrientation.vertical,
+              sourceText: '新B0框外字',
+              isFreeText: true,
+            ),
+          ],
+        ),
+      );
+      expect(gen2.detectionGeneration, equals(2));
+
+      // Stale gen-1 network translation arrives late -> must be discarded!
+      final staleUpsert = await repo.upsertSourceVersion(
+        'gen-race-img',
+        resultKey: 'google:v1:-:zh-Hans',
+        sourceId: 'google',
+        version: TranslationVersion(
+          texts: const {'b0': '错配的旧译文'},
+          createdAt: DateTime.utc(2026, 12, 4),
+          ocrRevisions: const {'b0': 0},
+        ),
+        expectedDetectionGeneration: 1,
+      );
+      expect(staleUpsert, isNull);
+
+      // Stale gen-1 render save arrives late -> must be discarded!
+      await repo.saveLayer(
+        gen1.copyWith(
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: Rect.fromLTRB(0.1, 0.1, 0.3, 0.3),
+              orientation: TextOrientation.vertical,
+              sourceText: '旧B0',
+              hasAnalyzedMetrics: true,
+              inkArgb: 0xFFFF0000,
+              patchFile: '250/stale_g1_v3.png',
+            ),
+          ],
+        ),
+        expectedDetectionGeneration: 1,
+      );
+
+      final latest = (await repo.getLayer('gen-race-img'))!;
+      expect(latest.detectionGeneration, equals(2));
+      expect(latest.results, isEmpty);
+      expect(latest.bubbles.single.sourceText, equals('新B0框外字'));
+      expect(latest.bubbles.single.patchFile, isNull);
+    });
+
+    test('Important #4: thin black bubble corner arcs stay alpha == 0 (0 border erosion)', () {
+      const analyzer = BubbleRoiAnalyzer();
+      const w = 240;
+      const h = 300;
+      final canvas = img.Image(width: w, height: h, numChannels: 4);
+      img.fill(canvas, color: img.ColorRgba8(255, 255, 255, 255));
+
+      // Draw a tight 2px black elliptical bubble whose top-left and
+      // bottom-left arcs graze right inside the padded textBox corners!
+      const cx = 120.0;
+      const cy = 150.0;
+      const rx = 74.0;
+      const ry = 104.0;
+      final borderCoords = <(int, int)>[];
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          final dOuter =
+              math.pow((x - cx) / rx, 2) + math.pow((y - cy) / ry, 2);
+          final dInner =
+              math.pow((x - cx) / (rx - 2.4), 2) +
+              math.pow((y - cy) / (ry - 2.4), 2);
+          if (dOuter <= 1.0 && dInner > 1.0) {
+            canvas.setPixel(x, y, img.ColorRgba8(24, 24, 24, 255));
+            borderCoords.add((x, y));
+          }
+        }
+      }
+      // Paint interior vertical glyphs cleanly inside the ellipse.
+      for (final colX in [96, 130]) {
+        for (var r = 0; r < 4; r++) {
+          _drawCrossGlyph(
+            canvas,
+            colX,
+            86 + r * 34,
+            18,
+            img.ColorRgba8(20, 20, 20, 255),
+          );
+        }
+      }
+
+      // textBox tightly encloses glyphs so padded ROI overlaps the corner arcs!
+      const textBox = Rect.fromLTRB(58 / w, 62 / h, 182 / w, 238 / h);
+      const bubbleBox = Rect.fromLTRB(
+        (cx - rx) / w,
+        (cy - ry) / h,
+        (cx + rx) / w,
+        (cy + ry) / h,
+      );
+      final res = analyzer.analyzeAndPatch(
+        sourceImage: canvas,
+        textBox: textBox,
+        bubbleBox: bubbleBox,
+        generatePatch: true,
+      );
+      expect(res.patchPngBytes, isNotNull);
+      expect(res.patchRect, isNotNull);
+      final patchImg = img.decodePng(res.patchPngBytes!)!;
+      final pRect = res.patchRect!;
+      final px0 = (pRect.left * w).round();
+      final py0 = (pRect.top * h).round();
+      final px1 = (pRect.right * w).round();
+      final py1 = (pRect.bottom * h).round();
+
+      var checkedArcPixels = 0;
+      var erodedArcPixels = 0;
+      for (final (bx, by) in borderCoords) {
+        if (bx >= px0 && bx < px1 && by >= py0 && by < py1) {
+          checkedArcPixels++;
+          final u = ((bx - px0) * patchImg.width ~/ math.max(1, px1 - px0))
+              .clamp(0, patchImg.width - 1);
+          final v = ((by - py0) * patchImg.height ~/ math.max(1, py1 - py0))
+              .clamp(0, patchImg.height - 1);
+          if (patchImg.getPixel(u, v).a > 10) {
+            erodedArcPixels++;
+          }
+        }
+      }
+      expect(
+        checkedArcPixels,
+        greaterThan(20),
+        reason: 'Fixture must actually overlap bubble border arcs',
+      );
+      expect(
+        erodedArcPixels,
+        equals(0),
+        reason: 'Protected bubble border arc pixels must keep alpha == 0',
+      );
+    });
+
+    test('Important #5: multi-column source bubbles stay balanced multi-column instead of collapsing to 1 column', () {
+      const analyzer = BubbleRoiAnalyzer();
+      const typesetter = ContourTypesetter();
+      final field = analyzer.buildSyntheticContour(
+        textBox: const Rect.fromLTRB(0.26, 0.19, 0.74, 0.81),
+        bubbleBox: const Rect.fromLTRB(0.15, 0.09, 0.85, 0.91),
+        imageWidth: 360,
+        imageHeight: 380,
+        sourceEmNorm: 0.072,
+        sourceColumnCount: 2,
+      );
+      final res = typesetter.typeset(
+        text: '真的吗？好开心！',
+        textBox: const Rect.fromLTRB(0.26, 0.19, 0.74, 0.81),
+        bubbleBox: const Rect.fromLTRB(0.15, 0.09, 0.85, 0.91),
+        field: field,
+        orientation: TextOrientation.vertical,
+        imageWidth: 360,
+        imageHeight: 380,
+      );
+      expect(res.glyphs.length, equals(8));
+      final distinctCols = res.glyphs
+          .map((g) => (g.center.dx * 100).round())
+          .toSet();
+      expect(
+        distinctCols.length,
+        greaterThanOrEqualTo(2),
+        reason: '2-column source with 8 translated chars must lay out in >= 2 columns',
+      );
+    });
+
+    test('Important #6: hasAnalyzedMetrics clears stale outline on real re-analysis & warm cache reuses exact cold glyphs', () async {
+      final repo = InMemoryLayerRepository();
+      const box = Rect.fromLTRB(0.2, 0.2, 0.6, 0.6);
+
+      // Seed bubble with a stale outlineArgb from earlier analysis.
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'metrics-clear-img',
+          gid: '250',
+          ser: 1,
+          imageWidth: 400,
+          imageHeight: 400,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          detectionGeneration: 1,
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: box,
+              orientation: TextOrientation.vertical,
+              sourceText: 'テスト',
+              hasAnalyzedMetrics: true,
+              inkArgb: 0xFF205060,
+              outlineArgb: 0xFFFFFFFF,
+              outlineWidthNorm: 0.004,
+            ),
+          ],
+          updatedAt: DateTime.utc(2026, 12, 4),
+        ),
+      );
+
+      // Unanalyzed warm save (`hasAnalyzedMetrics: false`) must KEEP existing outlineArgb.
+      final base = (await repo.getLayer('metrics-clear-img'))!;
+      await repo.saveLayer(
+        base.copyWith(
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: box,
+              orientation: TextOrientation.vertical,
+              sourceText: 'テスト',
+              hasAnalyzedMetrics: false,
+              outlineArgb: null,
+            ),
+          ],
+        ),
+        expectedDetectionGeneration: 1,
+      );
+      expect(
+        (await repo.getLayer('metrics-clear-img'))!.bubbles.single.outlineArgb,
+        equals(0xFFFFFFFF),
+      );
+
+      // Real re-analysis (`hasAnalyzedMetrics: true`, `outlineArgb: null`) must CLEAR it!
+      await repo.saveLayer(
+        base.copyWith(
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: box,
+              orientation: TextOrientation.vertical,
+              sourceText: 'テスト',
+              hasAnalyzedMetrics: true,
+              inkArgb: 0xFF1A1A1A,
+              outlineArgb: null,
+              outlineWidthNorm: null,
+            ),
+          ],
+        ),
+        expectedDetectionGeneration: 1,
+      );
+      final afterClear = (await repo.getLayer('metrics-clear-img'))!;
+      expect(afterClear.bubbles.single.outlineArgb, isNull);
+      expect(afterClear.bubbles.single.inkArgb, equals(0xFF1A1A1A));
+    });
+
+    test('Important #7: patch filename includes detectionGeneration and self-heals when deleted from disk', () async {
+      final tempDir = await Directory.systemTemp.createTemp('heal_250_');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final sample = _drawColoredBubble(
+        bg: img.ColorRgba8(255, 255, 255, 255),
+        ink: img.ColorRgba8(30, 90, 95, 255),
+      );
+      final pngBytes = Uint8List.fromList(img.encodePng(sample.image));
+
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore(tempDir.path);
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        detector: _StaticDetector(const []),
+        ocr: _StaticOcr(const {}),
+        repository: repo,
+        patchStore: patchStore,
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      const rKey = 'google:v1:-:zh-Hans';
+      final layer = TranslationLayer(
+        imageKey: 'heal-img-1',
+        gid: '250',
+        ser: 1,
+        imageWidth: sample.image.width,
+        imageHeight: sample.image.height,
+        detectorId: 'det',
+        ocrId: 'ocr',
+        sourceLang: 'ja',
+        pipelineVersion: TranslationLayer.currentPipelineVersion,
+        detectionGeneration: 3,
+        bubbles: [
+          TranslationBubble(
+            id: 'b0',
+            order: 0,
+            kind: BubbleKind.dialogue,
+            textBox: sample.textBox,
+            bubbleBox: sample.bubbleBox,
+            orientation: TextOrientation.vertical,
+            sourceText: 'テスト',
+          ),
+        ],
+        results: {
+          rKey: TranslationSourceResult(
+            resultKey: rKey,
+            sourceId: 'google',
+            current: 0,
+            versions: [
+              TranslationVersion(
+                texts: const {'b0': '测试自愈'},
+                createdAt: DateTime.utc(2026, 12, 4),
+                ocrRevisions: const {'b0': 0},
+              ),
+            ],
+          ),
+        },
+        updatedAt: DateTime.utc(2026, 12, 4),
+      );
+      await repo.saveLayer(layer);
+
+      final cold = await scheduler.renderLayer(
+        layer: layer,
+        resultKey: rKey,
+        settings: const ImageTranslateSettings(),
+        priority: 0,
+        tag: 'cold',
+        imageBytes: pngBytes,
+      );
+      final patchFile = cold.renders.single.patchFile!;
+      expect(patchFile, endsWith('_g3_v3.png'));
+      expect(await patchStore.patchExistsOnDisk(patchFile), isTrue);
+
+      // Simulate iOS purging the patch file from disk.
+      await File(patchStore.resolvePath(patchFile)).delete();
+      expect(await patchStore.patchExistsOnDisk(patchFile), isFalse);
+
+      var loadCalls = 0;
+      final healed = await scheduler.renderLayer(
+        layer: cold.layer,
+        resultKey: rKey,
+        settings: const ImageTranslateSettings(),
+        priority: 0,
+        tag: 'heal',
+        loadBytesIfNeeded: () async {
+          loadCalls++;
+          return pngBytes;
+        },
+      );
+      expect(loadCalls, equals(1));
+      expect(
+        await patchStore.patchExistsOnDisk(healed.renders.single.patchFile),
+        isTrue,
+      );
+    });
+
+    test('Important #8 & #10: bridge clears retained bubbles when free-text-only page becomes empty & picture key hashes full glyphs', () {
+      final host = FakeImageTranslateHost();
+      final controller = FakeReaderTranslateController(
+        initial: const ReaderTranslateSnapshot(
+          available: true,
+          enabled: true,
+          activeSourceId: 'google',
+          currentSers: [1],
+          currentProgress: 1.0,
+          sources: fakeBuiltinSources,
+          modelState: ModelDownloadState(ModelPhase.ready),
+        ),
+      );
+      final bridge = ReaderTranslateBridge(host: host, controller: controller);
+      addTearDown(() {
+        bridge.dispose();
+        host.dispose();
+      });
+
+      const freeBubble = BubbleRender(
+        bubbleId: 'b0',
+        order: 0,
+        textBox: Rect.fromLTRB(0.1, 0.1, 0.3, 0.4),
+        text: '丽日同学！',
+        sourceText: '麗日さん！',
+        glyphs: [
+          GlyphPlacement('丽', Offset(0.2, 0.15), 0.04),
+          GlyphPlacement('日', Offset(0.2, 0.25), 0.04),
+        ],
+        inkArgb: 0xFF2E828A,
+        outlineArgb: 0xFFFFFFFF,
+        outlineWidthNorm: 0.004,
+        isFreeText: true,
+        resultKey: 'google:v1:-:zh-Hans',
+        version: 0,
+        versionCount: 1,
+      );
+
+      bridge.ensurePageWatched(1);
+      controller.setPage(
+        1,
+        const PageTranslateState(
+          ser: 1,
+          phase: PageTranslatePhase.ready,
+          progress: 1.0,
+          fromCache: true,
+          bubbles: [freeBubble],
+          revision: 1,
+        ),
+      );
+      expect(bridge.bubblesToPaint(1), hasLength(1));
+
+      // Switch freeText -> off: page settles to ready with empty bubbles.
+      controller.setPage(
+        1,
+        const PageTranslateState(
+          ser: 1,
+          phase: PageTranslatePhase.ready,
+          progress: 1.0,
+          fromCache: true,
+          bubbles: [],
+          revision: 2,
+        ),
+      );
+      expect(
+        bridge.bubblesToPaint(1),
+        isEmpty,
+        reason: 'Settled empty page must clear stale retained free-text bubbles immediately',
+      );
+
+      // Important #10: modifying a later glyph coordinate must miss picture cache.
+      var recordCalls = 0;
+      ui.Picture makePic() {
+        recordCalls++;
+        final rec = ui.PictureRecorder();
+        Canvas(rec);
+        return rec.endRecording();
+      }
+
+      bridge.getOrRecordGlyphPicture(
+        ser: 1,
+        bubble: freeBubble,
+        destSize: const Size(500.25, 800.50),
+        fontFamily: 'system',
+        record: makePic,
+      );
+      bridge.getOrRecordGlyphPicture(
+        ser: 1,
+        bubble: freeBubble,
+        destSize: const Size(500.25, 800.50),
+        fontFamily: 'system',
+        record: makePic,
+      );
+      expect(recordCalls, equals(1));
+
+      // Change second glyph coordinate only -> must re-record!
+      const shiftedSecondGlyph = BubbleRender(
+        bubbleId: 'b0',
+        order: 0,
+        textBox: Rect.fromLTRB(0.1, 0.1, 0.3, 0.4),
+        text: '丽日同学！',
+        sourceText: '麗日さん！',
+        glyphs: [
+          GlyphPlacement('丽', Offset(0.2, 0.15), 0.04),
+          GlyphPlacement('日', Offset(0.2, 0.28), 0.04),
+        ],
+        inkArgb: 0xFF2E828A,
+        outlineArgb: 0xFFFFFFFF,
+        outlineWidthNorm: 0.004,
+        isFreeText: true,
+        resultKey: 'google:v1:-:zh-Hans',
+        version: 0,
+        versionCount: 1,
+      );
+      bridge.getOrRecordGlyphPicture(
+        ser: 1,
+        bubble: shiftedSecondGlyph,
+        destSize: const Size(500.25, 800.50),
+        fontFamily: 'system',
+        record: makePic,
+      );
+      expect(recordCalls, equals(2));
+
+      // Fractional destSize change must also re-record.
+      bridge.getOrRecordGlyphPicture(
+        ser: 1,
+        bubble: shiftedSecondGlyph,
+        destSize: const Size(500.75, 800.50),
+        fontFamily: 'system',
+        record: makePic,
+      );
+      expect(recordCalls, equals(3));
+    });
+
+    test('Important #9 & Minor #11: OCR crop honors 448px budget and rerecognizeSingleBubble refreshes isLikelySfx', () async {
+      // Important #9: giant 2000x2000 image with huge 1200x1200 ROI stays <= 448x448.
+      final hugeRgba = Uint8List(2000 * 2000 * 4);
+      final boundedCrop = TranslateScheduler.cropGrayscaleForOcr(
+        bubbleId: 'b_big',
+        rgba: hugeRgba,
+        imgWidth: 2000,
+        imgHeight: 2000,
+        rect: const Rect.fromLTRB(0.10, 0.10, 0.70, 0.70),
+        orientation: TextOrientation.vertical,
+      );
+      expect(
+        boundedCrop.width,
+        lessThanOrEqualTo(TranslateScheduler.maxOcrCropDim),
+      );
+      expect(
+        boundedCrop.height,
+        lessThanOrEqualTo(TranslateScheduler.maxOcrCropDim),
+      );
+      expect(
+        boundedCrop.width * boundedCrop.height,
+        lessThanOrEqualTo(TranslateScheduler.maxOcrCropPixels),
+      );
+
+      // Minor #11: re-OCR turns a misclassified SFX free-text box into real dialogue.
+      final repo = InMemoryLayerRepository();
+      final tempDir = await Directory.systemTemp.createTemp('reocr_sfx_');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final sample = _drawOutlinedTealFreeText();
+      final pngBytes = Uint8List.fromList(img.encodePng(sample.image));
+      final layer = TranslationLayer(
+        imageKey: 'reocr-sfx-img',
+        gid: '250',
+        ser: 1,
+        imageWidth: sample.image.width,
+        imageHeight: sample.image.height,
+        detectorId: 'det',
+        ocrId: 'ocr',
+        sourceLang: 'ja',
+        bubbles: [
+          TranslationBubble(
+            id: 'b0',
+            order: 0,
+            kind: BubbleKind.narration,
+            textBox: sample.textBox,
+            orientation: TextOrientation.vertical,
+            sourceText: 'バタバタ',
+            isFreeText: true,
+            isLikelySfx: true,
+          ),
+        ],
+        updatedAt: DateTime.utc(2026, 12, 4),
+      );
+      await repo.saveLayer(layer);
+
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        detector: _StaticDetector(const []),
+        ocr: _StaticOcr(const {'b0': '麗日さん！'}),
+        repository: repo,
+        patchStore: PatchStore(tempDir.path),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+      final refreshed = await scheduler.rerecognizeSingleBubble(
+        layer: layer,
+        bubbleId: 'b0',
+        imageRef: TranslateImageRef(
+          ser: 1,
+          imageKey: 'reocr-sfx-img',
+          loadBytes: () async => pngBytes,
+        ),
+        tag: 'reocr-sfx',
+      );
+      expect(refreshed, isNotNull);
+      expect(refreshed!.bubbles.single.sourceText, equals('麗日さん！'));
+      expect(
+        refreshed.bubbles.single.isLikelySfx,
+        isFalse,
+        reason: 'Re-OCR into dialogue text must clear isLikelySfx so bubble becomes visible',
+      );
+    });
   });
 }

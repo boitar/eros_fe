@@ -204,15 +204,16 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
             state.phase == PageTranslatePhase.rendering)) {
       return _retainedBubbles[ser] ?? const <BubbleRender>[];
     }
-    // While hiding animation runs, keep retained bubbles until drained.
+    // While hiding animation runs, keep retained bubbles ONLY while a genuine
+    // `isHiding` fade-out animation is still active.
     final retained = _retainedBubbles[ser];
     if (retained != null && retained.isNotEmpty) {
       final t = nowMs;
-      final anyVisible = retained.any((b) {
+      final anyHiding = retained.any((b) {
         final rec = _bubbleAnims[(ser, b.bubbleId)];
-        return rec != null && rec.progressAt(t) > 0.005;
+        return rec != null && rec.isHiding && rec.progressAt(t) > 0.005;
       });
-      if (anyVisible) {
+      if (anyHiding) {
         return retained;
       }
     }
@@ -396,6 +397,23 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  static int _glyphsLayoutHash(List<GlyphPlacement> glyphs) {
+    var h = glyphs.length;
+    for (final g in glyphs) {
+      h = Object.hash(
+        h,
+        g.char,
+        (g.center.dx * 10000).round(),
+        (g.center.dy * 10000).round(),
+        (g.fontSize * 100000).round(),
+        g.rotate90,
+        g.isTcy,
+        g.fontWeight,
+      );
+    }
+    return h;
+  }
+
   /// Returns a cached pre-recorded [ui.Picture] for a settled bubble's glyphs.
   ui.Picture getOrRecordGlyphPicture({
     required int ser,
@@ -404,17 +422,18 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
     required String fontFamily,
     required ui.Picture Function() record,
   }) {
-    final firstGlyphSig = bubble.glyphs.isEmpty
-        ? '0'
-        : '${bubble.glyphs.length}:${bubble.glyphs.first.fontSize.toStringAsFixed(4)}:'
-              '${bubble.glyphs.first.center.dx.toStringAsFixed(3)}:'
-              '${bubble.glyphs.first.center.dy.toStringAsFixed(3)}:'
-              '${bubble.glyphs.first.fontWeight}';
+    final glyphsHash = _glyphsLayoutHash(bubble.glyphs);
+    final boxSig =
+        '${(bubble.textBox.left * 10000).round()},'
+        '${(bubble.textBox.top * 10000).round()},'
+        '${(bubble.textBox.right * 10000).round()},'
+        '${(bubble.textBox.bottom * 10000).round()}';
     final key =
         '$ser:${bubble.bubbleId}:${bubble.resultKey}:${bubble.version}:'
         '${bubble.text.hashCode}:${bubble.inkArgb}:${bubble.outlineArgb}:'
-        '${bubble.outlineWidthNorm?.toStringAsFixed(4)}:${bubble.backdropArgb}:'
-        '$firstGlyphSig:${destSize.width.round()}x${destSize.height.round()}:$fontFamily';
+        '${bubble.outlineWidthNorm?.toStringAsFixed(5)}:${bubble.backdropArgb}:'
+        '${bubble.glyphs.length}:$glyphsHash:$boxSig:'
+        '${destSize.width.toStringAsFixed(2)}x${destSize.height.toStringAsFixed(2)}:$fontFamily';
     final cached = _pictureCache[key];
     if (cached != null) {
       return cached;
@@ -583,6 +602,15 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
   void _syncPageBubbles(int ser, {required bool animateNew}) {
     final state = controller.page(ser).value;
     if (state.bubbles.isEmpty) {
+      // When enabled and the page settled to zero visible bubbles (e.g. a
+      // free-text-only page after switching `freeText` to `off`), immediately
+      // clear any previously retained bubbles and stale animations.
+      if (snapshot.enabled && state.phase == PageTranslatePhase.ready) {
+        _retainedBubbles.remove(ser);
+        _bubbleAnims.removeWhere((key, _) => key.$1 == ser);
+        _updateTickerState();
+        _bumpRepaint();
+      }
       return;
     }
     final previousById = <String, BubbleRender>{

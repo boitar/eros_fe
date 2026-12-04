@@ -558,7 +558,7 @@ abstract final class TranslateLayerPainter {
       final gx = destinationRect.left + glyph.center.dx * destinationRect.width;
       final gy = destinationRect.top + glyph.center.dy * destinationRect.height;
       final fontSize = (glyph.fontSize * destinationRect.height).clamp(
-        6.0,
+        4.5,
         128.0,
       );
       final col =
@@ -747,7 +747,7 @@ abstract final class TranslateLayerPainter {
       final gx = destinationRect.left + glyph.center.dx * destinationRect.width;
       final gy = destinationRect.top + glyph.center.dy * destinationRect.height;
       final fontSize = (glyph.fontSize * destinationRect.height).clamp(
-        6.0,
+        4.5,
         128.0,
       );
       final strokeWidth = _resolveOutlineStrokeWidth(

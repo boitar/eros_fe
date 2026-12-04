@@ -879,9 +879,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
               resultKey: targetResultKey,
               fromCache: true,
               bubbles: rendered.renders,
-              detectedBoxes: [
-                for (final b in rendered.layer.bubbles) b.textBox,
-              ],
+              detectedBoxes: [for (final b in rendered.renders) b.textBox],
               revision: page(ser).value.revision + 1,
             ),
           );
@@ -1086,7 +1084,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             showingFallbackSource: false,
             fromCache: false,
             bubbles: rendered.renders,
-            detectedBoxes: [for (final b in rendered.layer.bubbles) b.textBox],
+            detectedBoxes: [for (final b in rendered.renders) b.textBox],
             revision: page(ser).value.revision + 1,
           ),
         );

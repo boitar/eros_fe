@@ -13,8 +13,18 @@ class PatchStore {
   /// Legacy v1/v2 patches (without `_v3.png`) trigger automatic rebuild.
   static const String currentPatchSuffix = '_v3.png';
 
-  static bool isCurrentPatchFile(String? patchFile) =>
-      patchFile != null && patchFile.endsWith(currentPatchSuffix);
+  static String generationSuffix(int detectionGeneration) =>
+      '_g$detectionGeneration$currentPatchSuffix';
+
+  static bool isCurrentPatchFile(String? patchFile, {int? expectedGeneration}) {
+    if (patchFile == null || !patchFile.endsWith(currentPatchSuffix)) {
+      return false;
+    }
+    if (expectedGeneration != null) {
+      return patchFile.endsWith(generationSuffix(expectedGeneration));
+    }
+    return true;
+  }
 
   final String rootDir;
 
@@ -24,13 +34,14 @@ class PatchStore {
     required String imageKey,
     required String bubbleId,
     required Uint8List pngBytes,
+    int detectionGeneration = 0,
   }) async {
     final safeGid = _sanitize(gid);
     final safeKey = _sanitize(imageKey);
     final safeBubble = _sanitize(bubbleId);
     final relativePath = p.join(
       safeGid,
-      '${safeKey}_$safeBubble$currentPatchSuffix',
+      '${safeKey}_$safeBubble${generationSuffix(detectionGeneration)}',
     );
     final fullPath = resolvePath(relativePath);
     final dir = Directory(p.dirname(fullPath));
@@ -41,6 +52,53 @@ class PatchStore {
     await tmpFile.writeAsBytes(pngBytes, flush: true);
     await tmpFile.rename(fullPath);
     return relativePath;
+  }
+
+  /// Verifies that [patchFile] exists on disk and is non-empty so evicted
+  /// temporary cache files (e.g. after iOS purges `tmp/`) trigger self-healing.
+  Future<bool> patchExistsOnDisk(String? patchFile) async {
+    if (patchFile == null || patchFile.isEmpty) {
+      return false;
+    }
+    try {
+      final file = File(resolvePath(patchFile));
+      if (!file.existsSync()) {
+        return false;
+      }
+      return await file.length() > 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Removes stale patches belonging to [imageKey] under [gid] whose filename
+  /// does not match [keepGeneration] (best-effort cleanup after re-detection).
+  Future<void> deleteStalePatchesForImage({
+    required String gid,
+    required String imageKey,
+    required int keepGeneration,
+  }) async {
+    final dir = Directory(p.join(rootDir, _sanitize(gid)));
+    if (!dir.existsSync()) {
+      return;
+    }
+    final prefix = '${_sanitize(imageKey)}_';
+    final keepSuffix = generationSuffix(keepGeneration);
+    try {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) {
+          continue;
+        }
+        final name = p.basename(entity.path);
+        if (name.startsWith(prefix) && !name.endsWith(keepSuffix)) {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {
+      // Directory may have been concurrently removed by cache clear / teardown.
+    }
   }
 
   String resolvePath(String patchFile) {
@@ -144,6 +202,7 @@ class PatchImageLruCache {
     final keyGen = _keyInvalidations[patchFile] ?? 0;
     final bytes = await store.readPatchBytes(patchFile);
     if (bytes == null || bytes.isEmpty) {
+      invalidate(patchFile);
       return null;
     }
     if (_isStaleLoad(ser, patchFile, gen, keyGen)) {
@@ -151,6 +210,7 @@ class PatchImageLruCache {
     }
     final image = await _decoder(bytes);
     if (image == null) {
+      invalidate(patchFile);
       return null;
     }
     if (_isStaleLoad(ser, patchFile, gen, keyGen)) {

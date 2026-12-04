@@ -443,10 +443,18 @@ class BubbleRoiAnalyzer {
     // 1. Tight patch window strictly around textBox (+3..5px pad, app.js:33-35).
     final basePad = (math.max(imgW, imgH) / 420.0).round().clamp(3, 5);
     final pad = isFreeText ? math.min(8, basePad + 2) : basePad;
-    final px0 = ((textBox.left * imgW).floor() - pad).clamp(0, imgW - 1);
-    final py0 = ((textBox.top * imgH).floor() - pad).clamp(0, imgH - 1);
-    final px1 = ((textBox.right * imgW).ceil() + pad).clamp(px0 + 1, imgW);
-    final py1 = ((textBox.bottom * imgH).ceil() + pad).clamp(py0 + 1, imgH);
+    final rawX0 = (textBox.left * imgW).floor().clamp(0, imgW - 1);
+    final rawY0 = (textBox.top * imgH).floor().clamp(0, imgH - 1);
+    final rawX1 = (textBox.right * imgW).ceil().clamp(rawX0 + 1, imgW);
+    final rawY1 = (textBox.bottom * imgH).ceil().clamp(rawY0 + 1, imgH);
+    final px0 = (rawX0 - pad).clamp(0, imgW - 1);
+    final py0 = (rawY0 - pad).clamp(0, imgH - 1);
+    final px1 = (rawX1 + pad).clamp(px0 + 1, imgW);
+    final py1 = (rawY1 + pad).clamp(py0 + 1, imgH);
+    final padLeft = rawX0 - px0 >= 2;
+    final padTop = rawY0 - py0 >= 2;
+    final padRight = px1 - rawX1 >= 2;
+    final padBottom = py1 - rawY1 >= 2;
     final bw = px1 - px0;
     final bh = py1 - py0;
     final patchRectNorm = Rect.fromLTRB(
@@ -481,20 +489,50 @@ class BubbleRoiAnalyzer {
       isFreeText: isFreeText,
       orientationHint: orientationHint,
       sourceText: sourceText,
+      padLeft: padLeft,
+      padTop: padTop,
+      padRight: padRight,
+      padBottom: padBottom,
     );
 
     // 3. Build dilated ink (+ detected outline) mask & SOR inpainted
     //    transparent PNG patch (app.js:81-97).
-    final dilateR =
-        (math.max(imgW, imgH) > 1200 &&
-            workScaleY <= 1.25 &&
-            math.min(workW, workH) >= 32)
-        ? 3
-        : 2;
+    final int dilateR;
+    if (isFreeText) {
+      // Keep free-text erasure tight so screentone / gradient artwork stays
+      // crisp and never turns into a flat gray block.
+      dilateR = analysis.outlineMask != null ? 1 : 2;
+    } else {
+      dilateR =
+          (math.max(imgW, imgH) > 1200 &&
+              workScaleY <= 1.25 &&
+              math.min(workW, workH) >= 32)
+          ? 3
+          : 2;
+    }
     final eraseSeed = analysis.outlineMask == null
         ? analysis.tm
         : _unionMasks(analysis.tm, analysis.outlineMask!);
     final textEraseMask = _dilateMask(eraseSeed, workW, workH, dilateR);
+
+    // Subtract protected speech-bubble border walls (including short corner
+    // arcs touching padded ROI edges) AFTER final dilation so thin black
+    // borders stay 100% alpha == 0 and untouched. Out-of-bubble free text has
+    // no speech-bubble wall (its outer artwork may be screentone stripes), so
+    // skip wall subtraction when `isFreeText && bubbleBox == null`.
+    if (analysis.borderWallMask != null && (bubbleBox != null || !isFreeText)) {
+      final wallGuard = _dilateMaskUnclamped(
+        analysis.borderWallMask!,
+        workW,
+        workH,
+        1,
+      );
+      for (var k = 0; k < textEraseMask.length; k++) {
+        if (wallGuard[k] != 0) {
+          textEraseMask[k] = 0;
+        }
+      }
+    }
 
     Uint8List? patchPngBytes;
     if (generatePatch && !analysis.falsePositive) {
@@ -955,8 +993,21 @@ class BubbleRoiAnalyzer {
     );
   }
 
-  static ({Uint8List tm, List<_ComponentStats> keptComps})
-  _extractNonBorderInkMask(Uint8List fgCand, int workW, int workH) {
+  static ({
+    Uint8List tm,
+    Uint8List? borderWallMask,
+    List<_ComponentStats> keptComps,
+  })
+  _extractNonBorderInkMask(
+    Uint8List fgCand,
+    int workW,
+    int workH, {
+    bool protectAllPaddedTouches = false,
+    bool padLeft = false,
+    bool padTop = false,
+    bool padRight = false,
+    bool padBottom = false,
+  }) {
     final n = workW * workH;
     final lab = Int32List(n)..fillRange(0, n, -1);
     final stack = Int32List(n);
@@ -1023,29 +1074,57 @@ class BubbleRoiAnalyzer {
     final thinLineW = math.max(5, (workW * 0.06).round());
     final thinLineH = math.max(5, (workH * 0.06).round());
     final keep = List<bool>.filled(comps.length, false);
+    final isWall = List<bool>.filled(comps.length, false);
     final keptComps = <_ComponentStats>[];
     var keptPixels = 0;
+    var wallPixels = 0;
     for (var i = 0; i < comps.length; i++) {
       final c = comps[i];
       final cw = c.maxX - c.minX + 1;
       final ch = c.maxY - c.minY + 1;
-      final touch =
-          c.minX == 0 ||
-          c.minY == 0 ||
-          c.maxX == workW - 1 ||
-          c.maxY == workH - 1;
+      final touchLeft = c.minX == 0;
+      final touchTop = c.minY == 0;
+      final touchRight = c.maxX == workW - 1;
+      final touchBottom = c.maxY == workH - 1;
+      final touch = touchLeft || touchTop || touchRight || touchBottom;
+      final touchPaddedEdge =
+          (touchLeft && padLeft) ||
+          (touchTop && padTop) ||
+          (touchRight && padRight) ||
+          (touchBottom && padBottom);
       final isBorderBlock = touch && (cw > 0.35 * workW || ch > 0.35 * workH);
       final isWideSpan = cw > 0.70 * workW && (touch || ch < thinLineH);
       final isTallThinLine = ch > 0.70 * workH && cw < thinLineW;
-      final ok = !isBorderBlock && !isWideSpan && !isTallThinLine;
+      // Inside a padded bubble ROI, speech-bubble borders (including short
+      // curved arcs grazing a corner like p024 (794,80) / (785,250)) touch
+      // the outer padded edge whereas interior glyphs stay inset.
+      final isPaddedBorderArc = protectAllPaddedTouches && touchPaddedEdge;
+      final ok =
+          !isBorderBlock &&
+          !isWideSpan &&
+          !isTallThinLine &&
+          !isPaddedBorderArc;
       keep[i] = ok;
       if (ok) {
         keptPixels += c.count;
         keptComps.add(c);
+      } else if (touch || isBorderBlock || isWideSpan || isTallThinLine) {
+        isWall[i] = true;
+        wallPixels += c.count;
       }
     }
 
     final tm = Uint8List(n);
+    Uint8List? borderWallMask;
+    if (wallPixels > 0) {
+      borderWallMask = Uint8List(n);
+      for (var k = 0; k < n; k++) {
+        final id = lab[k];
+        if (id >= 0 && isWall[id]) {
+          borderWallMask[k] = 1;
+        }
+      }
+    }
     if (keptPixels > 0) {
       for (var k = 0; k < n; k++) {
         final id = lab[k];
@@ -1074,7 +1153,7 @@ class BubbleRoiAnalyzer {
         }
       }
     }
-    return (tm: tm, keptComps: keptComps);
+    return (tm: tm, borderWallMask: borderWallMask, keptComps: keptComps);
   }
 
   static Uint8List _unionMasks(Uint8List a, Uint8List b) {
@@ -1320,6 +1399,10 @@ class BubbleRoiAnalyzer {
     required bool isFreeText,
     TextOrientation? orientationHint,
     String? sourceText,
+    bool padLeft = false,
+    bool padTop = false,
+    bool padRight = false,
+    bool padBottom = false,
   }) {
     final n = workW * workH;
     final luma = Float32List(n);
@@ -1485,8 +1568,18 @@ class BubbleRoiAnalyzer {
     }
 
     // 8-connected components filtering (app.js:47-54).
-    final extracted = _extractNonBorderInkMask(fgCand, workW, workH);
+    final extracted = _extractNonBorderInkMask(
+      fgCand,
+      workW,
+      workH,
+      protectAllPaddedTouches: hasBubbleBox || !isFreeText,
+      padLeft: padLeft,
+      padTop: padTop,
+      padRight: padRight,
+      padBottom: padBottom,
+    );
     final tm = extracted.tm;
+    final borderWallMask = extracted.borderWallMask;
     final keptComps = extracted.keptComps;
 
     // Color-distance foreground sampling (measure.js:51-54): compute 3D RGB
@@ -1676,8 +1769,9 @@ class BubbleRoiAnalyzer {
           (fgR, fgG, fgB) = _medianColorRgb(cleanFgR, cleanFgG, cleanFgB);
         }
 
-        // Build outline mask within 4px of `tm` to measure stroke width AND
-        // erase the old outline cleanly together with the old glyphs.
+        // Build tight outline mask within 4px of `tm` strictly matching the
+        // detected outline color (excluding screentone background pixels) so
+        // full white halos erase cleanly down to true outer artwork pixels.
         final nearTm = _dilateMask(tm, workW, workH, 4);
         final oMask = Uint8List(n);
         var outlinePx = 0;
@@ -1686,7 +1780,10 @@ class BubbleRoiAnalyzer {
             final dO = _dist3(rBuf[k], gBuf[k], bBuf[k], or, og, ob);
             final dB = _dist3(rBuf[k], gBuf[k], bBuf[k], bgR, bgG, bgB);
             final dF = _dist3(rBuf[k], gBuf[k], bBuf[k], fgR, fgG, fgB);
-            if (dO < dF && (dO < dB || dO < 42.0)) {
+            final matchesOutline = isFreeText
+                ? (dO < dF && dO < dB * 0.85 && dO < 44.0)
+                : (dO < dF && (dO < dB || dO < 42.0));
+            if (matchesOutline) {
               oMask[k] = 1;
               outlinePx++;
             }
@@ -1788,6 +1885,7 @@ class BubbleRoiAnalyzer {
 
     return _TextRegionAnalysis(
       tm: tm,
+      borderWallMask: borderWallMask,
       outlineMask: outlineMask,
       fgCand: fgCand,
       rBuf: rBuf,
@@ -1848,15 +1946,31 @@ class BubbleRoiAnalyzer {
       }
     }
 
+    var maxProj = 0;
+    for (var idx = 0; idx < axisLen; idx++) {
+      if (proj[idx] > maxProj) {
+        maxProj = proj[idx];
+      }
+    }
+    // Tolerate 1..2px inter-column noise (e.g. faint scanner grain, pink
+    // watermark speckles, or waving kana tails) so distinct vertical columns
+    // never weld into a single wide blob.
+    final valleyThresh = maxProj >= 12
+        ? (maxProj * 0.04).floor().clamp(
+            0,
+            math.max(1, (crossLen * 0.025).floor()),
+          )
+        : 0;
+
     final segs = <(int, int)>[];
     var i = 0;
     while (i < axisLen) {
-      if (proj[i] == 0) {
+      if (proj[i] <= valleyThresh) {
         i++;
         continue;
       }
       var e = i;
-      while (e < axisLen && proj[e] > 0) {
+      while (e < axisLen && proj[e] > valleyThresh) {
         e++;
       }
       segs.add((i, e - 1));
@@ -1951,13 +2065,26 @@ class BubbleRoiAnalyzer {
         colW = (cc75 * 0.92).clamp(6.0, maxPlausibleColW);
       }
     }
+    var effectiveColumnCount = main.length;
+    if (effectiveColumnCount == 1 &&
+        axisLen >= crossLen * 0.45 &&
+        rawColW > colW * 1.65 &&
+        colW >= 6.0) {
+      final inferred = (rawColW / (colW * 1.18)).round().clamp(1, 8);
+      if (inferred > effectiveColumnCount) {
+        effectiveColumnCount = inferred;
+      }
+    }
     if (sourceText != null) {
       final charCount = sourceText
           .replaceAll(RegExp(r'[\s\p{P}\p{S}]', unicode: true), '')
           .runes
           .length;
       if (charCount >= 3) {
-        final charsPerTrack = math.max(1, (charCount / main.length).ceil());
+        final charsPerTrack = math.max(
+          1,
+          (charCount / effectiveColumnCount).ceil(),
+        );
         final trackEmBound = (crossLen / charsPerTrack) * 1.35;
         if (colW / 0.88 > trackEmBound && trackEmBound >= 8.0) {
           colW = (trackEmBound * 0.88).clamp(6.0, maxPlausibleColW);
@@ -2004,7 +2131,7 @@ class BubbleRoiAnalyzer {
       emPx: emPx,
       colPitchPx: colPitchPx,
       strokeRatioQ: q,
-      columnCount: main.length,
+      columnCount: effectiveColumnCount,
     );
   }
 
@@ -2057,6 +2184,41 @@ class BubbleRoiAnalyzer {
     }
     final sorted = List<double>.of(values)..sort();
     return sorted[(sorted.length - 1) ~/ 2];
+  }
+
+  static Uint8List _dilateMaskUnclamped(Uint8List src, int bw, int bh, int r) {
+    final mask = Uint8List(bw * bh);
+    if (bw <= 0 || bh <= 0) {
+      return mask;
+    }
+    final horiz = Uint8List(bw * bh);
+    for (var y = 0; y < bh; y++) {
+      final row = y * bw;
+      for (var x = 0; x < bw; x++) {
+        if (src[row + x] == 0) {
+          continue;
+        }
+        final xStart = math.max(0, x - r);
+        final xEnd = math.min(bw - 1, x + r);
+        for (var nx = xStart; nx <= xEnd; nx++) {
+          horiz[row + nx] = 1;
+        }
+      }
+    }
+    for (var y = 0; y < bh; y++) {
+      final row = y * bw;
+      for (var x = 0; x < bw; x++) {
+        if (horiz[row + x] == 0) {
+          continue;
+        }
+        final yStart = math.max(0, y - r);
+        final yEnd = math.min(bh - 1, y + r);
+        for (var ny = yStart; ny <= yEnd; ny++) {
+          mask[ny * bw + x] = 1;
+        }
+      }
+    }
+    return mask;
   }
 
   static Uint8List _dilateMask(Uint8List tm, int bw, int bh, int r) {
@@ -2618,6 +2780,7 @@ class _ComponentStats {
 class _TextRegionAnalysis {
   const _TextRegionAnalysis({
     required this.tm,
+    required this.borderWallMask,
     required this.outlineMask,
     required this.fgCand,
     required this.rBuf,
@@ -2643,6 +2806,7 @@ class _TextRegionAnalysis {
   });
 
   final Uint8List tm;
+  final Uint8List? borderWallMask;
   final Uint8List? outlineMask;
   final Uint8List fgCand;
   final Uint8List rBuf;
