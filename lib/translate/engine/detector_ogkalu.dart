@@ -341,7 +341,160 @@ class DetectorOgkalu implements BubbleDetector {
       ));
     }
 
-    return matched;
+    return splitOverlappingBubbleBoxes(matched);
+  }
+
+  /// Clips each bubble's outer [bubbleBox] when multiple `textBox`es share or
+  /// overlap the same conjoined twin bubble, ensuring neither bubble's layout
+  /// region ever intrudes into its neighbor's `textBox` or safe zone.
+  static List<({Rect textBox, Rect? bubbleBox, BubbleKind kind})>
+  splitOverlappingBubbleBoxes(
+    List<({Rect textBox, Rect? bubbleBox, BubbleKind kind})> items,
+  ) {
+    if (items.length <= 1) {
+      return items;
+    }
+    final clipped = computeClippedSafeBoxes(
+      textBoxes: [for (final it in items) it.textBox],
+      bubbleBoxes: [for (final it in items) it.bubbleBox],
+    );
+    return [
+      for (var i = 0; i < items.length; i++)
+        (
+          textBox: items[i].textBox,
+          bubbleBox: items[i].bubbleBox == null ? null : clipped[i],
+          kind: items[i].kind,
+        ),
+    ];
+  }
+
+  /// Computes non-overlapping normalized safe layout boxes for a page's bubbles
+  /// by splitting shared or overlapping [bubbleBoxes] along the midpoint
+  /// between neighboring [textBoxes] while preserving each bubble's own text.
+  static List<Rect> computeClippedSafeBoxes({
+    required List<Rect> textBoxes,
+    required List<Rect?> bubbleBoxes,
+  }) {
+    final count = textBoxes.length;
+    final boxes = <Rect>[
+      for (var i = 0; i < count; i++)
+        _unionOrSelf(textBoxes[i], bubbleBoxes[i]),
+    ];
+
+    const double gap = 0.002;
+    for (var i = 0; i < count; i++) {
+      for (var j = i + 1; j < count; j++) {
+        final a = boxes[i];
+        final b = boxes[j];
+        final inter = a.intersect(b);
+        if (inter.width <= 0 || inter.height <= 0) {
+          continue;
+        }
+        final ta = textBoxes[i];
+        final tb = textBoxes[j];
+        final dx = (ta.center.dx - tb.center.dx).abs();
+        final dy = (ta.center.dy - tb.center.dy).abs();
+
+        // Decide primary separation axis based on relative textBox geometry:
+        // prefer horizontal split when textBoxes sit side-by-side (typical
+        // conjoined Japanese vertical twin bubbles), otherwise vertical split.
+        final horizGap = math.max(tb.left - ta.right, ta.left - tb.right);
+        final vertGap = math.max(tb.top - ta.bottom, ta.top - tb.bottom);
+        final splitHoriz = horizGap >= vertGap
+            ? (horizGap > -0.02 || dx >= dy)
+            : (dx > dy * 1.25);
+
+        if (splitHoriz) {
+          final aIsLeft = ta.center.dx <= tb.center.dx;
+          final leftTb = aIsLeft ? ta : tb;
+          final rightTb = aIsLeft ? tb : ta;
+          final midX = leftTb.right <= rightTb.left
+              ? (leftTb.right + rightTb.left) * 0.5
+              : (leftTb.center.dx + rightTb.center.dx) * 0.5;
+          final leftIdx = aIsLeft ? i : j;
+          final rightIdx = aIsLeft ? j : i;
+          final leftBox = boxes[leftIdx];
+          final rightBox = boxes[rightIdx];
+          final newLeftRight = math.max(
+            math.min(leftTb.right, midX),
+            math.min(leftBox.right, midX - gap),
+          );
+          final newRightLeft = math.min(
+            math.max(rightTb.left, midX),
+            math.max(rightBox.left, midX + gap),
+          );
+          if (newLeftRight > leftBox.left + 1e-4) {
+            boxes[leftIdx] = Rect.fromLTRB(
+              leftBox.left,
+              leftBox.top,
+              newLeftRight,
+              leftBox.bottom,
+            );
+          }
+          if (rightBox.right > newRightLeft + 1e-4) {
+            boxes[rightIdx] = Rect.fromLTRB(
+              newRightLeft,
+              rightBox.top,
+              rightBox.right,
+              rightBox.bottom,
+            );
+          }
+        } else {
+          final aIsTop = ta.center.dy <= tb.center.dy;
+          final topTb = aIsTop ? ta : tb;
+          final botTb = aIsTop ? tb : ta;
+          final midY = topTb.bottom <= botTb.top
+              ? (topTb.bottom + botTb.top) * 0.5
+              : (topTb.center.dy + botTb.center.dy) * 0.5;
+          final topIdx = aIsTop ? i : j;
+          final botIdx = aIsTop ? j : i;
+          final topBox = boxes[topIdx];
+          final botBox = boxes[botIdx];
+          final newTopBottom = math.max(
+            math.min(topTb.bottom, midY),
+            math.min(topBox.bottom, midY - gap),
+          );
+          final newBotTop = math.min(
+            math.max(botTb.top, midY),
+            math.max(botBox.top, midY + gap),
+          );
+          if (newTopBottom > topBox.top + 1e-4) {
+            boxes[topIdx] = Rect.fromLTRB(
+              topBox.left,
+              topBox.top,
+              topBox.right,
+              newTopBottom,
+            );
+          }
+          if (botBox.bottom > newBotTop + 1e-4) {
+            boxes[botIdx] = Rect.fromLTRB(
+              botBox.left,
+              newBotTop,
+              botBox.right,
+              botBox.bottom,
+            );
+          }
+        }
+      }
+    }
+    return boxes;
+  }
+
+  static Rect _unionOrSelf(Rect textBox, Rect? bubbleBox) {
+    if (bubbleBox == null) {
+      return Rect.fromLTRB(
+        textBox.left.clamp(0.0, 1.0),
+        textBox.top.clamp(0.0, 1.0),
+        textBox.right.clamp(0.0, 1.0),
+        textBox.bottom.clamp(0.0, 1.0),
+      );
+    }
+    return Rect.fromLTRB(
+      math.min(textBox.left, bubbleBox.left).clamp(0.0, 1.0),
+      math.min(textBox.top, bubbleBox.top).clamp(0.0, 1.0),
+      math.max(textBox.right, bubbleBox.right).clamp(0.0, 1.0),
+      math.max(textBox.bottom, bubbleBox.bottom).clamp(0.0, 1.0),
+    );
   }
 
   static double _iou(Rect a, Rect b) {

@@ -78,6 +78,7 @@ class PageLayoutInput {
     required this.imageHeight,
     required this.bubbles,
     this.encodedImageBytes,
+    this.decodedRgba,
     this.fontSizePolicy = FontSizePolicy.perBubble,
     this.horizontalPolicy = HorizontalTextPolicy.followSource,
     this.generatePatches = true,
@@ -87,6 +88,10 @@ class PageLayoutInput {
   final int imageHeight;
   final List<BubbleLayoutInput> bubbles;
   final Uint8List? encodedImageBytes;
+
+  /// Optional pre-decoded RGBA pixel buffer (`imageWidth * imageHeight * 4`)
+  /// used when `img.decodeImage` cannot decode formats such as AVIF/HEIC/WebP.
+  final Uint8List? decodedRgba;
   final FontSizePolicy fontSizePolicy;
   final HorizontalTextPolicy horizontalPolicy;
   final bool generatePatches;
@@ -145,7 +150,15 @@ class BubbleLayoutOutput {
     'bubbleId': bubbleId,
     'glyphs': [
       for (final g in glyphs)
-        <Object>[g.char, g.center.dx, g.center.dy, g.fontSize, g.rotate90],
+        <Object>[
+          g.char,
+          g.center.dx,
+          g.center.dy,
+          g.fontSize,
+          g.rotate90,
+          g.isTcy,
+          g.fontWeight,
+        ],
     ],
     'inkArgb': inkArgb,
     'usedFontSize': usedFontSize,
@@ -164,5 +177,7 @@ class BubbleLayoutOutput {
     Offset((raw[1] as num).toDouble(), (raw[2] as num).toDouble()),
     (raw[3] as num).toDouble(),
     rotate90: raw[4] as bool,
+    isTcy: raw.length > 5 && raw[5] as bool,
+    fontWeight: raw.length > 6 ? (raw[6] as num).toInt() : 500,
   );
 }

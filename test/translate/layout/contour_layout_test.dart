@@ -153,71 +153,78 @@ void main() {
       );
     }
 
-    final rotatedChars = result.glyphs
-        .where((g) => g.rotate90)
-        .map((g) => g.char)
-        .toSet();
-    expect(rotatedChars, containsAll(['「', '」', '—', '…']));
+    // v2 maps CJK vertical punctuation via VMAP (`﹁`, `﹂`, `︱`, `︙`) without
+    // double `rotate90`; residual brackets/tilde still set `rotate90: true`.
+    final glyphChars = result.glyphs.map((g) => g.char).toSet();
+    expect(glyphChars, containsAll(['﹁', '﹂', '︱', '︙']));
+    for (final g in result.glyphs) {
+      if (ContourTypesetter.verticalPunctuationMap.values.contains(g.char)) {
+        expect(
+          g.rotate90,
+          isFalse,
+          reason: 'VMAP glyph "${g.char}" must not double-rotate',
+        );
+      }
+    }
   });
 
-  test(
-    'ROI analyzer generates PNG erasure patch, fills holes and selects ink',
-    () async {
-      final whitePng = _makeBubblePng();
-      final darkPng = _makeBubblePng(darkBubble: true);
-      const runner = LayoutIsolateRunner(useIsolate: true);
+  test('ROI analyzer generates PNG erasure patch, fills holes and selects ink', () async {
+    final whitePng = _makeBubblePng();
+    final darkPng = _makeBubblePng(darkBubble: true);
+    const runner = LayoutIsolateRunner(useIsolate: true);
 
-      final whiteOut = await runner.runPageLayout(
-        PageLayoutInput(
-          imageWidth: 400,
-          imageHeight: 600,
-          encodedImageBytes: whitePng,
-          bubbles: const [
-            BubbleLayoutInput(
-              bubbleId: 'b0',
-              order: 0,
-              kind: BubbleKind.dialogue,
-              textBox: Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
-              bubbleBox: Rect.fromLTRB(0.20, 0.20, 0.80, 0.70),
-              orientation: TextOrientation.vertical,
-              sourceText: 'テスト',
-              translatedText: '你好世界！',
-            ),
-          ],
-        ),
-      );
+    final whiteOut = await runner.runPageLayout(
+      PageLayoutInput(
+        imageWidth: 400,
+        imageHeight: 600,
+        encodedImageBytes: whitePng,
+        bubbles: const [
+          BubbleLayoutInput(
+            bubbleId: 'b0',
+            order: 0,
+            kind: BubbleKind.dialogue,
+            textBox: Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+            bubbleBox: Rect.fromLTRB(0.20, 0.20, 0.80, 0.70),
+            orientation: TextOrientation.vertical,
+            sourceText: 'テスト',
+            translatedText: '你好世界！',
+          ),
+        ],
+      ),
+    );
 
-      expect(whiteOut, hasLength(1));
-      final b0 = whiteOut.first;
-      expect(b0.falsePositive, isFalse);
-      expect(b0.inkArgb, 0xFF1A1A1A);
-      expect(b0.patchPngBytes, isNotNull);
-      expect(b0.patchRect, isNotNull);
-      // Verify PNG magic signature (B5: PNG encoding only).
-      expect(b0.patchPngBytes!.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
+    expect(whiteOut, hasLength(1));
+    final b0 = whiteOut.first;
+    expect(b0.falsePositive, isFalse);
+    // Sampled ink on white bubble is dark (matching drawn stroke RGB 20,20,20).
+    expect((b0.inkArgb >> 16) & 0xFF, lessThan(60));
+    expect(b0.patchPngBytes, isNotNull);
+    expect(b0.patchRect, isNotNull);
+    // Verify PNG magic signature (B5: PNG encoding only).
+    expect(b0.patchPngBytes!.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
 
-      final darkOut = LayoutIsolateRunner.computePageLayoutSync(
-        PageLayoutInput(
-          imageWidth: 400,
-          imageHeight: 600,
-          encodedImageBytes: darkPng,
-          bubbles: const [
-            BubbleLayoutInput(
-              bubbleId: 'b1',
-              order: 0,
-              kind: BubbleKind.dialogue,
-              textBox: Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
-              bubbleBox: Rect.fromLTRB(0.20, 0.20, 0.80, 0.70),
-              orientation: TextOrientation.vertical,
-              sourceText: '暗い',
-              translatedText: '深色气泡',
-            ),
-          ],
-        ),
-      );
-      expect(darkOut.first.inkArgb, 0xFFF5F5F5);
-    },
-  );
+    final darkOut = LayoutIsolateRunner.computePageLayoutSync(
+      PageLayoutInput(
+        imageWidth: 400,
+        imageHeight: 600,
+        encodedImageBytes: darkPng,
+        bubbles: const [
+          BubbleLayoutInput(
+            bubbleId: 'b1',
+            order: 0,
+            kind: BubbleKind.dialogue,
+            textBox: Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+            bubbleBox: Rect.fromLTRB(0.20, 0.20, 0.80, 0.70),
+            orientation: TextOrientation.vertical,
+            sourceText: '暗い',
+            translatedText: '深色气泡',
+          ),
+        ],
+      ),
+    );
+    // Sampled ink on dark bubble is light (matching drawn stroke RGB 240,240,240).
+    expect((darkOut.first.inkArgb >> 16) & 0xFF, greaterThan(200));
+  });
 
   test('colorful photographic non-bubble ROI is flagged as false positive', () {
     final photo = img.Image(width: 200, height: 200, numChannels: 4);

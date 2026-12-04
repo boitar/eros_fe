@@ -5,12 +5,13 @@ import 'dart:ui' show Rect;
 import 'package:image/image.dart' as img;
 
 import '../contract/settings.dart';
+import '../engine/detector_ogkalu.dart';
 import 'chamfer_field.dart';
 import 'contour_typesetter.dart';
 import 'layout_models.dart';
 
-/// Pure-Dart Isolate runner for bubble contour analysis, PNG background patch
-/// synthesis (B5), and contour-aware typesetting.
+/// Pure-Dart Isolate runner for bubble contour analysis, PNG ink-only erasure
+/// patch synthesis (B5), and v0.7 contour-aware typesetting.
 ///
 /// Only [TransferableTypedData] and plain Map/primitive payloads cross isolate
 /// boundaries; `ui.Image` is never transferred.
@@ -30,6 +31,9 @@ class LayoutIsolateRunner {
     final encodedTransfer = input.encodedImageBytes == null
         ? null
         : TransferableTypedData.fromList([input.encodedImageBytes!]);
+    final rgbaTransfer = input.decodedRgba == null
+        ? null
+        : TransferableTypedData.fromList([input.decodedRgba!]);
     final payload = <String, Object?>{
       'imageWidth': input.imageWidth,
       'imageHeight': input.imageHeight,
@@ -38,6 +42,7 @@ class LayoutIsolateRunner {
       'generatePatches': input.generatePatches,
       'bubbles': [for (final b in input.bubbles) b.toMap()],
       'imageData': encodedTransfer,
+      'rgbaData': rgbaTransfer,
     };
 
     final rawResponse = await Isolate.run<Map<String, Object?>>(
@@ -55,53 +60,93 @@ class LayoutIsolateRunner {
     const typesetter = ContourTypesetter();
 
     img.Image? decoded;
-    if (input.encodedImageBytes != null &&
+    if (input.decodedRgba != null &&
+        input.imageWidth > 0 &&
+        input.imageHeight > 0 &&
+        input.decodedRgba!.length >= input.imageWidth * input.imageHeight * 4) {
+      final rgba = input.decodedRgba!;
+      decoded = img.Image.fromBytes(
+        width: input.imageWidth,
+        height: input.imageHeight,
+        bytes: rgba.buffer,
+        bytesOffset: rgba.offsetInBytes,
+        numChannels: 4,
+      );
+    } else if (input.encodedImageBytes != null &&
         input.encodedImageBytes!.isNotEmpty) {
-      decoded = img.decodeImage(input.encodedImageBytes!);
+      try {
+        decoded = img.decodeImage(input.encodedImageBytes!);
+      } catch (_) {
+        decoded = null;
+      }
     }
 
     final imgW = decoded?.width ?? input.imageWidth;
     final imgH = decoded?.height ?? input.imageHeight;
 
-    final unifiedFontSize = input.fontSizePolicy == FontSizePolicy.unifyPage
-        ? typesetter.computeUnifiedPageFontSize(
-            bubbles: [
-              for (final b in input.bubbles)
-                (
-                  text: b.translatedText,
-                  textBox: b.textBox,
-                  bubbleBox: b.bubbleBox,
-                ),
-            ],
-            imageWidth: imgW,
-            imageHeight: imgH,
-          )
-        : null;
+    // Split overlapping/shared twin-bubble safe boxes so neighboring bubbles
+    // never collide during vertical/horizontal typesetting.
+    final clippedSafeBoxes = DetectorOgkalu.computeClippedSafeBoxes(
+      textBoxes: [for (final b in input.bubbles) b.textBox],
+      bubbleBoxes: [for (final b in input.bubbles) b.bubbleBox],
+    );
 
-    final outputs = <BubbleLayoutOutput>[];
-    for (final bubble in input.bubbles) {
-      final BubbleContourField field;
-      Uint8List? patchPngBytes;
-      Rect? patchRect;
+    final fields = <BubbleContourField>[];
+    final patchBytesList = <Uint8List?>[];
+    final patchRects = <Rect?>[];
 
+    for (var i = 0; i < input.bubbles.length; i++) {
+      final bubble = input.bubbles[i];
+      final safeClip = input.bubbles.length > 1 ? clippedSafeBoxes[i] : null;
       if (decoded != null) {
         final analyzed = analyzer.analyzeAndPatch(
           sourceImage: decoded,
           textBox: bubble.textBox,
           bubbleBox: bubble.bubbleBox,
           generatePatch: input.generatePatches,
+          safeBoundsClip: safeClip,
         );
-        field = analyzed.field;
-        patchPngBytes = analyzed.patchPngBytes;
-        patchRect = patchPngBytes != null ? field.roiNorm : null;
+        fields.add(analyzed.field);
+        patchBytesList.add(analyzed.patchPngBytes);
+        patchRects.add(analyzed.patchRect);
       } else {
-        field = analyzer.buildSyntheticContour(
-          textBox: bubble.textBox,
-          bubbleBox: bubble.bubbleBox,
-          imageWidth: imgW,
-          imageHeight: imgH,
+        fields.add(
+          analyzer.buildSyntheticContour(
+            textBox: bubble.textBox,
+            bubbleBox: bubble.bubbleBox,
+            imageWidth: imgW,
+            imageHeight: imgH,
+            safeBoundsClip: safeClip,
+          ),
         );
+        patchBytesList.add(null);
+        patchRects.add(null);
       }
+    }
+
+    final unifiedFontSize = input.fontSizePolicy == FontSizePolicy.unifyPage
+        ? typesetter.computeUnifiedPageFontSize(
+            bubbles: [
+              for (var i = 0; i < input.bubbles.length; i++)
+                (
+                  text: input.bubbles[i].translatedText,
+                  textBox: input.bubbles[i].textBox,
+                  bubbleBox: clippedSafeBoxes[i],
+                ),
+            ],
+            imageWidth: imgW,
+            imageHeight: imgH,
+            fields: fields,
+          )
+        : null;
+
+    final outputs = <BubbleLayoutOutput>[];
+    for (var i = 0; i < input.bubbles.length; i++) {
+      final bubble = input.bubbles[i];
+      final field = fields[i];
+      final patchPngBytes = patchBytesList[i];
+      final patchRect = patchRects[i];
+      final safeClip = clippedSafeBoxes[i];
 
       if (field.falsePositive) {
         outputs.add(
@@ -123,7 +168,7 @@ class LayoutIsolateRunner {
       final layout = typesetter.typeset(
         text: bubble.translatedText,
         textBox: bubble.textBox,
-        bubbleBox: bubble.bubbleBox,
+        bubbleBox: safeClip,
         field: field,
         orientation: orientation,
         imageWidth: imgW,
@@ -150,6 +195,8 @@ class LayoutIsolateRunner {
   static Map<String, Object?> _isolateEntry(Map<String, Object?> payload) {
     final transfer = payload['imageData'] as TransferableTypedData?;
     final bytes = transfer?.materialize().asUint8List();
+    final rgbaTransfer = payload['rgbaData'] as TransferableTypedData?;
+    final rgba = rgbaTransfer?.materialize().asUint8List();
     final rawBubbles = payload['bubbles'] as List<Object?>;
     final bubbles = [
       for (final item in rawBubbles)
@@ -161,6 +208,7 @@ class LayoutIsolateRunner {
       imageHeight: payload['imageHeight'] as int,
       bubbles: bubbles,
       encodedImageBytes: bytes,
+      decodedRgba: rgba,
       fontSizePolicy: FontSizePolicy.values[payload['fontSizePolicy'] as int],
       horizontalPolicy:
           HorizontalTextPolicy.values[payload['horizontalPolicy'] as int],

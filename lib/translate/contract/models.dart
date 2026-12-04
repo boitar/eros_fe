@@ -378,11 +378,19 @@ class GlyphPlacement {
     this.center,
     this.fontSize, {
     this.rotate90 = false,
+    this.isTcy = false,
+    this.fontWeight = 500,
   });
   final String char;
   final Offset center;
   final double fontSize;
   final bool rotate90;
+
+  /// Whether this glyph cell is a vertical tate-chu-yoko run (e.g. `24`, `!?`).
+  final bool isTcy;
+
+  /// CSS-style numeric font weight (`400`..`700`, default `500`).
+  final int fontWeight;
 }
 
 @immutable

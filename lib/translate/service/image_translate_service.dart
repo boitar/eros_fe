@@ -434,11 +434,19 @@ class ImageTranslateService implements ImageTranslateHost {
     0.44,
     0.44,
   );
+  // Generous horizontal padding (~6.5% extra margin per side) so the narration
+  // caption sits comfortably inside the rounded frame.
+  static const Rect previewNarrationInnerRect = Rect.fromLTRB(
+    0.095,
+    0.135,
+    0.405,
+    0.405,
+  );
   static const Rect previewNarrationTextRect = Rect.fromLTRB(
-    0.09,
-    0.14,
-    0.41,
-    0.40,
+    0.115,
+    0.15,
+    0.385,
+    0.39,
   );
 
   @override
@@ -462,7 +470,7 @@ class ImageTranslateService implements ImageTranslateHost {
         order: 1,
         kind: BubbleKind.narration,
         textBox: previewNarrationTextRect,
-        bubbleBox: previewNarrationRect,
+        bubbleBox: previewNarrationInnerRect,
         orientation: TextOrientation.horizontal,
         sourceText: '放課後の教室にて',
         translatedText: '放学后的教室里',

@@ -9,6 +9,13 @@ import 'package:path/path.dart' as p;
 class PatchStore {
   PatchStore(this.rootDir);
 
+  /// Versioned suffix for v2 ink-only transparent erasure patches.
+  /// Legacy v1 patches (`.png` without `_v2.png`) trigger automatic rebuild.
+  static const String currentPatchSuffix = '_v2.png';
+
+  static bool isCurrentPatchFile(String? patchFile) =>
+      patchFile != null && patchFile.endsWith(currentPatchSuffix);
+
   final String rootDir;
 
   /// Writes PNG bytes atomically and returns the path relative to [rootDir].
@@ -21,7 +28,10 @@ class PatchStore {
     final safeGid = _sanitize(gid);
     final safeKey = _sanitize(imageKey);
     final safeBubble = _sanitize(bubbleId);
-    final relativePath = p.join(safeGid, '${safeKey}_$safeBubble.png');
+    final relativePath = p.join(
+      safeGid,
+      '${safeKey}_$safeBubble$currentPatchSuffix',
+    );
     final fullPath = resolvePath(relativePath);
     final dir = Directory(p.dirname(fullPath));
     if (!dir.existsSync()) {

@@ -55,7 +55,9 @@ class TranslateScheduler {
   final LayoutIsolateRunner _layoutRunner;
 
   /// Runs detection + OCR on the `model` lane if no cached layer exists yet.
-  Future<({TranslationLayer layer, Uint8List? imageBytes})>
+  Future<
+    ({TranslationLayer layer, Uint8List? imageBytes, Uint8List? decodedRgba})
+  >
   ensureDetectedLayer({
     required String gid,
     required TranslateImageRef imageRef,
@@ -67,11 +69,13 @@ class TranslateScheduler {
   }) async {
     final cached = await repository.getLayer(imageRef.imageKey);
     if (cached != null) {
-      return (layer: cached, imageBytes: null);
+      return (layer: cached, imageBytes: null, decodedRgba: null);
     }
 
     final handle = lanes.model
-        .enqueue<({TranslationLayer layer, Uint8List bytes})>(
+        .enqueue<
+          ({TranslationLayer layer, Uint8List bytes, Uint8List? decodedRgba})
+        >(
           priority: priority,
           tag: tag,
           action: () async {
@@ -79,7 +83,7 @@ class TranslateScheduler {
             final rechecked = await repository.getLayer(imageRef.imageKey);
             final bytes = await imageRef.loadBytes();
             if (rechecked != null) {
-              return (layer: rechecked, bytes: bytes);
+              return (layer: rechecked, bytes: bytes, decodedRgba: null);
             }
             onStage?.call(PageTranslatePhase.detecting, progress: 0.15);
 
@@ -175,12 +179,16 @@ class TranslateScheduler {
               updatedAt: DateTime.now().toUtc(),
             );
             await repository.saveLayer(layer);
-            return (layer: layer, bytes: bytes);
+            return (layer: layer, bytes: bytes, decodedRgba: rgba);
           },
         );
 
     final out = await handle.future;
-    return (layer: out.layer, imageBytes: out.bytes);
+    return (
+      layer: out.layer,
+      imageBytes: out.bytes,
+      decodedRgba: out.decodedRgba,
+    );
   }
 
   /// Runs translation on the `network` lane and persists a new version under
@@ -281,6 +289,7 @@ class TranslateScheduler {
     required int priority,
     required String tag,
     Uint8List? imageBytes,
+    Uint8List? decodedRgba,
     Future<Uint8List> Function()? loadBytesIfNeeded,
   }) async {
     if (layer.bubbles.isEmpty) {
@@ -292,10 +301,44 @@ class TranslateScheduler {
           priority: priority,
           tag: tag,
           action: () async {
-            final needsPatches = layer.bubbles.any((b) => b.patchFile == null);
+            // Rebuild patches when missing OR stored in legacy v1 format so
+            // upgrading to v2 ink-only patches requires no manual cache clear.
+            final needsPatches = layer.bubbles.any(
+              (b) => !PatchStore.isCurrentPatchFile(b.patchFile),
+            );
             Uint8List? bytes = imageBytes;
-            if (needsPatches && bytes == null && loadBytesIfNeeded != null) {
+            Uint8List? rgba = decodedRgba;
+            var resolvedWidth = layer.imageWidth;
+            var resolvedHeight = layer.imageHeight;
+            if (needsPatches &&
+                rgba == null &&
+                bytes == null &&
+                loadBytesIfNeeded != null) {
               bytes = await loadBytesIfNeeded();
+            }
+            if (needsPatches &&
+                rgba == null &&
+                bytes != null &&
+                bytes.isNotEmpty) {
+              // Ensure formats not supported by pure-Dart `package:image`
+              // (such as AVIF/HEIC/extended WebP) still get real v2 patches
+              // via Flutter's native codec fallback.
+              img.Image? pureDecoded;
+              try {
+                pureDecoded = img.decodeImage(bytes);
+              } catch (_) {
+                pureDecoded = null;
+              }
+              if (pureDecoded == null) {
+                try {
+                  final nativeDecoded = await decodeImageToRgba(bytes);
+                  rgba = nativeDecoded.rgba;
+                  resolvedWidth = nativeDecoded.width;
+                  resolvedHeight = nativeDecoded.height;
+                } catch (_) {
+                  // Fall back to synthetic contour if native decode fails.
+                }
+              }
             }
 
             final inputs = <BubbleLayoutInput>[];
@@ -322,15 +365,17 @@ class TranslateScheduler {
               return (layer: layer, renders: const <BubbleRender>[]);
             }
 
+            final hasSourcePixels = rgba != null || bytes != null;
             final outputs = await _layoutRunner.runPageLayout(
               PageLayoutInput(
-                imageWidth: layer.imageWidth,
-                imageHeight: layer.imageHeight,
+                imageWidth: resolvedWidth,
+                imageHeight: resolvedHeight,
                 bubbles: inputs,
-                encodedImageBytes: needsPatches ? bytes : null,
+                encodedImageBytes: needsPatches && rgba == null ? bytes : null,
+                decodedRgba: needsPatches ? rgba : null,
                 fontSizePolicy: settings.fontSize,
                 horizontalPolicy: settings.horizontal,
-                generatePatches: needsPatches && bytes != null,
+                generatePatches: needsPatches && hasSourcePixels,
               ),
             );
 
@@ -346,7 +391,8 @@ class TranslateScheduler {
               }
               var patchFile = bubble.patchFile;
               var patchRect = bubble.patchRect;
-              if (patchFile == null && out.patchPngBytes != null) {
+              if (!PatchStore.isCurrentPatchFile(patchFile) &&
+                  out.patchPngBytes != null) {
                 patchFile = await patchStore.savePatch(
                   gid: layer.gid,
                   imageKey: layer.imageKey,

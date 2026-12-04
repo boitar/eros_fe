@@ -91,9 +91,15 @@ class _ReaderTranslatePaintHostState extends State<ReaderTranslatePaintHost> {
   }
 }
 
-/// Paints translated bubbles, inpainted patches, wipe reveal transitions,
-/// waiting shimmers, and source-switch flowing borders directly inside
-/// [ExtendedImage.afterPaintImage] so zoom & pan stay pixel-locked.
+/// Paints translated bubbles, v2 ink-only transparent patches, wipe reveal
+/// transitions, waiting shimmers, and source-switch flowing borders directly
+/// inside [ExtendedImage.afterPaintImage] so zoom & pan stay pixel-locked.
+///
+/// Uses a strict **Two-Pass** architecture:
+/// - **Pass 1**: All visible bubble erasure patches (and wipe blur veils)
+/// - **Pass 2**: All visible bubble translated glyphs
+/// so an adjacent or conjoined twin bubble's erasure patch can NEVER paint over
+/// a neighboring bubble's rendered text.
 abstract final class TranslateLayerPainter {
   static String? resolveFontFamilyName(String settingFamily) {
     return switch (settingFamily) {
@@ -101,6 +107,19 @@ abstract final class TranslateLayerPainter {
       'kai' => 'Kaiti SC',
       _ => null,
     };
+  }
+
+  static FontWeight resolveFontWeight(int weight) {
+    if (weight <= 400) {
+      return FontWeight.w400;
+    }
+    if (weight <= 500) {
+      return FontWeight.w500;
+    }
+    if (weight <= 600) {
+      return FontWeight.w600;
+    }
+    return FontWeight.w700;
   }
 
   static void paintPage({
@@ -140,7 +159,7 @@ abstract final class TranslateLayerPainter {
         if (hasShown) {
           continue;
         }
-        final r = _denormalize(normBox, destinationRect).inflate(4);
+        final r = _denormalize(normBox, destinationRect).inflate(3);
         final rrect = RRect.fromRectAndRadius(r, const Radius.circular(8));
         canvas.drawRRect(rrect, Paint()..color = const Color(0x145AAAFF));
         final topY = r.top + r.height * (phase * 1.6 - 0.6);
@@ -162,7 +181,8 @@ abstract final class TranslateLayerPainter {
       }
     }
 
-    // 2. Render each bubble (instant for cache, animated wipe for fresh).
+    // Collect visible bubble paint records once for strict Two-Pass rendering.
+    final items = <_BubblePaintItem>[];
     for (final bubble in bubbles) {
       if (bridge.isBubbleShowingOriginal(ser, bubble.bubbleId)) {
         continue;
@@ -181,63 +201,147 @@ abstract final class TranslateLayerPainter {
       final elapsedAfterEnd = anim == null
           ? ReaderTranslateBridge.accentFadeMs + 1
           : nowMs - (anim.startMs + anim.durationMs);
-
-      if (!isHiding &&
+      final settled =
+          !isHiding &&
           p >= 0.999 &&
-          elapsedAfterEnd >= ReaderTranslateBridge.accentFadeMs) {
-        _drawSettledBubble(
-          canvas: canvas,
-          destinationRect: destinationRect,
-          ser: ser,
-          bubble: bubble,
-          patch: patch,
-          fontFamily: fontFamily,
-          bridge: bridge,
-        );
-      } else {
-        _drawAnimatedBubble(
-          canvas: canvas,
-          destinationRect: destinationRect,
-          sourceImage: sourceImage,
+          elapsedAfterEnd >= ReaderTranslateBridge.accentFadeMs;
+      final accentCool = anim == null
+          ? 1.0
+          : (elapsedAfterEnd / ReaderTranslateBridge.accentFadeMs).clamp(
+              0.0,
+              1.0,
+            );
+      items.add(
+        _BubblePaintItem(
           bubble: bubble,
           under: anim?.under,
           patch: patch,
           progress: p,
           isHiding: isHiding,
+          settled: settled,
+          accentCool: accentCool,
+        ),
+      );
+    }
+
+    // 2. PASS 1: Draw all bubble erasure patches & wipe blur veils first.
+    for (final item in items) {
+      if (item.settled) {
+        _drawPatch(
+          canvas,
+          destinationRect,
+          item.bubble,
+          item.patch,
+          opacity: 1.0,
+        );
+      } else if (item.isHiding) {
+        _drawPatch(
+          canvas,
+          destinationRect,
+          item.bubble,
+          item.patch,
+          opacity: item.progress,
+        );
+      } else {
+        _drawAnimatedBubbleBackground(
+          canvas: canvas,
+          destinationRect: destinationRect,
+          sourceImage: sourceImage,
+          bubble: item.bubble,
+          under: item.under,
+          patch: item.patch,
+          progress: item.progress,
           fontFamily: fontFamily,
-          accentCool: anim == null
-              ? 1.0
-              : (elapsedAfterEnd / ReaderTranslateBridge.accentFadeMs).clamp(
-                  0.0,
-                  1.0,
-                ),
         );
       }
     }
 
-    // 3. Flowing luminous border on retained translations while switching source.
+    // 3. PASS 2: Draw all bubble translated glyphs on top of all patches.
+    for (final item in items) {
+      if (item.settled) {
+        _drawSettledGlyphs(
+          canvas: canvas,
+          destinationRect: destinationRect,
+          ser: ser,
+          bubble: item.bubble,
+          fontFamily: fontFamily,
+          bridge: bridge,
+        );
+      } else if (item.isHiding) {
+        _paintGlyphs(
+          canvas,
+          destinationRect,
+          item.bubble,
+          fontFamily: fontFamily,
+          colorOverride: null,
+          opacity: item.progress,
+        );
+      } else {
+        _drawAnimatedBubbleGlyphs(
+          canvas: canvas,
+          destinationRect: destinationRect,
+          bubble: item.bubble,
+          progress: item.progress,
+          fontFamily: fontFamily,
+          accentCool: item.accentCool,
+        );
+      }
+    }
+
+    // 4. Flowing luminous border on retained translations while switching source.
     if (bridge.isPageUpdatingExisting(ser)) {
       final phase = (nowMs % 900) / 900.0;
       for (final bubble in bubbles) {
         if (bridge.isBubbleShowingOriginal(ser, bubble.bubbleId)) {
           continue;
         }
-        final rect = _denormalize(bubble.textBox, destinationRect).inflate(5);
+        final rect = _denormalize(bubble.textBox, destinationRect).inflate(4);
         _drawFlowingDashedBorder(canvas, rect, phase);
       }
     }
   }
 
-  static void _drawSettledBubble({
+  /// Direct two-pass rendering helper for standalone / offscreen acceptance
+  /// rendering (e.g. verifying real `p024.jpg` or synthetic pages with real
+  /// Flutter fonts and v2 patches).
+  static void paintSettledBubblesDirect({
+    required Canvas canvas,
+    required Rect destinationRect,
+    required List<BubbleRender> bubbles,
+    required Map<String, ui.Image> patchesByBubbleId,
+    String? fontFamily,
+  }) {
+    // Pass 1: all patches.
+    for (final bubble in bubbles) {
+      _drawPatch(
+        canvas,
+        destinationRect,
+        bubble,
+        patchesByBubbleId[bubble.bubbleId],
+        opacity: 1.0,
+      );
+    }
+    // Pass 2: all glyphs.
+    for (final bubble in bubbles) {
+      _paintGlyphs(
+        canvas,
+        destinationRect,
+        bubble,
+        fontFamily: fontFamily,
+        colorOverride: null,
+        opacity: 1.0,
+      );
+    }
+  }
+
+  static void _drawSettledGlyphs({
     required Canvas canvas,
     required Rect destinationRect,
     required int ser,
     required BubbleRender bubble,
-    required ui.Image? patch,
     required String? fontFamily,
     required ReaderTranslateBridge bridge,
   }) {
-    _drawPatch(canvas, destinationRect, bubble, patch, opacity: 1.0);
     final picture = bridge.getOrRecordGlyphPicture(
       ser: ser,
       bubble: bubble,
@@ -263,7 +367,7 @@ abstract final class TranslateLayerPainter {
     canvas.restore();
   }
 
-  static void _drawAnimatedBubble({
+  static void _drawAnimatedBubbleBackground({
     required Canvas canvas,
     required Rect destinationRect,
     required ui.Image sourceImage,
@@ -271,39 +375,29 @@ abstract final class TranslateLayerPainter {
     required BubbleRender? under,
     required ui.Image? patch,
     required double progress,
-    required bool isHiding,
     required String? fontFamily,
-    required double accentCool,
   }) {
-    if (isHiding) {
-      _drawPatch(canvas, destinationRect, bubble, patch, opacity: progress);
-      _paintGlyphs(
-        canvas,
-        destinationRect,
-        bubble,
-        fontFamily: fontFamily,
-        colorOverride: null,
-        opacity: progress,
-      );
-      return;
-    }
-
     final boxRect = _denormalize(bubble.textBox, destinationRect);
-    final padRect = boxRect.inflate(6);
+    final tightRect = boxRect.inflate(2);
+    final softRadius = Radius.circular(
+      (math.min(tightRect.width, tightRect.height) * 0.24).clamp(4.0, 18.0),
+    );
+    final softClip = RRect.fromRectAndRadius(tightRect, softRadius);
     final blurP = (progress / 0.22).clamp(0.0, 1.0);
     final fp = _easeInOutCubic(((progress - 0.18) / 0.54).clamp(0.0, 1.0));
-    final fy = ui.lerpDouble(padRect.top, padRect.bottom, fp)!;
+    final fy = ui.lerpDouble(tightRect.top, tightRect.bottom, fp)!;
 
-    // Below wipe frontier: blurred original (or previous translated text when
-    // switching source) + subtle white veil.
-    if (fy < padRect.bottom) {
+    // Below wipe frontier: tightly clipped soft-rounded blur + subtle veil
+    // inside `textBox` so animation never blurs across black bubble outlines.
+    if (fy < tightRect.bottom) {
       final belowRect = Rect.fromLTRB(
-        padRect.left,
+        tightRect.left,
         fy,
-        padRect.right,
-        padRect.bottom,
+        tightRect.right,
+        tightRect.bottom,
       );
       canvas.save();
+      canvas.clipRRect(softClip);
       canvas.clipRect(belowRect);
 
       final wipeProgram = TranslateShaders.wipeProgram;
@@ -318,20 +412,20 @@ abstract final class TranslateLayerPainter {
               1.0,
             ),
           )
-          ..setFloat(3, blurP * 4.5)
-          ..setFloat(4, 0.18 * blurP)
+          ..setFloat(3, blurP * 3.8)
+          ..setFloat(4, 0.14 * blurP)
           ..setImageSampler(0, sourceImage);
         canvas.save();
         canvas.translate(destinationRect.left, destinationRect.top);
         canvas.drawRect(
-          padRect.shift(-destinationRect.topLeft),
+          tightRect.shift(-destinationRect.topLeft),
           Paint()..shader = shader,
         );
         canvas.restore();
       } else {
         if (under != null) {
           _drawPatch(canvas, destinationRect, under, patch, opacity: 1.0);
-          final sigma = blurP * 3.5;
+          final sigma = blurP * 3.2;
           if (sigma > 0.2) {
             canvas.saveLayer(
               belowRect,
@@ -354,7 +448,7 @@ abstract final class TranslateLayerPainter {
             canvas.restore();
           }
         } else if (blurP > 0.01) {
-          final sigma = blurP * 4.5;
+          final sigma = blurP * 3.8;
           canvas.saveLayer(
             belowRect,
             Paint()
@@ -374,73 +468,93 @@ abstract final class TranslateLayerPainter {
           canvas.restore();
         }
         if (blurP > 0.01) {
+          final inkColor = Color(bubble.inkArgb);
+          final isLightInk = inkColor.computeLuminance() > 0.5;
+          final veilColor = isLightInk ? Colors.black : Colors.white;
           canvas.drawRect(
             boxRect,
-            Paint()..color = Colors.white.withValues(alpha: 0.18 * blurP),
+            Paint()..color = veilColor.withValues(alpha: 0.14 * blurP),
           );
         }
       }
       canvas.restore();
     }
 
-    // Above wipe frontier: draw clean patch + reveal translated glyphs with
-    // #2F6FE0 accent blue cooling to ink color.
+    // Above wipe frontier: draw clean v2 transparent ink-only patch.
     if (fp > 0) {
+      final patchRect = _denormalize(
+        bubble.patchRect ?? bubble.textBox,
+        destinationRect,
+      );
       final aboveRect = Rect.fromLTRB(
-        padRect.left,
-        padRect.top,
-        padRect.right,
+        math.min(tightRect.left, patchRect.left),
+        math.min(tightRect.top, patchRect.top),
+        math.max(tightRect.right, patchRect.right),
         fy,
       );
       canvas.save();
       canvas.clipRect(aboveRect);
       _drawPatch(canvas, destinationRect, bubble, patch, opacity: 1.0);
       canvas.restore();
+    }
+  }
 
-      final inkColor = Color(bubble.inkArgb);
-      final span = math.max(1.0, padRect.height);
-      final maxX = bubble.glyphs.isEmpty
-          ? 0.0
-          : bubble.glyphs.map((g) => g.center.dx).reduce(math.max);
+  static void _drawAnimatedBubbleGlyphs({
+    required Canvas canvas,
+    required Rect destinationRect,
+    required BubbleRender bubble,
+    required double progress,
+    required String? fontFamily,
+    required double accentCool,
+  }) {
+    final boxRect = _denormalize(bubble.textBox, destinationRect);
+    final tightRect = boxRect.inflate(2);
+    final fp = _easeInOutCubic(((progress - 0.18) / 0.54).clamp(0.0, 1.0));
+    if (fp <= 0) {
+      return;
+    }
 
-      for (final glyph in bubble.glyphs) {
-        final gx =
-            destinationRect.left + glyph.center.dx * destinationRect.width;
-        final gy =
-            destinationRect.top + glyph.center.dy * destinationRect.height;
-        final fontSize = (glyph.fontSize * destinationRect.height).clamp(
-          6.0,
-          128.0,
-        );
-        final col =
-            ((maxX - glyph.center.dx) *
-                    destinationRect.width /
-                    math.max(1.0, fontSize))
-                .round();
-        final reach = ((gy - padRect.top) / span) + col * 0.035;
-        final t = ((fp - reach) / 0.10).clamp(0.0, 1.0);
-        if (t <= 0) {
-          continue;
-        }
-        final alpha = _easeInOutCubic(t);
-        final cool =
-            (((fp - reach - 0.05) / 0.45).clamp(0.0, 1.0) *
-                    (((progress - 0.55) / 0.45) + 0.35).clamp(0.0, 1.0))
-                .clamp(accentCool, 1.0);
-        final color = Color.lerp(
-          kTranslateAccentBlue,
-          inkColor,
-          cool,
-        )!.withValues(alpha: alpha);
-        _paintSingleGlyph(
-          canvas,
-          glyph,
-          Offset(gx, gy),
-          fontSize,
-          color,
-          fontFamily,
-        );
+    final inkColor = Color(bubble.inkArgb);
+    final span = math.max(1.0, tightRect.height);
+    final maxX = bubble.glyphs.isEmpty
+        ? 0.0
+        : bubble.glyphs.map((g) => g.center.dx).reduce(math.max);
+
+    for (final glyph in bubble.glyphs) {
+      final gx = destinationRect.left + glyph.center.dx * destinationRect.width;
+      final gy = destinationRect.top + glyph.center.dy * destinationRect.height;
+      final fontSize = (glyph.fontSize * destinationRect.height).clamp(
+        6.0,
+        128.0,
+      );
+      final col =
+          ((maxX - glyph.center.dx) *
+                  destinationRect.width /
+                  math.max(1.0, fontSize))
+              .round();
+      final reach = ((gy - tightRect.top) / span) + col * 0.035;
+      final t = ((fp - reach) / 0.10).clamp(0.0, 1.0);
+      if (t <= 0) {
+        continue;
       }
+      final alpha = _easeInOutCubic(t);
+      final cool =
+          (((fp - reach - 0.05) / 0.45).clamp(0.0, 1.0) *
+                  (((progress - 0.55) / 0.45) + 0.35).clamp(0.0, 1.0))
+              .clamp(accentCool, 1.0);
+      final color = Color.lerp(
+        kTranslateAccentBlue,
+        inkColor,
+        cool,
+      )!.withValues(alpha: alpha);
+      _paintSingleGlyph(
+        canvas,
+        glyph,
+        Offset(gx, gy),
+        fontSize,
+        color,
+        fontFamily,
+      );
     }
   }
 
@@ -451,9 +565,9 @@ abstract final class TranslateLayerPainter {
     ui.Image? patch, {
     required double opacity,
   }) {
-    final normPatchRect = bubble.patchRect ?? bubble.textBox;
-    final dest = _denormalize(normPatchRect, destinationRect);
     if (patch != null) {
+      final normPatchRect = bubble.patchRect ?? bubble.textBox;
+      final dest = _denormalize(normPatchRect, destinationRect);
       final paint = Paint()
         ..filterQuality = FilterQuality.medium
         ..color = Colors.white.withValues(alpha: opacity);
@@ -465,10 +579,25 @@ abstract final class TranslateLayerPainter {
       );
       return;
     }
-    // Fallback clean bubble background fill when patch PNG is not yet decoded.
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(dest.inflate(2), const Radius.circular(6)),
-      Paint()..color = const Color(0xFFFCFCFD).withValues(alpha: opacity),
+    // NEVER draw a solid RRect over `bubble.patchRect` (which may be wider than
+    // the text). If a patch PNG is transiently still decoding, paint only a
+    // subtle inset oval strictly inside `bubble.textBox` so outlines stay safe.
+    final textDest = _denormalize(bubble.textBox, destinationRect);
+    final inset = math.min(
+      2.0,
+      math.min(textDest.width, textDest.height) * 0.08,
+    );
+    final ovalRect = textDest.deflate(inset);
+    if (ovalRect.isEmpty) {
+      return;
+    }
+    final isLightInk = Color(bubble.inkArgb).computeLuminance() > 0.5;
+    final fillColor = isLightInk
+        ? const Color(0xFF141416)
+        : const Color(0xFFFCFCFD);
+    canvas.drawOval(
+      ovalRect,
+      Paint()..color = fillColor.withValues(alpha: opacity * 0.92),
     );
   }
 
@@ -484,7 +613,6 @@ abstract final class TranslateLayerPainter {
       alpha: opacity,
     );
     if (bubble.glyphs.isEmpty && bubble.text.isNotEmpty) {
-      // Fallback paragraph layout if a bubble provides text without glyphs.
       final box = _denormalize(bubble.textBox, destinationRect);
       final tp = TextPainter(
         text: TextSpan(
@@ -531,14 +659,34 @@ abstract final class TranslateLayerPainter {
     Color color,
     String? fontFamily,
   ) {
+    final double effectiveFontSize;
+    final double? letterSpacing;
+    if (glyph.isTcy) {
+      final charLen = glyph.char.runes.length;
+      if (charLen >= 3) {
+        effectiveFontSize = fontSize * 0.62;
+        letterSpacing = -fontSize * 0.04;
+      } else if (charLen == 2) {
+        effectiveFontSize = fontSize * 0.80;
+        letterSpacing = -fontSize * 0.03;
+      } else {
+        effectiveFontSize = fontSize;
+        letterSpacing = null;
+      }
+    } else {
+      effectiveFontSize = fontSize;
+      letterSpacing = null;
+    }
+
     final tp = TextPainter(
       text: TextSpan(
         text: glyph.char,
         style: TextStyle(
           color: color,
-          fontSize: fontSize,
+          fontSize: effectiveFontSize,
           fontFamily: fontFamily,
-          fontWeight: FontWeight.w500,
+          fontWeight: resolveFontWeight(glyph.fontWeight),
+          letterSpacing: letterSpacing,
           height: 1.0,
         ),
       ),
@@ -589,4 +737,24 @@ abstract final class TranslateLayerPainter {
 
   static double _easeInOutCubic(double t) =>
       t < 0.5 ? 4 * t * t * t : 1 - math.pow(-2 * t + 2, 3) / 2;
+}
+
+class _BubblePaintItem {
+  const _BubblePaintItem({
+    required this.bubble,
+    required this.under,
+    required this.patch,
+    required this.progress,
+    required this.isHiding,
+    required this.settled,
+    required this.accentCool,
+  });
+
+  final BubbleRender bubble;
+  final BubbleRender? under;
+  final ui.Image? patch;
+  final double progress;
+  final bool isHiding;
+  final bool settled;
+  final double accentCool;
 }

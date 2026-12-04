@@ -267,6 +267,7 @@ class _FlutterOrtSession implements OrtSession {
   final String modelPath;
   bool usedHardwareEp;
   final Future<fort.OrtSession> Function()? reopenCpuSession;
+  Future<fort.OrtSession>? _reopenFuture;
   bool _hasSucceededOnce = false;
   bool _closed = false;
 
@@ -275,11 +276,25 @@ class _FlutterOrtSession implements OrtSession {
     if (_closed) {
       throw StateError('ONNX Runtime session already closed');
     }
+    // If another concurrent call is already recreating the CPU session, wait
+    // for it instead of running against the dying hardware-EP session.
+    final pendingReopen = _reopenFuture;
+    if (pendingReopen != null) {
+      await pendingReopen;
+      if (_closed) {
+        throw StateError('ONNX Runtime session already closed');
+      }
+    }
+
+    final activeSession = _inner;
     try {
-      final out = await _runOnce(inputs);
+      final out = await _runOnce(activeSession, inputs);
       _hasSucceededOnce = true;
       return out;
     } on PlatformException catch (e, stack) {
+      if (_closed) {
+        throw StateError('ONNX Runtime session already closed');
+      }
       if (usedHardwareEp &&
           !_hasSucceededOnce &&
           reopenCpuSession != null &&
@@ -289,16 +304,18 @@ class _FlutterOrtSession implements OrtSession {
           '(${e.code}: ${e.message}); recreating CPU session and retrying',
           stackTrace: stack,
         );
+        final cpuSession = await _recreateCpuSession();
+        if (_closed) {
+          throw StateError('ONNX Runtime session already closed');
+        }
         try {
-          await _inner.close();
-        } catch (_) {}
-        _inner = await reopenCpuSession!();
-        usedHardwareEp = false;
-        try {
-          final out = await _runOnce(inputs);
+          final out = await _runOnce(cpuSession, inputs);
           _hasSucceededOnce = true;
           return out;
         } on PlatformException catch (retryErr) {
+          if (_closed) {
+            throw StateError('ONNX Runtime session already closed');
+          }
           throw LocalRecognitionFailed(
             retryErr.message?.isNotEmpty == true
                 ? '[${retryErr.code}] ${retryErr.message}'
@@ -314,7 +331,45 @@ class _FlutterOrtSession implements OrtSession {
     }
   }
 
-  Future<Map<String, OrtTensor>> _runOnce(Map<String, OrtTensor> inputs) async {
+  Future<fort.OrtSession> _recreateCpuSession() {
+    final existing = _reopenFuture;
+    if (existing != null) {
+      return existing;
+    }
+    late final Future<fort.OrtSession> future;
+    future = () async {
+      try {
+        final previous = _inner;
+        try {
+          await previous.close();
+        } catch (_) {}
+        if (_closed) {
+          throw StateError('ONNX Runtime session already closed');
+        }
+        final created = await reopenCpuSession!();
+        if (_closed) {
+          try {
+            await created.close();
+          } catch (_) {}
+          throw StateError('ONNX Runtime session already closed');
+        }
+        _inner = created;
+        usedHardwareEp = false;
+        return created;
+      } finally {
+        if (identical(_reopenFuture, future)) {
+          _reopenFuture = null;
+        }
+      }
+    }();
+    _reopenFuture = future;
+    return future;
+  }
+
+  Future<Map<String, OrtTensor>> _runOnce(
+    fort.OrtSession session,
+    Map<String, OrtTensor> inputs,
+  ) async {
     final ortInputs = <String, fort.OrtValue>{};
     Map<String, fort.OrtValue>? ortOutputs;
     try {
@@ -322,7 +377,7 @@ class _FlutterOrtSession implements OrtSession {
         ortInputs[entry.key] = await _toOrtValue(entry.value);
       }
 
-      ortOutputs = await _inner.run(ortInputs);
+      ortOutputs = await session.run(ortInputs);
       final result = <String, OrtTensor>{};
       for (final entry in ortOutputs.entries) {
         result[entry.key] = await _fromOrtValue(entry.value);
@@ -358,9 +413,16 @@ class _FlutterOrtSession implements OrtSession {
       return;
     }
     _closed = true;
+    final inFlightReopen = _reopenFuture;
     try {
       await _inner.close();
     } catch (_) {}
+    if (inFlightReopen != null) {
+      try {
+        final created = await inFlightReopen;
+        await created.close();
+      } catch (_) {}
+    }
   }
 
   static Future<fort.OrtValue> _toOrtValue(OrtTensor tensor) async {

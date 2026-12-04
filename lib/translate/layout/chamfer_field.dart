@@ -4,10 +4,13 @@ import 'dart:ui' show Rect;
 
 import 'package:image/image.dart' as img;
 
-/// Compact 1-byte chamfer distance field computed on a half-resolution bubble ROI.
+/// Compact 1-byte chamfer distance field computed on a bubble contour ROI.
 ///
-/// Temporary buffers are strictly bounded (capped to <= 320px per side,
-/// 1 byte per pixel) so per-page scratch memory stays well below 1 MB.
+/// Decoupled from the tight text-ink erasure [patchRect]: the contour ROI spans
+/// the enclosing speech bubble so typesetting flows naturally along curved
+/// borders, while the erasure patch stays tightly bounded to `textBox + pad`
+/// with transparent exterior pixels (`alpha == 0`) so bubble outlines, tails,
+/// and panel frames remain 100% intact.
 class BubbleContourField {
   BubbleContourField({
     required this.roiNorm,
@@ -20,12 +23,16 @@ class BubbleContourField {
     required this.inkArgb,
     required this.usedEllipseFallback,
     required this.falsePositive,
+    this.sourceEmNorm,
+    this.sourceColPitchNorm,
+    this.strokeRatioQ,
+    this.sourceColumnCount = 0,
   });
 
-  /// Normalized ROI rectangle in full-image `[0, 1]` coordinates.
+  /// Normalized contour ROI rectangle in full-image `[0, 1]` coordinates.
   final Rect roiNorm;
 
-  /// Half-resolution grid dimensions.
+  /// Contour grid dimensions.
   final int width;
   final int height;
 
@@ -39,6 +46,20 @@ class BubbleContourField {
   final int inkArgb;
   final bool usedEllipseFallback;
   final bool falsePositive;
+
+  /// Measured original source text em-size normalized to full-image height,
+  /// or `null` when unavailable (e.g. synthetic contour without source pixels).
+  final double? sourceEmNorm;
+
+  /// Measured original column pitch normalized to full-image height, or `null`.
+  final double? sourceColPitchNorm;
+
+  /// Measured stroke-width to column-width ratio (`stroke / colW`) for font
+  /// weight calibration (`app.js:69, 228`).
+  final double? strokeRatioQ;
+
+  /// Number of detected primary columns in the original text.
+  final int sourceColumnCount;
 
   /// Peak temporary buffer size in bytes for this contour field.
   int get bufferBytes => chamfer.length;
@@ -61,46 +82,94 @@ class BubbleContourField {
   }
 
   /// Checks whether a normalized box centered at `(nx, ny)` with half-width
-  /// `halfW` and half-height `halfH` stays completely inside the contour mask.
-  bool containsNormBox(double nx, double ny, double halfW, double halfH) {
+  /// `halfW` and half-height `halfH` stays completely inside the contour mask
+  /// with at least [minDistGridPx] distance from the contour boundary.
+  bool containsNormBox(
+    double nx,
+    double ny,
+    double halfW,
+    double halfH, {
+    double minDistGridPx = 0.0,
+  }) {
     if (nx - halfW < roiNorm.left ||
         nx + halfW > roiNorm.right ||
         ny - halfH < roiNorm.top ||
         ny + halfH > roiNorm.bottom) {
       return false;
     }
-    // Check center, 4 corners, and 4 edge midpoints against the interior mask
-    // so glyphs never clip or spill past curved elliptical bubble borders.
-    const eps = 0.95;
+    const eps = 0.92;
     final dx = halfW * eps;
     final dy = halfH * eps;
-    return distanceAtNorm(nx, ny) >= 1.0 &&
-        distanceAtNorm(nx - dx, ny - dy) > 0 &&
-        distanceAtNorm(nx + dx, ny - dy) > 0 &&
-        distanceAtNorm(nx - dx, ny + dy) > 0 &&
-        distanceAtNorm(nx + dx, ny + dy) > 0 &&
-        distanceAtNorm(nx - dx, ny) > 0 &&
-        distanceAtNorm(nx + dx, ny) > 0 &&
-        distanceAtNorm(nx, ny - dy) > 0 &&
-        distanceAtNorm(nx, ny + dy) > 0;
+    final centerMin = math.max(1.0, minDistGridPx);
+    final edgeMin = minDistGridPx > 0 ? minDistGridPx : 0.01;
+    return distanceAtNorm(nx, ny) >= centerMin &&
+        distanceAtNorm(nx - dx, ny - dy) >= edgeMin &&
+        distanceAtNorm(nx + dx, ny - dy) >= edgeMin &&
+        distanceAtNorm(nx - dx, ny + dy) >= edgeMin &&
+        distanceAtNorm(nx + dx, ny + dy) >= edgeMin &&
+        distanceAtNorm(nx - dx, ny) >= edgeMin &&
+        distanceAtNorm(nx + dx, ny) >= edgeMin &&
+        distanceAtNorm(nx, ny - dy) >= edgeMin &&
+        distanceAtNorm(nx, ny + dy) >= edgeMin;
   }
 
   /// Computes the longest interior vertical span `[topNorm, bottomNorm]` along
   /// normalized column `nx` with minimum erosion margin `marginPx` in grid units.
-  (double, double)? verticalSpanAt(double nx, {double marginPx = 1.0}) {
+  ///
+  /// When [halfWidthNorm] > 0, checks left/center/right (`nx - halfWidthNorm`,
+  /// `nx`, `nx + halfWidthNorm`) matching `app.js:201` (`okPt`).
+  (double, double)? verticalSpanAt(
+    double nx, {
+    double marginPx = 1.0,
+    double halfWidthNorm = 0.0,
+    double? seedYNorm,
+  }) {
     if (width <= 0 || height <= 0 || roiNorm.width <= 0) {
       return null;
     }
-    final gx = ((nx - roiNorm.left) / roiNorm.width * width).floor().clamp(
-      0,
-      width - 1,
-    );
+    final gxCenter = ((nx - roiNorm.left) / roiNorm.width * width).floor();
+    final gxLeft = halfWidthNorm > 0
+        ? ((nx - halfWidthNorm - roiNorm.left) / roiNorm.width * width).floor()
+        : gxCenter;
+    final gxRight = halfWidthNorm > 0
+        ? ((nx + halfWidthNorm - roiNorm.left) / roiNorm.width * width).floor()
+        : gxCenter;
+    if (gxLeft < 0 || gxRight >= width) {
+      return null;
+    }
     final threshold = (marginPx * 3.0).ceil();
+
+    bool okRow(int y) {
+      final row = y * width;
+      return chamfer[row + gxCenter] >= threshold &&
+          chamfer[row + gxLeft] >= threshold &&
+          chamfer[row + gxRight] >= threshold;
+    }
+
+    if (seedYNorm != null) {
+      final gySeed = ((seedYNorm - roiNorm.top) / roiNorm.height * height)
+          .floor()
+          .clamp(0, height - 1);
+      if (okRow(gySeed)) {
+        var t = gySeed;
+        var b = gySeed;
+        while (t > 0 && okRow(t - 1)) {
+          t--;
+        }
+        while (b + 1 < height && okRow(b + 1)) {
+          b++;
+        }
+        final top = roiNorm.top + (t / height) * roiNorm.height;
+        final bottom = roiNorm.top + ((b + 1) / height) * roiNorm.height;
+        return (top, bottom);
+      }
+    }
+
     var bestStart = -1;
     var bestLen = 0;
     var runStart = -1;
     for (var y = 0; y < height; y++) {
-      if (chamfer[y * width + gx] >= threshold) {
+      if (okRow(y)) {
         runStart = runStart < 0 ? y : runStart;
       } else if (runStart >= 0) {
         final len = y - runStart;
@@ -129,7 +198,11 @@ class BubbleContourField {
 
   /// Computes the longest interior horizontal span `[leftNorm, rightNorm]` along
   /// normalized row `ny` with minimum erosion margin `marginPx` in grid units.
-  (double, double)? horizontalSpanAt(double ny, {double marginPx = 1.0}) {
+  (double, double)? horizontalSpanAt(
+    double ny, {
+    double marginPx = 1.0,
+    double? seedXNorm,
+  }) {
     if (width <= 0 || height <= 0 || roiNorm.height <= 0) {
       return null;
     }
@@ -138,10 +211,30 @@ class BubbleContourField {
       height - 1,
     );
     final threshold = (marginPx * 3.0).ceil();
+    final rowOffset = gy * width;
+
+    if (seedXNorm != null) {
+      final gxSeed = ((seedXNorm - roiNorm.left) / roiNorm.width * width)
+          .floor()
+          .clamp(0, width - 1);
+      if (chamfer[rowOffset + gxSeed] >= threshold) {
+        var l = gxSeed;
+        var r = gxSeed;
+        while (l > 0 && chamfer[rowOffset + l - 1] >= threshold) {
+          l--;
+        }
+        while (r + 1 < width && chamfer[rowOffset + r + 1] >= threshold) {
+          r++;
+        }
+        final left = roiNorm.left + (l / width) * roiNorm.width;
+        final right = roiNorm.left + ((r + 1) / width) * roiNorm.width;
+        return (left, right);
+      }
+    }
+
     var bestStart = -1;
     var bestLen = 0;
     var runStart = -1;
-    final rowOffset = gy * width;
     for (var x = 0; x < width; x++) {
       if (chamfer[rowOffset + x] >= threshold) {
         runStart = runStart < 0 ? x : runStart;
@@ -171,17 +264,27 @@ class BubbleContourField {
   }
 }
 
-/// Computes bubble ROI contour, chamfer distance field, and PNG erasure patch.
+/// Computes v0.7-aligned ink-only transparent erasure PNG patches (Gauss-Seidel
+/// Laplacian diffusion on dilated text-ink pixels only) and decoupled bubble
+/// contour chamfer distance fields.
 class BubbleRoiAnalyzer {
-  const BubbleRoiAnalyzer({this.expandRatio = 0.25, this.maxHalfResDim = 256});
+  const BubbleRoiAnalyzer({
+    this.expandRatio = 0.25,
+    this.maxHalfResDim = 320,
+    this.inpaintIterations = 56,
+  });
 
-  /// Expands textBox by 25% on each side to capture the enclosing bubble.
+  /// Expands ROI when building synthetic fallback contours.
   final double expandRatio;
 
-  /// Caps half-resolution grid dimension so scratch memory stays well < 1 MB.
+  /// Caps contour grid dimension so per-bubble scratch memory stays well < 1 MB
+  /// while keeping thin 1.5px outlines intact via extremal downsampling.
   final int maxHalfResDim;
 
-  /// Computes normalized ROI by expanding [textBox] by 25% (and unioning with
+  /// Gauss-Seidel Laplacian diffusion iterations on ink-mask pixels only.
+  final int inpaintIterations;
+
+  /// Computes normalized contour ROI by expanding [textBox] (and unioning with
   /// [bubbleBox] when present), clamped to `[0, 1]`.
   Rect computeRoiNorm(Rect textBox, Rect? bubbleBox) {
     final base = bubbleBox == null
@@ -208,15 +311,19 @@ class BubbleRoiAnalyzer {
     Rect? bubbleBox,
     int imageWidth = 800,
     int imageHeight = 1200,
+    Rect? safeBoundsClip,
   }) {
     final roiNorm = computeRoiNorm(textBox, bubbleBox);
-    final (gw, gh) = _halfResDims(roiNorm, imageWidth, imageHeight);
+    final (gw, gh) = _contourGridDims(roiNorm, imageWidth, imageHeight);
     final mask = _buildEllipseMask(
       roiNorm: roiNorm,
       targetBox: bubbleBox ?? textBox,
       gw: gw,
       gh: gh,
     );
+    if (safeBoundsClip != null) {
+      _applySafeBoundsClip(mask, roiNorm, safeBoundsClip, gw, gh);
+    }
     final chamfer = computeChamfer34(mask, gw, gh);
     return BubbleContourField(
       roiNorm: roiNorm,
@@ -232,124 +339,112 @@ class BubbleRoiAnalyzer {
     );
   }
 
-  /// Analyzes a decoded [sourceImage] within the bubble ROI and optionally
-  /// produces a PNG background erasure patch (B5: PNG only).
-  ({BubbleContourField field, Uint8List? patchPngBytes}) analyzeAndPatch({
+  /// Analyzes a decoded [sourceImage] within [textBox] and optionally produces
+  /// an ink-only transparent RGBA PNG erasure patch strictly bounded to
+  /// `textBox + pad` (never `bubbleBox + 25%`).
+  ({BubbleContourField field, Uint8List? patchPngBytes, Rect? patchRect})
+  analyzeAndPatch({
     required img.Image sourceImage,
     required Rect textBox,
     Rect? bubbleBox,
     required bool generatePatch,
+    Rect? safeBoundsClip,
   }) {
     final imgW = sourceImage.width;
     final imgH = sourceImage.height;
-    final roiNorm = computeRoiNorm(textBox, bubbleBox);
-    final rx0 = (roiNorm.left * imgW).floor().clamp(0, imgW - 1);
-    final ry0 = (roiNorm.top * imgH).floor().clamp(0, imgH - 1);
-    final rx1 = (roiNorm.right * imgW).ceil().clamp(rx0 + 1, imgW);
-    final ry1 = (roiNorm.bottom * imgH).ceil().clamp(ry0 + 1, imgH);
-    final roiW = rx1 - rx0;
-    final roiH = ry1 - ry0;
 
-    final (gw, gh) = _halfResDims(roiNorm, imgW, imgH);
-    final halfLuma = Uint8List(gw * gh);
-    final halfR = Uint8List(gw * gh);
-    final halfG = Uint8List(gw * gh);
-    final halfB = Uint8List(gw * gh);
-
-    for (var gy = 0; gy < gh; gy++) {
-      final sy = (ry0 + ((gy + 0.5) * roiH / gh).floor()).clamp(ry0, ry1 - 1);
-      final rowOff = gy * gw;
-      for (var gx = 0; gx < gw; gx++) {
-        final sx = (rx0 + ((gx + 0.5) * roiW / gw).floor()).clamp(rx0, rx1 - 1);
-        final pixel = sourceImage.getPixel(sx, sy);
-        final r = pixel.r.toInt().clamp(0, 255);
-        final g = pixel.g.toInt().clamp(0, 255);
-        final b = pixel.b.toInt().clamp(0, 255);
-        final idx = rowOff + gx;
-        halfR[idx] = r;
-        halfG[idx] = g;
-        halfB[idx] = b;
-        halfLuma[idx] = ((r * 77 + g * 150 + b * 29) >> 8).clamp(0, 255);
-      }
-    }
-
-    // Estimate dominant background color inside the textBox region.
-    final bg = _estimateBackgroundColor(
-      roiNorm: roiNorm,
-      textBox: textBox,
-      gw: gw,
-      gh: gh,
-      rBuf: halfR,
-      gBuf: halfG,
-      bBuf: halfB,
-      lumaBuf: halfLuma,
+    // 1. Tight patch window strictly around textBox (+3..5px pad, app.js:33-35).
+    final pad = (math.max(imgW, imgH) / 420.0).round().clamp(3, 5);
+    final px0 = ((textBox.left * imgW).floor() - pad).clamp(0, imgW - 1);
+    final py0 = ((textBox.top * imgH).floor() - pad).clamp(0, imgH - 1);
+    final px1 = ((textBox.right * imgW).ceil() + pad).clamp(px0 + 1, imgW);
+    final py1 = ((textBox.bottom * imgH).ceil() + pad).clamp(py0 + 1, imgH);
+    final bw = px1 - px0;
+    final bh = py1 - py0;
+    final patchRectNorm = Rect.fromLTRB(
+      px0 / imgW,
+      py0 / imgH,
+      px1 / imgW,
+      py1 / imgH,
     );
 
-    // Filter obvious colorful photographic false positives when no explicit
-    // bubble box was detected and background is neither near-white nor neutral gray.
-    final falsePositive = bubbleBox == null && bg.isColorfulNonBubble;
-
-    // Build flood-filled bubble mask + hole fill.
-    final floodResult = _floodFillBubbleMask(
-      roiNorm: roiNorm,
-      textBox: textBox,
-      gw: gw,
-      gh: gh,
-      rBuf: halfR,
-      gBuf: halfG,
-      bBuf: halfB,
-      bgR: bg.r,
-      bgG: bg.g,
-      bgB: bg.b,
+    // 2. Analyze textBox luminance, ink connected components, column metrics,
+    //    and stroke thickness (app.js:32-80).
+    final analysis = _analyzeTextRegion(
+      sourceImage: sourceImage,
+      x0: px0,
+      y0: py0,
+      bw: bw,
+      bh: bh,
+      imgW: imgW,
+      imgH: imgH,
+      hasBubbleBox: bubbleBox != null,
     );
 
-    final Uint8List mask;
-    final bool usedFallback;
-    if (floodResult.valid) {
-      mask = _fillInternalHoles(floodResult.mask, gw, gh);
-      usedFallback = false;
-    } else {
-      mask = _buildEllipseMask(
-        roiNorm: roiNorm,
-        targetBox: bubbleBox ?? textBox,
-        gw: gw,
-        gh: gh,
+    // 3. Build dilated ink mask & Gauss-Seidel inpainted transparent PNG patch
+    //    (app.js:81-97).
+    final dilateR = (math.max(imgW, imgH) > 1200 && math.min(bw, bh) >= 32)
+        ? 3
+        : 2;
+    final textEraseMask = _dilateMask(analysis.tm, bw, bh, dilateR);
+
+    Uint8List? patchPngBytes;
+    if (generatePatch && !analysis.falsePositive) {
+      patchPngBytes = _inpaintInkOnlyPatchPng(
+        sourceImage: sourceImage,
+        x0: px0,
+        y0: py0,
+        bw: bw,
+        bh: bh,
+        mask: textEraseMask,
+        fgCand: analysis.fgCand,
+        bgR: analysis.bgR,
+        bgG: analysis.bgG,
+        bgB: analysis.bgB,
       );
-      usedFallback = true;
     }
 
-    final chamfer = computeChamfer34(mask, gw, gh);
-    final bgLuma = (bg.r * 77 + bg.g * 150 + bg.b * 29) >> 8;
-    final inkArgb = bgLuma >= 128 ? 0xFF1A1A1A : 0xFFF5F5F5;
+    // 4. Decoupled bubble contour mask & 3-4 chamfer distance field
+    //    (app.js:101-139).
+    final contour = _buildDecoupledBubbleContour(
+      sourceImage: sourceImage,
+      imgW: imgW,
+      imgH: imgH,
+      px0: px0,
+      py0: py0,
+      bw: bw,
+      bh: bh,
+      textBox: textBox,
+      bubbleBox: bubbleBox,
+      analysis: analysis,
+      textEraseMask: textEraseMask,
+      safeBoundsClip: safeBoundsClip,
+    );
 
     final field = BubbleContourField(
-      roiNorm: roiNorm,
-      width: gw,
-      height: gh,
-      chamfer: chamfer,
-      bgR: bg.r,
-      bgG: bg.g,
-      bgB: bg.b,
-      inkArgb: inkArgb,
-      usedEllipseFallback: usedFallback,
-      falsePositive: falsePositive,
+      roiNorm: contour.roiNorm,
+      width: contour.gw,
+      height: contour.gh,
+      chamfer: contour.chamfer,
+      bgR: analysis.bgR,
+      bgG: analysis.bgG,
+      bgB: analysis.bgB,
+      inkArgb: analysis.inkArgb,
+      usedEllipseFallback: contour.usedEllipseFallback,
+      falsePositive: analysis.falsePositive,
+      sourceEmNorm: analysis.emPx > 0 ? analysis.emPx / imgH : null,
+      sourceColPitchNorm: analysis.colPitchPx > 0
+          ? analysis.colPitchPx / imgH
+          : null,
+      strokeRatioQ: analysis.strokeRatioQ > 0 ? analysis.strokeRatioQ : null,
+      sourceColumnCount: analysis.columnCount,
     );
 
-    if (!generatePatch || falsePositive) {
-      return (field: field, patchPngBytes: null);
-    }
-
-    final pngBytes = _renderPatchPng(
-      sourceImage: sourceImage,
-      rx0: rx0,
-      ry0: ry0,
-      roiW: roiW,
-      roiH: roiH,
+    return (
       field: field,
-      mask: mask,
+      patchPngBytes: patchPngBytes,
+      patchRect: patchPngBytes != null ? patchRectNorm : null,
     );
-
-    return (field: field, patchPngBytes: pngBytes);
   }
 
   /// Pure 1-byte `Uint8List` 3-4 chamfer distance transform (0 outside, >0 inside).
@@ -359,7 +454,6 @@ class BubbleRoiAnalyzer {
       dist[i] = binaryMask[i] != 0 ? 255 : 0;
     }
 
-    // Treat ROI perimeter pixels as 1 step inside if masked, or 0 if unmasked.
     for (var x = 0; x < w; x++) {
       if (dist[x] > 3) {
         dist[x] = 3;
@@ -441,11 +535,841 @@ class BubbleRoiAnalyzer {
     return dist;
   }
 
-  (int, int) _halfResDims(Rect roiNorm, int imgW, int imgH) {
+  _TextRegionAnalysis _analyzeTextRegion({
+    required img.Image sourceImage,
+    required int x0,
+    required int y0,
+    required int bw,
+    required int bh,
+    required int imgW,
+    required int imgH,
+    required bool hasBubbleBox,
+  }) {
+    final n = bw * bh;
+    final luma = Float32List(n);
+    final rBuf = Uint8List(n);
+    final gBuf = Uint8List(n);
+    final bBuf = Uint8List(n);
+    var chromaSum = 0;
+
+    for (var y = 0; y < bh; y++) {
+      final sy = y0 + y;
+      final rowOff = y * bw;
+      for (var x = 0; x < bw; x++) {
+        final p = sourceImage.getPixel(x0 + x, sy);
+        final r = p.r.toInt().clamp(0, 255);
+        final g = p.g.toInt().clamp(0, 255);
+        final b = p.b.toInt().clamp(0, 255);
+        final k = rowOff + x;
+        rBuf[k] = r;
+        gBuf[k] = g;
+        bBuf[k] = b;
+        luma[k] = 0.299 * r + 0.587 * g + 0.114 * b;
+        final maxC = math.max(r, math.max(g, b));
+        final minC = math.min(r, math.min(g, b));
+        chromaSum += maxC - minC;
+      }
+    }
+
+    final sorted = Float32List.fromList(luma)..sort();
+    final p005 = sorted[((n - 1) * 0.005).floor()];
+    final p02 = sorted[((n - 1) * 0.02).floor()];
+    final p15 = sorted[((n - 1) * 0.15).floor()];
+    final p50 = sorted[((n - 1) * 0.50).floor()];
+    final p85 = sorted[((n - 1) * 0.85).floor()];
+    final p98 = sorted[((n - 1) * 0.98).floor()];
+    final p995 = sorted[((n - 1) * 0.995).floor()];
+
+    // Determine polarity: normal light/white bubble vs dark/black bubble.
+    // Use p005/p995 so sparse short text (<2% area) inside a dark or white
+    // bubble still detects true ink luminance accurately.
+    final isDarkBubble = p50 < 105.0 && (p995 - p15) >= 35.0;
+    final bgLum = isDarkBubble ? p15 : p85;
+    final inkLum = isDarkBubble ? math.max(p98, p995) : math.min(p02, p005);
+    final rng = math.max(1.0, (bgLum - inkLum).abs());
+
+    // Dominant background RGB & uniformity check.
+    var bgSumR = 0;
+    var bgSumG = 0;
+    var bgSumB = 0;
+    var bgCount = 0;
+    var midCount = 0;
+    for (var k = 0; k < n; k++) {
+      final dBg = (luma[k] - bgLum).abs();
+      final dInk = (luma[k] - inkLum).abs();
+      if (dBg <= 0.14 * rng) {
+        bgSumR += rBuf[k];
+        bgSumG += gBuf[k];
+        bgSumB += bBuf[k];
+        bgCount++;
+      } else if (dInk > 0.25 * rng && dBg > 0.25 * rng) {
+        midCount++;
+      }
+    }
+    final bgR = bgCount > 0 ? (bgSumR ~/ bgCount) : (isDarkBubble ? 20 : 255);
+    final bgG = bgCount > 0 ? (bgSumG ~/ bgCount) : (isDarkBubble ? 20 : 255);
+    final bgB = bgCount > 0 ? (bgSumB ~/ bgCount) : (isDarkBubble ? 20 : 255);
+    final bgRatio = bgCount / math.max(1, n);
+    final midRatio = midCount / math.max(1, n);
+    final meanChroma = chromaSum / math.max(1, n);
+
+    final falsePositive =
+        !hasBubbleBox && meanChroma > 55.0 && bgRatio < 0.25 && midRatio > 0.35;
+
+    // Soft ink threshold captures anti-aliased edges and small furigana/dots
+    // (app.js:44: `soft = bg - 0.18 * rng`).
+    final softThresh = isDarkBubble
+        ? bgLum + math.max(16.0, 0.18 * rng)
+        : bgLum - math.max(16.0, 0.18 * rng);
+    final strongThresh = isDarkBubble
+        ? inkLum - 0.50 * rng
+        : inkLum + 0.50 * rng;
+
+    final fgCand = Uint8List(n);
+    for (var k = 0; k < n; k++) {
+      fgCand[k] = isDarkBubble
+          ? (luma[k] > softThresh ? 1 : 0)
+          : (luma[k] < softThresh ? 1 : 0);
+    }
+
+    // 8-connected components filtering (app.js:47-54): drop border-touching
+    // large components (bubble outlines, tails, panel borders, artwork strokes)
+    // and thin spanning frame lines while preserving all text strokes, dots,
+    // punctuation, and furigana.
+    final lab = Int32List(n)..fillRange(0, n, -1);
+    final stack = Int32List(n);
+    final comps = <_ComponentStats>[];
+
+    for (var k = 0; k < n; k++) {
+      if (fgCand[k] == 0 || lab[k] >= 0) {
+        continue;
+      }
+      final id = comps.length;
+      var minX = bw;
+      var maxX = 0;
+      var minY = bh;
+      var maxY = 0;
+      var cnt = 0;
+      var sp = 0;
+      lab[k] = id;
+      stack[sp++] = k;
+
+      while (sp > 0) {
+        final q = stack[--sp];
+        final qx = q % bw;
+        final qy = q ~/ bw;
+        cnt++;
+        if (qx < minX) {
+          minX = qx;
+        }
+        if (qx > maxX) {
+          maxX = qx;
+        }
+        if (qy < minY) {
+          minY = qy;
+        }
+        if (qy > maxY) {
+          maxY = qy;
+        }
+
+        final yStart = qy > 0 ? qy - 1 : 0;
+        final yEnd = qy + 1 < bh ? qy + 1 : bh - 1;
+        final xStart = qx > 0 ? qx - 1 : 0;
+        final xEnd = qx + 1 < bw ? qx + 1 : bw - 1;
+        for (var ny = yStart; ny <= yEnd; ny++) {
+          final nRow = ny * bw;
+          for (var nx = xStart; nx <= xEnd; nx++) {
+            final m = nRow + nx;
+            if (fgCand[m] != 0 && lab[m] < 0) {
+              lab[m] = id;
+              stack[sp++] = m;
+            }
+          }
+        }
+      }
+      comps.add(
+        _ComponentStats(
+          minX: minX,
+          maxX: maxX,
+          minY: minY,
+          maxY: maxY,
+          count: cnt,
+        ),
+      );
+    }
+
+    final thinLineW = math.max(5, (bw * 0.06).round());
+    final thinLineH = math.max(5, (bh * 0.06).round());
+    final keep = List<bool>.filled(comps.length, false);
+    var keptPixels = 0;
+    for (var i = 0; i < comps.length; i++) {
+      final c = comps[i];
+      final cw = c.maxX - c.minX + 1;
+      final ch = c.maxY - c.minY + 1;
+      final touch =
+          c.minX == 0 || c.minY == 0 || c.maxX == bw - 1 || c.maxY == bh - 1;
+      final isBorderBlock = touch && (cw > 0.35 * bw || ch > 0.35 * bh);
+      final isWideSpan = cw > 0.70 * bw && (touch || ch < thinLineH);
+      final isTallThinLine = ch > 0.70 * bh && cw < thinLineW;
+      final ok = !isBorderBlock && !isWideSpan && !isTallThinLine;
+      keep[i] = ok;
+      if (ok) {
+        keptPixels += c.count;
+      }
+    }
+
+    final tm = Uint8List(n);
+    if (keptPixels > 0) {
+      for (var k = 0; k < n; k++) {
+        final id = lab[k];
+        if (id >= 0 && keep[id]) {
+          tm[k] = 1;
+        }
+      }
+    } else if (comps.isNotEmpty) {
+      // Extreme fallback (e.g. a single giant bold character touching edge):
+      // keep interior pixels of non-thin components so text isn't left un-erased.
+      for (var k = 0; k < n; k++) {
+        final id = lab[k];
+        if (id < 0) {
+          continue;
+        }
+        final c = comps[id];
+        final cw = c.maxX - c.minX + 1;
+        final ch = c.maxY - c.minY + 1;
+        final isThinBorder =
+            (cw > 0.80 * bw && ch < thinLineH) ||
+            (ch > 0.80 * bh && cw < thinLineW);
+        if (!isThinBorder) {
+          final x = k % bw;
+          final y = k ~/ bw;
+          if (x >= 2 && x < bw - 2 && y >= 2 && y < bh - 2) {
+            tm[k] = 1;
+          }
+        }
+      }
+    }
+
+    // Estimate ink color from strong foreground pixels inside `tm` (app.js:70).
+    var fr = 0;
+    var fg = 0;
+    var fb = 0;
+    var fc = 0;
+    for (var k = 0; k < n; k++) {
+      if (tm[k] == 0) {
+        continue;
+      }
+      final isStrong = isDarkBubble
+          ? luma[k] >= strongThresh
+          : luma[k] <= strongThresh;
+      if (isStrong) {
+        fr += rBuf[k];
+        fg += gBuf[k];
+        fb += bBuf[k];
+        fc++;
+      }
+    }
+    final int inkArgb;
+    if (fc >= 4) {
+      final ir = (fr ~/ fc).clamp(0, 255);
+      final ig = (fg ~/ fc).clamp(0, 255);
+      final ib = (fb ~/ fc).clamp(0, 255);
+      final iLuma = 0.299 * ir + 0.587 * ig + 0.114 * ib;
+      if (!isDarkBubble && iLuma > 105) {
+        inkArgb = 0xFF1A1A1A;
+      } else if (isDarkBubble && iLuma < 165) {
+        inkArgb = 0xFFF5F5F5;
+      } else {
+        inkArgb = 0xFF000000 | (ir << 16) | (ig << 8) | ib;
+      }
+    } else {
+      inkArgb = isDarkBubble ? 0xFFF5F5F5 : 0xFF1A1A1A;
+    }
+
+    // Vertical projection -> column width (`colW -> em`), column pitch,
+    // and horizontal run-width stroke ratio `q` (app.js:55-69, measure.js:31-43).
+    final metrics = _measureSourceTypography(
+      tm: tm,
+      luma: luma,
+      bw: bw,
+      bh: bh,
+      bgLum: bgLum,
+      rng: rng,
+      isDarkBubble: isDarkBubble,
+    );
+
+    return _TextRegionAnalysis(
+      tm: tm,
+      fgCand: fgCand,
+      bgR: bgR,
+      bgG: bgG,
+      bgB: bgB,
+      bgLum: bgLum,
+      inkLum: inkLum,
+      rng: rng,
+      isDarkBubble: isDarkBubble,
+      inkArgb: inkArgb,
+      falsePositive: falsePositive,
+      emPx: metrics.emPx,
+      colPitchPx: metrics.colPitchPx,
+      strokeRatioQ: metrics.strokeRatioQ,
+      columnCount: metrics.columnCount,
+    );
+  }
+
+  ({double emPx, double colPitchPx, double strokeRatioQ, int columnCount})
+  _measureSourceTypography({
+    required Uint8List tm,
+    required Float32List luma,
+    required int bw,
+    required int bh,
+    required double bgLum,
+    required double rng,
+    required bool isDarkBubble,
+  }) {
+    final isHorizontal = bw > bh * 1.35;
+    final axisLen = isHorizontal ? bh : bw;
+    final proj = Int32List(axisLen);
+    if (isHorizontal) {
+      for (var y = 0; y < bh; y++) {
+        final row = y * bw;
+        var sum = 0;
+        for (var x = 0; x < bw; x++) {
+          sum += tm[row + x];
+        }
+        proj[y] = sum;
+      }
+    } else {
+      for (var y = 0; y < bh; y++) {
+        final row = y * bw;
+        for (var x = 0; x < bw; x++) {
+          proj[x] += tm[row + x];
+        }
+      }
+    }
+
+    final segs = <(int, int)>[];
+    var i = 0;
+    while (i < axisLen) {
+      if (proj[i] == 0) {
+        i++;
+        continue;
+      }
+      var e = i;
+      while (e < axisLen && proj[e] > 0) {
+        e++;
+      }
+      segs.add((i, e - 1));
+      i = e;
+    }
+    if (segs.isEmpty) {
+      return (emPx: 0, colPitchPx: 0, strokeRatioQ: 0, columnCount: 0);
+    }
+
+    // Merge tiny gaps <= 2px (app.js:58).
+    for (var k = 1; k < segs.length; k++) {
+      if (segs[k].$1 - segs[k - 1].$2 <= 2) {
+        segs[k - 1] = (segs[k - 1].$1, segs[k].$2);
+        segs.removeAt(k);
+        k--;
+      }
+    }
+
+    var maxW = 1;
+    for (final s in segs) {
+      final w = s.$2 - s.$1 + 1;
+      if (w > maxW) {
+        maxW = w;
+      }
+    }
+
+    // Filter out tiny furigana / punctuation side-columns (< 45% of maxW).
+    final main = <(int, int)>[
+      for (final s in segs)
+        if (s.$2 - s.$1 + 1 >= 0.45 * maxW) s,
+    ];
+    for (var k = 1; k < main.length; k++) {
+      if (main[k].$1 - main[k - 1].$2 < 0.15 * maxW) {
+        main[k - 1] = (main[k - 1].$1, main[k].$2);
+        main.removeAt(k);
+        k--;
+      }
+    }
+    if (main.isEmpty) {
+      main.add((0, axisLen - 1));
+    }
+
+    final widths = <double>[for (final s in main) (s.$2 - s.$1 + 1).toDouble()];
+    final rawColW = _median(widths);
+    // Clamp colW so a single wide merged cluster cannot inflate em beyond
+    // realistic comic lettering proportions inside the textBox.
+    final maxPlausibleColW = math.max(8.0, math.min(bw, bh) * 0.34);
+    final colW = rawColW.clamp(6.0, maxPlausibleColW);
+    final emPx = colW / 0.88;
+
+    double colPitchPx;
+    if (main.length > 1) {
+      final centers = <double>[for (final s in main) (s.$1 + s.$2) * 0.5]
+        ..sort((a, b) => b.compareTo(a));
+      final diffs = <double>[
+        for (var k = 1; k < centers.length; k++) centers[k - 1] - centers[k],
+      ];
+      colPitchPx = _median(diffs);
+    } else {
+      colPitchPx = emPx * 1.4;
+    }
+
+    // Horizontal stroke run widths across main columns (app.js:67-69).
+    final cov = Float32List(bw * bh);
+    for (var k = 0; k < cov.length; k++) {
+      if (tm[k] != 0) {
+        final diff = isDarkBubble ? (luma[k] - bgLum) : (bgLum - luma[k]);
+        cov[k] = (diff / rng).clamp(0.0, 1.0);
+      }
+    }
+    final runs = <double>[];
+    if (isHorizontal) {
+      for (final s in main) {
+        _collectRunWidths(cov, bw, 0, bw, s.$1, s.$2 + 1, runs);
+      }
+    } else {
+      for (final s in main) {
+        _collectRunWidths(cov, bw, s.$1, s.$2 + 1, 0, bh, runs);
+      }
+    }
+    final stroke = _strokeOf(runs);
+    final q = colW > 1.0 ? (stroke / colW) : 0.0;
+
+    return (
+      emPx: emPx,
+      colPitchPx: colPitchPx,
+      strokeRatioQ: q,
+      columnCount: main.length,
+    );
+  }
+
+  static void _collectRunWidths(
+    Float32List cov,
+    int bw,
+    int x0,
+    int x1,
+    int y0,
+    int y1,
+    List<double> out,
+  ) {
+    for (var y = y0; y < y1; y++) {
+      final row = y * bw;
+      var w = 0.0;
+      for (var x = x0; x < x1; x++) {
+        final c = cov[row + x];
+        if (c > 0.12) {
+          w += c;
+        } else if (w > 0) {
+          out.add(w);
+          w = 0;
+        }
+      }
+      if (w > 0) {
+        out.add(w);
+      }
+    }
+  }
+
+  static double _strokeOf(List<double> widths) {
+    if (widths.isEmpty) {
+      return 0;
+    }
+    final m = _median(widths);
+    var sum = 0.0;
+    var cnt = 0;
+    for (final w in widths) {
+      if (w >= m * 0.5 && w <= m * 1.6) {
+        sum += w;
+        cnt++;
+      }
+    }
+    return cnt > 0 ? sum / cnt : m;
+  }
+
+  static double _median(List<double> values) {
+    if (values.isEmpty) {
+      return 0;
+    }
+    final sorted = List<double>.of(values)..sort();
+    return sorted[(sorted.length - 1) ~/ 2];
+  }
+
+  static Uint8List _dilateMask(Uint8List tm, int bw, int bh, int r) {
+    final mask = Uint8List(bw * bh);
+    if (bw <= 2 || bh <= 2) {
+      return mask;
+    }
+    // Separable horizontal then vertical dilation for O(bw * bh * r) speed.
+    final horiz = Uint8List(bw * bh);
+    for (var y = 0; y < bh; y++) {
+      final row = y * bw;
+      for (var x = 0; x < bw; x++) {
+        if (tm[row + x] == 0) {
+          continue;
+        }
+        final xStart = math.max(1, x - r);
+        final xEnd = math.min(bw - 2, x + r);
+        for (var nx = xStart; nx <= xEnd; nx++) {
+          horiz[row + nx] = 1;
+        }
+      }
+    }
+    for (var y = 0; y < bh; y++) {
+      final row = y * bw;
+      for (var x = 1; x < bw - 1; x++) {
+        if (horiz[row + x] == 0) {
+          continue;
+        }
+        final yStart = math.max(1, y - r);
+        final yEnd = math.min(bh - 2, y + r);
+        for (var ny = yStart; ny <= yEnd; ny++) {
+          mask[ny * bw + x] = 1;
+        }
+      }
+    }
+    return mask;
+  }
+
+  /// Row-linear initialization + Gauss-Seidel Laplacian diffusion strictly on
+  /// dilated ink-mask pixels, encoded as RGBA PNG with `alpha == 0` everywhere
+  /// outside [mask] (app.js:81-97).
+  Uint8List _inpaintInkOnlyPatchPng({
+    required img.Image sourceImage,
+    required int x0,
+    required int y0,
+    required int bw,
+    required int bh,
+    required Uint8List mask,
+    required Uint8List fgCand,
+    required int bgR,
+    required int bgG,
+    required int bgB,
+  }) {
+    final n = bw * bh;
+    final chR = Float32List(n);
+    final chG = Float32List(n);
+    final chB = Float32List(n);
+
+    for (var y = 0; y < bh; y++) {
+      final sy = y0 + y;
+      final row = y * bw;
+      for (var x = 0; x < bw; x++) {
+        final k = row + x;
+        // Prevent excluded dark/border strokes outside `mask` from bleeding
+        // dark color inward during Laplacian diffusion (output PNG still has
+        // alpha == 0 on all pixels outside `mask`).
+        if (mask[k] == 0 && fgCand[k] != 0) {
+          chR[k] = bgR.toDouble();
+          chG[k] = bgG.toDouble();
+          chB[k] = bgB.toDouble();
+        } else {
+          final p = sourceImage.getPixel(x0 + x, sy);
+          chR[k] = p.r.toDouble().clamp(0.0, 255.0);
+          chG[k] = p.g.toDouble().clamp(0.0, 255.0);
+          chB[k] = p.b.toDouble().clamp(0.0, 255.0);
+        }
+      }
+    }
+
+    // Row-wise linear interpolation initialization across mask spans (app.js:88-89).
+    for (var y = 0; y < bh; y++) {
+      final row = y * bw;
+      var x = 0;
+      while (x < bw) {
+        if (mask[row + x] == 0) {
+          x++;
+          continue;
+        }
+        var e = x;
+        while (e < bw && mask[row + e] != 0) {
+          e++;
+        }
+        final leftIdx = x - 1;
+        final rightIdx = e;
+        final span = math.max(1, rightIdx - leftIdx);
+        final ra = leftIdx >= 0 ? chR[row + leftIdx] : bgR.toDouble();
+        final ga = leftIdx >= 0 ? chG[row + leftIdx] : bgG.toDouble();
+        final ba = leftIdx >= 0 ? chB[row + leftIdx] : bgB.toDouble();
+        final rz = rightIdx < bw ? chR[row + rightIdx] : ra;
+        final gz = rightIdx < bw ? chG[row + rightIdx] : ga;
+        final bz = rightIdx < bw ? chB[row + rightIdx] : ba;
+        for (var k = x; k < e; k++) {
+          final t = (k - leftIdx) / span;
+          chR[row + k] = ra + (rz - ra) * t;
+          chG[row + k] = ga + (gz - ga) * t;
+          chB[row + k] = ba + (bz - ba) * t;
+        }
+        x = e;
+      }
+    }
+
+    // Collect interior mask indices (all mask pixels satisfy 1<=x<=bw-2, 1<=y<=bh-2).
+    final maskIndices = <int>[];
+    for (var k = 0; k < n; k++) {
+      if (mask[k] != 0) {
+        maskIndices.add(k);
+      }
+    }
+
+    // Alternating forward/backward SOR (Successive Over-Relaxation, w=1.55)
+    // Laplacian diffusion converges ~4x faster than plain Gauss-Seidel with
+    // identical cost, leaving zero gray halo inside dense/bold kanji clusters.
+    final count = maskIndices.length;
+    if (count > 0) {
+      const omega = 1.55;
+      const oneMinusOmega = 1.0 - omega;
+      for (var it = 0; it < inpaintIterations; it++) {
+        final forward = (it & 1) == 0;
+        for (var j = 0; j < count; j++) {
+          final k = maskIndices[forward ? j : (count - 1 - j)];
+          final avgR =
+              (chR[k - 1] + chR[k + 1] + chR[k - bw] + chR[k + bw]) * 0.25;
+          final avgG =
+              (chG[k - 1] + chG[k + 1] + chG[k - bw] + chG[k + bw]) * 0.25;
+          final avgB =
+              (chB[k - 1] + chB[k + 1] + chB[k - bw] + chB[k + bw]) * 0.25;
+          chR[k] = (oneMinusOmega * chR[k] + omega * avgR).clamp(0.0, 255.0);
+          chG[k] = (oneMinusOmega * chG[k] + omega * avgG).clamp(0.0, 255.0);
+          chB[k] = (oneMinusOmega * chB[k] + omega * avgB).clamp(0.0, 255.0);
+        }
+      }
+    }
+
+    final patch = img.Image(width: bw, height: bh, numChannels: 4);
+    for (var y = 0; y < bh; y++) {
+      final row = y * bw;
+      for (var x = 0; x < bw; x++) {
+        final k = row + x;
+        if (mask[k] == 0) {
+          patch.setPixelRgba(x, y, 0, 0, 0, 0);
+          continue;
+        }
+        // Subtle 1px outer feather on the outermost dilation ring so transitions
+        // over halftone/gradient backgrounds blend seamlessly while core ink
+        // remains 100% opaque.
+        final isOuterRing =
+            mask[k - 1] == 0 ||
+            mask[k + 1] == 0 ||
+            mask[k - bw] == 0 ||
+            mask[k + bw] == 0;
+        final alpha = isOuterRing ? 215 : 255;
+        patch.setPixelRgba(
+          x,
+          y,
+          chR[k].round().clamp(0, 255),
+          chG[k].round().clamp(0, 255),
+          chB[k].round().clamp(0, 255),
+          alpha,
+        );
+      }
+    }
+
+    // B5: Encode patch strictly as PNG (Dart `image` does not encode WebP).
+    return Uint8List.fromList(img.encodePng(patch));
+  }
+
+  /// Decoupled bubble contour mask for typesetting constraints (app.js:101-139).
+  ///
+  /// Uses extremal (min for light bubbles, max for dark bubbles) block sampling
+  /// when downscaling to `maxHalfResDim` so thin 1.5px black bubble outlines
+  /// never break or vanish on high-resolution pages.
+  ({Rect roiNorm, int gw, int gh, Uint8List chamfer, bool usedEllipseFallback})
+  _buildDecoupledBubbleContour({
+    required img.Image sourceImage,
+    required int imgW,
+    required int imgH,
+    required int px0,
+    required int py0,
+    required int bw,
+    required int bh,
+    required Rect textBox,
+    required Rect? bubbleBox,
+    required _TextRegionAnalysis analysis,
+    required Uint8List textEraseMask,
+    required Rect? safeBoundsClip,
+  }) {
+    final marginPx = math.max(30, (0.9 * math.max(bw, bh)).round());
+    var rx0 = (px0 - marginPx).clamp(0, imgW - 1);
+    var ry0 = (py0 - marginPx).clamp(0, imgH - 1);
+    var rx1 = (px0 + bw + marginPx).clamp(rx0 + 1, imgW);
+    var ry1 = (py0 + bh + marginPx).clamp(ry0 + 1, imgH);
+    if (bubbleBox != null) {
+      rx0 = math.min(rx0, (bubbleBox.left * imgW).floor().clamp(0, imgW - 1));
+      ry0 = math.min(ry0, (bubbleBox.top * imgH).floor().clamp(0, imgH - 1));
+      rx1 = math.max(rx1, (bubbleBox.right * imgW).ceil().clamp(rx0 + 1, imgW));
+      ry1 = math.max(
+        ry1,
+        (bubbleBox.bottom * imgH).ceil().clamp(ry0 + 1, imgH),
+      );
+    }
+
+    final roiW = rx1 - rx0;
+    final roiH = ry1 - ry0;
+    final roiNorm = Rect.fromLTRB(
+      rx0 / imgW,
+      ry0 / imgH,
+      rx1 / imgW,
+      ry1 / imgH,
+    );
+
+    final (gw, gh) = _contourGridDims(roiNorm, imgW, imgH);
+    final n = gw * gh;
+    final isDark = analysis.isDarkBubble;
+
+    // Pass threshold matches app.js:106 (`ink + 0.6 * (bg - ink)`).
+    final passThresh = isDark
+        ? analysis.inkLum - 0.60 * analysis.rng
+        : analysis.inkLum + 0.60 * analysis.rng;
+
+    // Sample ROI into contour grid preserving thin borders (min luma on light
+    // bubbles / max luma on dark bubbles across each grid cell's footprint).
+    final pass = Uint8List(n);
+    for (var gy = 0; gy < gh; gy++) {
+      final sy0 = (ry0 + (gy * roiH) ~/ gh).clamp(ry0, ry1 - 1);
+      final sy1 = (ry0 + ((gy + 1) * roiH + gh - 1) ~/ gh).clamp(sy0 + 1, ry1);
+      final rowOff = gy * gw;
+      for (var gx = 0; gx < gw; gx++) {
+        final sx0 = (rx0 + (gx * roiW) ~/ gw).clamp(rx0, rx1 - 1);
+        final sx1 = (rx0 + ((gx + 1) * roiW + gw - 1) ~/ gw).clamp(
+          sx0 + 1,
+          rx1,
+        );
+        var extremeLuma = isDark ? 0.0 : 255.0;
+        for (var sy = sy0; sy < sy1; sy++) {
+          for (var sx = sx0; sx < sx1; sx++) {
+            final p = sourceImage.getPixel(sx, sy);
+            final l = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+            if (isDark) {
+              if (l > extremeLuma) {
+                extremeLuma = l;
+              }
+            } else {
+              if (l < extremeLuma) {
+                extremeLuma = l;
+              }
+            }
+          }
+        }
+        pass[rowOff + gx] = isDark
+            ? (extremeLuma <= passThresh ? 1 : 0)
+            : (extremeLuma >= passThresh ? 1 : 0);
+      }
+    }
+
+    // Mark textEraseMask pixels as passable and collect seeds from `tm`
+    // (app.js:109-110).
+    final seeds = <int>[];
+    for (var y = 0; y < bh; y++) {
+      final gy = (((py0 + y - ry0) * gh) ~/ roiH).clamp(0, gh - 1);
+      final rowT = y * bw;
+      final rowG = gy * gw;
+      for (var x = 0; x < bw; x++) {
+        final tk = rowT + x;
+        if (textEraseMask[tk] != 0) {
+          final gx = (((px0 + x - rx0) * gw) ~/ roiW).clamp(0, gw - 1);
+          final q = rowG + gx;
+          pass[q] = 1;
+          if (analysis.tm[tk] != 0) {
+            seeds.add(q);
+          }
+        }
+      }
+    }
+
+    // If no ink seeds (e.g. blank synthetic test bubble), seed from textBox center.
+    if (seeds.isEmpty) {
+      final cx = (((textBox.center.dx * imgW - rx0) * gw) ~/ roiW).clamp(
+        0,
+        gw - 1,
+      );
+      final cy = (((textBox.center.dy * imgH - ry0) * gh) ~/ roiH).clamp(
+        0,
+        gh - 1,
+      );
+      final centerIdx = cy * gw + cx;
+      pass[centerIdx] = 1;
+      seeds.add(centerIdx);
+    }
+
+    final flood1 = _flood4(pass, seeds, gw, gh);
+    final tbGridW = math.max(1.0, bw * gw / roiW);
+    final tbGridH = math.max(1.0, bh * gh / roiH);
+    final leak = flood1.edge > 0 || flood1.area > 8.0 * tbGridW * tbGridH;
+
+    Uint8List fill = flood1.fill;
+    var usedFallback = false;
+    if (leak || flood1.area < tbGridW * tbGridH * 0.25) {
+      usedFallback = true;
+      // Intersect an ellipse enclosing textBox (or clipped bubbleBox) with `pass`
+      // pixels so open bubbles / borderless narration still avoid dark artwork
+      // (app.js:119-124).
+      final target = bubbleBox ?? textBox;
+      final cx = (target.center.dx - roiNorm.left) / roiNorm.width * gw;
+      final cy = (target.center.dy - roiNorm.top) / roiNorm.height * gh;
+      final emGrid = (analysis.emPx > 0 ? analysis.emPx : 20.0) * (gh / roiH);
+      final rx = bubbleBox != null
+          ? math.max(2.0, (target.width / roiNorm.width * gw) * 0.50)
+          : math.max(2.0, tbGridW * 0.5 * 1.3 + emGrid * 0.3);
+      final ry = bubbleBox != null
+          ? math.max(2.0, (target.height / roiNorm.height * gh) * 0.50)
+          : math.max(2.0, tbGridH * 0.5 * 1.15 + emGrid * 0.3);
+      final invRx2 = 1.0 / (rx * rx);
+      final invRy2 = 1.0 / (ry * ry);
+
+      final clippedOk = Uint8List(n);
+      for (var y = 0; y < gh; y++) {
+        final dy = y + 0.5 - cy;
+        final dy2 = dy * dy * invRy2;
+        final row = y * gw;
+        for (var x = 0; x < gw; x++) {
+          final dx = x + 0.5 - cx;
+          if (dx * dx * invRx2 + dy2 <= 1.0 && pass[row + x] != 0) {
+            clippedOk[row + x] = 1;
+          }
+        }
+      }
+      final flood2 = _flood4(clippedOk, seeds, gw, gh);
+      if (flood2.area >= tbGridW * tbGridH * 0.20) {
+        fill = flood2.fill;
+      } else {
+        fill = _buildEllipseMask(
+          roiNorm: roiNorm,
+          targetBox: target,
+          gw: gw,
+          gh: gh,
+        );
+      }
+    }
+
+    // Enforce twin-bubble separation boundary directly in the contour mask.
+    if (safeBoundsClip != null) {
+      _applySafeBoundsClip(fill, roiNorm, safeBoundsClip, gw, gh);
+    }
+
+    // Fill interior holes (stray ink specks / dots) (app.js:126-129).
+    fill = _fillInternalHoles(fill, gw, gh);
+    final chamfer = computeChamfer34(fill, gw, gh);
+    return (
+      roiNorm: roiNorm,
+      gw: gw,
+      gh: gh,
+      chamfer: chamfer,
+      usedEllipseFallback: usedFallback,
+    );
+  }
+
+  (int, int) _contourGridDims(Rect roiNorm, int imgW, int imgH) {
     final fullW = math.max(8, (roiNorm.width * imgW).round());
     final fullH = math.max(8, (roiNorm.height * imgH).round());
-    var gw = math.max(8, fullW ~/ 2);
-    var gh = math.max(8, fullH ~/ 2);
+    // Keep native 1:1 resolution for typical bubbles up to `maxHalfResDim`,
+    // only downscaling very large ROIs so thin outlines stay crisp and fast.
+    var gw = fullW;
+    var gh = fullH;
     final maxSide = math.max(gw, gh);
     if (maxSide > maxHalfResDim) {
       final scale = maxHalfResDim / maxSide;
@@ -455,208 +1379,93 @@ class BubbleRoiAnalyzer {
     return (gw, gh);
   }
 
-  ({int r, int g, int b, bool isColorfulNonBubble}) _estimateBackgroundColor({
-    required Rect roiNorm,
-    required Rect textBox,
-    required int gw,
-    required int gh,
-    required Uint8List rBuf,
-    required Uint8List gBuf,
-    required Uint8List bBuf,
-    required Uint8List lumaBuf,
-  }) {
-    final tx0 = ((textBox.left - roiNorm.left) / roiNorm.width * gw)
-        .floor()
-        .clamp(0, gw - 1);
-    final ty0 = ((textBox.top - roiNorm.top) / roiNorm.height * gh)
-        .floor()
-        .clamp(0, gh - 1);
-    final tx1 = ((textBox.right - roiNorm.left) / roiNorm.width * gw)
-        .ceil()
-        .clamp(tx0 + 1, gw);
-    final ty1 = ((textBox.bottom - roiNorm.top) / roiNorm.height * gh)
-        .ceil()
-        .clamp(ty0 + 1, gh);
+  static ({Uint8List fill, int area, int edge}) _flood4(
+    Uint8List ok,
+    List<int> starts,
+    int gw,
+    int gh,
+  ) {
+    final n = gw * gh;
+    final fill = Uint8List(n);
+    final stack = Int32List(n);
+    var sp = 0;
+    var area = 0;
+    var edge = 0;
 
-    // Build 16-bin luminance histogram to locate the dominant background tone
-    // (either white/light speech bubble or solid dark speech bubble).
-    final bins = List<int>.filled(16, 0);
-    var chromaSum = 0;
-    var sampleCount = 0;
-    for (var y = ty0; y < ty1; y++) {
-      final row = y * gw;
-      for (var x = tx0; x < tx1; x++) {
-        final idx = row + x;
-        final bin = lumaBuf[idx] >> 4;
-        bins[bin]++;
-        final r = rBuf[idx];
-        final g = gBuf[idx];
-        final b = bBuf[idx];
-        final maxC = math.max(r, math.max(g, b));
-        final minC = math.min(r, math.min(g, b));
-        chromaSum += maxC - minC;
-        sampleCount++;
+    for (final q in starts) {
+      if (q >= 0 && q < n && ok[q] != 0 && fill[q] == 0) {
+        fill[q] = 1;
+        stack[sp++] = q;
       }
     }
 
-    var bestBin = 15;
-    var bestCount = -1;
-    for (var i = 0; i < 16; i++) {
-      if (bins[i] > bestCount) {
-        bestCount = bins[i];
-        bestBin = i;
+    while (sp > 0) {
+      final q = stack[--sp];
+      area++;
+      final x = q % gw;
+      final y = q ~/ gw;
+      if (x == 0 || y == 0 || x == gw - 1 || y == gh - 1) {
+        edge++;
+      }
+      if (x > 0 && ok[q - 1] != 0 && fill[q - 1] == 0) {
+        fill[q - 1] = 1;
+        stack[sp++] = q - 1;
+      }
+      if (x + 1 < gw && ok[q + 1] != 0 && fill[q + 1] == 0) {
+        fill[q + 1] = 1;
+        stack[sp++] = q + 1;
+      }
+      if (y > 0 && ok[q - gw] != 0 && fill[q - gw] == 0) {
+        fill[q - gw] = 1;
+        stack[sp++] = q - gw;
+      }
+      if (y + 1 < gh && ok[q + gw] != 0 && fill[q + gw] == 0) {
+        fill[q + gw] = 1;
+        stack[sp++] = q + gw;
       }
     }
-
-    var sumR = 0;
-    var sumG = 0;
-    var sumB = 0;
-    var matchCount = 0;
-    for (var y = ty0; y < ty1; y++) {
-      final row = y * gw;
-      for (var x = tx0; x < tx1; x++) {
-        final idx = row + x;
-        if ((lumaBuf[idx] >> 4) == bestBin) {
-          sumR += rBuf[idx];
-          sumG += gBuf[idx];
-          sumB += bBuf[idx];
-          matchCount++;
-        }
-      }
-    }
-
-    final bgR = matchCount > 0 ? (sumR ~/ matchCount) : 255;
-    final bgG = matchCount > 0 ? (sumG ~/ matchCount) : 255;
-    final bgB = matchCount > 0 ? (sumB ~/ matchCount) : 255;
-    final meanChroma = sampleCount > 0 ? chromaSum / sampleCount : 0.0;
-    final dominantRatio = sampleCount > 0 ? bestCount / sampleCount : 1.0;
-
-    // A colorful low-uniformity photo patch with no dominant neutral background
-    // is likely a false positive rather than a manga speech/narration bubble.
-    final isColorfulNonBubble = meanChroma > 55.0 && dominantRatio < 0.25;
-    return (r: bgR, g: bgG, b: bgB, isColorfulNonBubble: isColorfulNonBubble);
+    return (fill: fill, area: area, edge: edge);
   }
 
-  ({Uint8List mask, bool valid}) _floodFillBubbleMask({
-    required Rect roiNorm,
-    required Rect textBox,
-    required int gw,
-    required int gh,
-    required Uint8List rBuf,
-    required Uint8List gBuf,
-    required Uint8List bBuf,
-    required int bgR,
-    required int bgG,
-    required int bgB,
-  }) {
-    final mask = Uint8List(gw * gh);
-    final tx0 = ((textBox.left - roiNorm.left) / roiNorm.width * gw)
+  static void _applySafeBoundsClip(
+    Uint8List mask,
+    Rect roiNorm,
+    Rect safeBoundsClip,
+    int gw,
+    int gh,
+  ) {
+    final x0 = ((safeBoundsClip.left - roiNorm.left) / roiNorm.width * gw)
         .floor()
-        .clamp(0, gw - 1);
-    final ty0 = ((textBox.top - roiNorm.top) / roiNorm.height * gh)
+        .clamp(0, gw);
+    final y0 = ((safeBoundsClip.top - roiNorm.top) / roiNorm.height * gh)
         .floor()
-        .clamp(0, gh - 1);
-    final tx1 = ((textBox.right - roiNorm.left) / roiNorm.width * gw)
+        .clamp(0, gh);
+    final x1 = ((safeBoundsClip.right - roiNorm.left) / roiNorm.width * gw)
         .ceil()
-        .clamp(tx0 + 1, gw);
-    final ty1 = ((textBox.bottom - roiNorm.top) / roiNorm.height * gh)
+        .clamp(0, gw);
+    final y1 = ((safeBoundsClip.bottom - roiNorm.top) / roiNorm.height * gh)
         .ceil()
-        .clamp(ty0 + 1, gh);
+        .clamp(0, gh);
 
-    const tolerance = 48;
-    bool matchesBg(int idx) =>
-        (rBuf[idx] - bgR).abs() <= tolerance &&
-        (gBuf[idx] - bgG).abs() <= tolerance &&
-        (bBuf[idx] - bgB).abs() <= tolerance;
-
-    final queue = Int32List(gw * gh);
-    var head = 0;
-    var tail = 0;
-
-    // Seed from background-colored pixels inside the textBox.
-    for (var y = ty0; y < ty1; y++) {
-      final row = y * gw;
-      for (var x = tx0; x < tx1; x++) {
-        final idx = row + x;
-        if (mask[idx] == 0 && matchesBg(idx)) {
-          mask[idx] = 1;
-          queue[tail++] = idx;
-        }
-      }
-    }
-
-    var filledCount = tail;
-    while (head < tail) {
-      final idx = queue[head++];
-      final x = idx % gw;
-      final y = idx ~/ gw;
-
-      if (x > 0) {
-        final n = idx - 1;
-        if (mask[n] == 0 && matchesBg(n)) {
-          mask[n] = 1;
-          queue[tail++] = n;
-          filledCount++;
-        }
-      }
-      if (x + 1 < gw) {
-        final n = idx + 1;
-        if (mask[n] == 0 && matchesBg(n)) {
-          mask[n] = 1;
-          queue[tail++] = n;
-          filledCount++;
-        }
-      }
-      if (y > 0) {
-        final n = idx - gw;
-        if (mask[n] == 0 && matchesBg(n)) {
-          mask[n] = 1;
-          queue[tail++] = n;
-          filledCount++;
-        }
-      }
-      if (y + 1 < gh) {
-        final n = idx + gw;
-        if (mask[n] == 0 && matchesBg(n)) {
-          mask[n] = 1;
-          queue[tail++] = n;
-          filledCount++;
-        }
-      }
-    }
-
-    // Check validity: must cover a reasonable portion of textBox and not leak
-    // across nearly the entire ROI border (which indicates an open background).
-    final textBoxArea = math.max(1, (tx1 - tx0) * (ty1 - ty0));
-    var borderHits = 0;
-    final perimeter = math.max(1, 2 * (gw + gh));
-    for (var x = 0; x < gw; x++) {
-      if (mask[x] != 0) {
-        borderHits++;
-      }
-      if (mask[(gh - 1) * gw + x] != 0) {
-        borderHits++;
-      }
-    }
     for (var y = 0; y < gh; y++) {
-      if (mask[y * gw] != 0) {
-        borderHits++;
+      final row = y * gw;
+      if (y < y0 || y >= y1) {
+        mask.fillRange(row, row + gw, 0);
+        continue;
       }
-      if (mask[y * gw + gw - 1] != 0) {
-        borderHits++;
+      if (x0 > 0) {
+        mask.fillRange(row, row + x0, 0);
+      }
+      if (x1 < gw) {
+        mask.fillRange(row + x1, row + gw, 0);
       }
     }
-
-    final valid =
-        filledCount >= (textBoxArea * 0.25) && (borderHits / perimeter) < 0.72;
-    return (mask: mask, valid: valid);
   }
 
-  /// Fills interior holes (such as ink strokes inside the speech bubble) by
-  /// flood-filling the exterior from ROI edges and inverting.
   Uint8List _fillInternalHoles(Uint8List mask, int gw, int gh) {
-    final outside = Uint8List(gw * gh);
-    final queue = Int32List(gw * gh);
+    final n = gw * gh;
+    final outside = Uint8List(n);
+    final queue = Int32List(n);
     var head = 0;
     var tail = 0;
 
@@ -694,8 +1503,8 @@ class BubbleRoiAnalyzer {
       }
     }
 
-    final filled = Uint8List(gw * gh);
-    for (var i = 0; i < filled.length; i++) {
+    final filled = Uint8List(n);
+    for (var i = 0; i < n; i++) {
       filled[i] = outside[i] == 0 ? 1 : 0;
     }
     return filled;
@@ -710,8 +1519,8 @@ class BubbleRoiAnalyzer {
     final mask = Uint8List(gw * gh);
     final cx = (targetBox.center.dx - roiNorm.left) / roiNorm.width * gw;
     final cy = (targetBox.center.dy - roiNorm.top) / roiNorm.height * gh;
-    final rx = math.max(2.0, (targetBox.width / roiNorm.width * gw) * 0.52);
-    final ry = math.max(2.0, (targetBox.height / roiNorm.height * gh) * 0.52);
+    final rx = math.max(2.0, (targetBox.width / roiNorm.width * gw) * 0.50);
+    final ry = math.max(2.0, (targetBox.height / roiNorm.height * gh) * 0.50);
     final invRx2 = 1.0 / (rx * rx);
     final invRy2 = 1.0 / (ry * ry);
 
@@ -728,40 +1537,56 @@ class BubbleRoiAnalyzer {
     }
     return mask;
   }
+}
 
-  /// Renders the cleaned ROI patch with transparent exterior and encodes as PNG.
-  Uint8List _renderPatchPng({
-    required img.Image sourceImage,
-    required int rx0,
-    required int ry0,
-    required int roiW,
-    required int roiH,
-    required BubbleContourField field,
-    required Uint8List mask,
-  }) {
-    final patch = img.Image(width: roiW, height: roiH, numChannels: 4);
-    final gw = field.width;
-    final gh = field.height;
+class _ComponentStats {
+  const _ComponentStats({
+    required this.minX,
+    required this.maxX,
+    required this.minY,
+    required this.maxY,
+    required this.count,
+  });
 
-    for (var py = 0; py < roiH; py++) {
-      final gy = ((py + 0.5) * gh / roiH).floor().clamp(0, gh - 1);
-      final maskRow = gy * gw;
-      for (var px = 0; px < roiW; px++) {
-        final gx = ((px + 0.5) * gw / roiW).floor().clamp(0, gw - 1);
-        final dist = field.chamfer[maskRow + gx];
-        if (mask[maskRow + gx] == 0 || dist == 0) {
-          patch.setPixelRgba(px, py, 0, 0, 0, 0);
-          continue;
-        }
-        // Soft edge feather within 2 grid pixels of the bubble boundary.
-        final alpha = dist >= 6
-            ? 255
-            : ((dist / 6.0) * 255).round().clamp(0, 255);
-        patch.setPixelRgba(px, py, field.bgR, field.bgG, field.bgB, alpha);
-      }
-    }
+  final int minX;
+  final int maxX;
+  final int minY;
+  final int maxY;
+  final int count;
+}
 
-    // B5: Encode patch strictly as PNG (Dart `image` does not encode WebP).
-    return Uint8List.fromList(img.encodePng(patch));
-  }
+class _TextRegionAnalysis {
+  const _TextRegionAnalysis({
+    required this.tm,
+    required this.fgCand,
+    required this.bgR,
+    required this.bgG,
+    required this.bgB,
+    required this.bgLum,
+    required this.inkLum,
+    required this.rng,
+    required this.isDarkBubble,
+    required this.inkArgb,
+    required this.falsePositive,
+    required this.emPx,
+    required this.colPitchPx,
+    required this.strokeRatioQ,
+    required this.columnCount,
+  });
+
+  final Uint8List tm;
+  final Uint8List fgCand;
+  final int bgR;
+  final int bgG;
+  final int bgB;
+  final double bgLum;
+  final double inkLum;
+  final double rng;
+  final bool isDarkBubble;
+  final int inkArgb;
+  final bool falsePositive;
+  final double emPx;
+  final double colPitchPx;
+  final double strokeRatioQ;
+  final int columnCount;
 }

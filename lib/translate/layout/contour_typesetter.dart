@@ -5,14 +5,20 @@ import '../contract/models.dart';
 import '../contract/settings.dart';
 import 'chamfer_field.dart';
 
-/// Contour-aware manga typesetter supporting vertical columns, horizontal rows,
-/// kinsoku (line-start forbidden punctuation), per-glyph boundary checks, and
-/// shrink-to-fit down to 60% minimum scale.
+/// v0.7-aligned contour-aware manga typesetter supporting:
+/// - Punctuation normalization (`..`/`...` -> `…`, `....+` -> `……`, halfwidth
+///   CJK punctuation -> fullwidth)
+/// - Unicode vertical punctuation forms (`VMAP`, without double `rotate90`)
+/// - Tate-chu-yoko (`isTcy`) for 1-3 digit numbers & paired `!?`/`?!`/`!!`
+/// - Balanced column splitting (eliminating single-character orphan columns)
+/// - Shared top-line alignment (`blockTop`) yielding gracefully to oval arcs
+/// - Hanging kinsoku punctuation with contour overflow fallback down to 60%
+/// - Source em-size & stroke-thickness (`q`) font-weight calibration
 class ContourTypesetter {
   const ContourTypesetter({
     this.minScale = 0.60,
-    this.lineSpacingRatio = 1.18,
-    this.glyphAdvanceRatio = 1.05,
+    this.lineSpacingRatio = 1.36,
+    this.glyphAdvanceRatio = 1.04,
   });
 
   /// Minimum shrink factor (60%) before triggering overflow fallback.
@@ -20,7 +26,31 @@ class ContourTypesetter {
   final double lineSpacingRatio;
   final double glyphAdvanceRatio;
 
-  /// Characters forbidden at the start of a new column/line (避头标点).
+  /// Unicode vertical presentation forms matching v0.7 `measure.js:3`.
+  /// Characters mapped through this table MUST NOT also set `rotate90: true`.
+  static const Map<String, String> verticalPunctuationMap = {
+    '，': '︐',
+    '、': '︑',
+    '。': '︒',
+    '：': '︓',
+    '；': '︔',
+    '！': '︕',
+    '？': '︖',
+    '「': '﹁',
+    '」': '﹂',
+    '『': '﹃',
+    '』': '﹄',
+    '“': '﹃',
+    '”': '﹄',
+    '…': '︙',
+    '—': '︱',
+    'ー': '丨',
+    '（': '︵',
+    '）': '︶',
+  };
+
+  /// Characters forbidden at the start of a new column/line (避头标点),
+  /// covering both raw and vertical-presentation forms.
   static const Set<String> lineStartForbidden = {
     '。',
     '、',
@@ -33,6 +63,8 @@ class ContourTypesetter {
     '…',
     '」',
     '』',
+    '”',
+    '’',
     '）',
     '】',
     '》',
@@ -43,6 +75,19 @@ class ContourTypesetter {
     '・',
     'ー',
     '—',
+    '︐',
+    '︑',
+    '︒',
+    '︓',
+    '︔',
+    '︕',
+    '︖',
+    '﹂',
+    '﹄',
+    '︙',
+    '︱',
+    '丨',
+    '︶',
     '.',
     ',',
     '!',
@@ -54,16 +99,9 @@ class ContourTypesetter {
     '}',
   };
 
-  /// Characters that should rotate 90° when rendered in vertical mode.
+  /// Residual punctuation/brackets not covered by [verticalPunctuationMap]
+  /// that still require 90° clockwise rotation in vertical mode.
   static const Set<String> verticalRotateChars = {
-    '—',
-    '…',
-    '「',
-    '」',
-    '『',
-    '』',
-    '（',
-    '）',
     '【',
     '】',
     '《',
@@ -73,14 +111,16 @@ class ContourTypesetter {
     '〔',
     '〕',
     '～',
-    'ー',
-    '(',
-    ')',
     '[',
     ']',
     '-',
     '~',
   };
+
+  static final RegExp _cjkDetectPattern = RegExp(
+    r'[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]',
+  );
+  static final RegExp _asciiDigitPattern = RegExp(r'^[0-9]$');
 
   TextOrientation resolveOrientation(
     TextOrientation source,
@@ -90,6 +130,65 @@ class ContourTypesetter {
     HorizontalTextPolicy.alwaysHorizontal => TextOrientation.horizontal,
     HorizontalTextPolicy.alwaysVertical => TextOrientation.vertical,
   };
+
+  /// Normalizes manga punctuation before typesetting:
+  /// - 4+ consecutive `.` / `・` -> `……`
+  /// - 2-3 consecutive `.` / `・` -> `…`
+  /// - Halfwidth `, ; : ! ? ( )` in CJK context -> fullwidth equivalents
+  static String normalizeMangaText(String text) {
+    var s = text
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .replaceAll('\t', ' ')
+        .replaceAll(RegExp(r' {2,}'), ' ');
+    final lines = s
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    if (lines.isEmpty) {
+      return '';
+    }
+    s = lines.join('\n');
+
+    // Normalize repeated dots / nakaguro into proper manga ellipses.
+    s = s.replaceAll(RegExp(r'(?:[.・]\s*){4,}'), '……');
+    s = s.replaceAll(RegExp(r'(?:[.・]\s*){2,3}'), '…');
+    // Collapse stray spaces around ellipses.
+    s = s.replaceAll(RegExp(r' *… *'), '…');
+
+    if (_cjkDetectPattern.hasMatch(s)) {
+      // Convert halfwidth punctuation to fullwidth (avoid breaking decimal
+      // numbers like `3.5` or thousands separators like `1,000`).
+      s = s.replaceAllMapped(RegExp(r'(?<![0-9]),|,(?![0-9])'), (_) => '，');
+      s = s
+          .replaceAll(';', '；')
+          .replaceAll(':', '：')
+          .replaceAll('!', '！')
+          .replaceAll('?', '？')
+          .replaceAll('(', '（')
+          .replaceAll(')', '）');
+    }
+    return s.trim();
+  }
+
+  /// Maps measured stroke-thickness ratio `q = stroke / colW` to a natural
+  /// CSS-style font weight (`400`..`700`) matching the original comic lettering.
+  static int calibrateFontWeight(double? strokeRatioQ) {
+    if (strokeRatioQ == null || strokeRatioQ <= 0) {
+      return 500;
+    }
+    if (strokeRatioQ <= 0.115) {
+      return 400;
+    }
+    if (strokeRatioQ <= 0.165) {
+      return 500;
+    }
+    if (strokeRatioQ <= 0.215) {
+      return 600;
+    }
+    return 700;
+  }
 
   /// Computes normalized [GlyphPlacement]s for a single bubble.
   ///
@@ -106,7 +205,7 @@ class ContourTypesetter {
     required int imageHeight,
     double? baseFontSizeOverride,
   }) {
-    final cleaned = _normalizeText(text);
+    final cleaned = normalizeMangaText(text);
     if (cleaned.isEmpty) {
       return (glyphs: const [], usedFontSize: 0, overflowFallback: false);
     }
@@ -115,42 +214,62 @@ class ContourTypesetter {
     final aspect = imageWidth > 0 && imageHeight > 0
         ? imageWidth / imageHeight
         : 1.0;
-    final chars = cleaned.runes.map(String.fromCharCode).toList();
+    final fontWeight = calibrateFontWeight(field.strokeRatioQ);
+
+    final segments = cleaned
+        .split('\n')
+        .map(
+          (line) => orientation == TextOrientation.vertical
+              ? _tokenizeVerticalCells(line)
+              : _tokenizeHorizontalCells(line),
+        )
+        .where((seg) => seg.isNotEmpty)
+        .toList();
+    if (segments.isEmpty) {
+      return (glyphs: const [], usedFontSize: 0, overflowFallback: false);
+    }
+
+    final totalCells = segments.fold<int>(0, (acc, s) => acc + s.length);
     final baseFontSize =
         baseFontSizeOverride ??
-        _estimateBaseFontSize(
-          charCount: chars.length,
+        _resolveBaseFontSize(
+          cellCount: totalCells,
           safeBox: safeBox,
+          field: field,
           aspect: aspect,
         );
+    final minFontSize = math.max(0.008, baseFontSize * minScale);
 
-    // Try candidate scales from 100% down to 60% in smooth steps.
-    const steps = 9;
     List<GlyphPlacement>? lastAttempt;
-    double lastFontSize = baseFontSize * minScale;
+    var lastFontSize = minFontSize;
 
-    for (var s = 0; s < steps; s++) {
-      final t = steps == 1 ? 0.0 : s / (steps - 1);
-      final scale = 1.0 - t * (1.0 - minScale);
-      final fontSize = math.max(0.008, baseFontSize * scale);
+    // Smoothly step down from 100% to 60% (`em *= 0.95`, app.js:224).
+    var em = baseFontSize;
+    for (var step = 0; step < 14; step++) {
+      final fontSize = math.max(0.008, em);
       final attempt = orientation == TextOrientation.vertical
-          ? _layoutVertical(
-              chars: chars,
+          ? _layoutVerticalContour(
+              segments: segments,
               safeBox: safeBox,
               field: field,
               fontSize: fontSize,
               aspect: aspect,
+              fontWeight: fontWeight,
             )
-          : _layoutHorizontal(
-              chars: chars,
+          : _layoutHorizontalContour(
+              segments: segments,
               safeBox: safeBox,
               field: field,
               fontSize: fontSize,
               aspect: aspect,
+              fontWeight: fontWeight,
             );
-      lastAttempt = attempt.glyphs;
-      lastFontSize = fontSize;
+      if (attempt.glyphs.isNotEmpty) {
+        lastAttempt = attempt.glyphs;
+        lastFontSize = fontSize;
+      }
       if (attempt.fitsAll &&
+          attempt.glyphs.isNotEmpty &&
           _allGlyphsInBounds(
             attempt.glyphs,
             safeBox: safeBox,
@@ -163,11 +282,14 @@ class ContourTypesetter {
           overflowFallback: false,
         );
       }
+      if (em <= minFontSize + 1e-6) {
+        break;
+      }
+      em = math.max(minFontSize, em * 0.95);
     }
 
     // Even at 60% minimum scale, guarantee 0 out-of-bounds glyphs by clipping
     // strictly inside safeBox + contour and marking overflowFallback = true.
-    final minFontSize = math.max(0.008, baseFontSize * minScale);
     final fallback = _clipToBounds(
       lastAttempt ?? const [],
       safeBox: safeBox,
@@ -186,6 +308,7 @@ class ContourTypesetter {
     required List<({String text, Rect textBox, Rect? bubbleBox})> bubbles,
     required int imageWidth,
     required int imageHeight,
+    List<BubbleContourField>? fields,
   }) {
     if (bubbles.isEmpty) {
       return 0.024;
@@ -194,17 +317,29 @@ class ContourTypesetter {
         ? imageWidth / imageHeight
         : 1.0;
     final sizes = <double>[];
-    for (final b in bubbles) {
-      final cleaned = _normalizeText(b.text);
+    for (var i = 0; i < bubbles.length; i++) {
+      final b = bubbles[i];
+      final cleaned = normalizeMangaText(b.text);
       if (cleaned.isEmpty) {
         continue;
       }
+      final safeBox = _safeBounds(b.textBox, b.bubbleBox);
+      final field = (fields != null && i < fields.length) ? fields[i] : null;
+      final cellCount = _tokenizeVerticalCells(cleaned.replaceAll('\n', ''))
+          .length;
       sizes.add(
-        _estimateBaseFontSize(
-          charCount: cleaned.runes.length,
-          safeBox: _safeBounds(b.textBox, b.bubbleBox),
-          aspect: aspect,
-        ),
+        field != null
+            ? _resolveBaseFontSize(
+                cellCount: cellCount,
+                safeBox: safeBox,
+                field: field,
+                aspect: aspect,
+              )
+            : _estimateGeometricBaseFontSize(
+                cellCount: cellCount,
+                safeBox: safeBox,
+                aspect: aspect,
+              ),
       );
     }
     if (sizes.isEmpty) {
@@ -231,143 +366,507 @@ class ContourTypesetter {
     );
   }
 
-  double _estimateBaseFontSize({
-    required int charCount,
+  double _resolveBaseFontSize({
+    required int cellCount,
+    required Rect safeBox,
+    required BubbleContourField field,
+    required double aspect,
+  }) {
+    final geom = _estimateGeometricBaseFontSize(
+      cellCount: cellCount,
+      safeBox: safeBox,
+      aspect: aspect,
+    );
+    final srcEm = field.sourceEmNorm;
+    if (srcEm == null || srcEm <= 0) {
+      return geom;
+    }
+    // Prefer original source em * 0.96 (`app.js:196`) so bubbles on the same
+    // page naturally match original comic lettering size instead of ballooning
+    // on short phrases. Still cap to realistic per-bubble geometric bounds.
+    final boxWInH = safeBox.width * aspect;
+    final boxH = safeBox.height;
+    final upper = math.max(
+      0.014,
+      math.min(0.042, math.min(boxWInH, boxH) * 0.44),
+    );
+    final calibrated = (srcEm * 0.96).clamp(0.013, upper);
+    final lo = math.min(upper, math.max(0.013, geom * 0.62));
+    final hi = math.max(lo, math.min(upper, geom * 1.18));
+    return calibrated.clamp(lo, hi);
+  }
+
+  double _estimateGeometricBaseFontSize({
+    required int cellCount,
     required Rect safeBox,
     required double aspect,
   }) {
     final boxWInH = safeBox.width * aspect;
     final boxH = safeBox.height;
-    final usableArea = math.max(1e-5, boxWInH * boxH * 0.62);
+    final usableArea = math.max(1e-5, boxWInH * boxH * 0.52);
     final perCharSide = math.sqrt(
       usableArea /
-          math.max(1, charCount * lineSpacingRatio * glyphAdvanceRatio),
+          math.max(1, cellCount * lineSpacingRatio * glyphAdvanceRatio),
     );
-    final maxAllowed = math.min(boxWInH, boxH) * 0.55;
-    final upper = math.max(0.012, math.min(0.11, maxAllowed));
-    return perCharSide.clamp(0.012, upper);
+    final maxAllowed = math.min(boxWInH, boxH) * 0.44;
+    // Allow larger normalized sizes on cropped close-up canvases (e.g. 560x280
+    // settings preview card where a single bubble spans 75% of canvas height).
+    final upper = math.max(0.014, math.min(0.095, maxAllowed));
+    return perCharSide.clamp(0.013, upper);
   }
 
-  ({List<GlyphPlacement> glyphs, bool fitsAll}) _layoutVertical({
-    required List<String> chars,
+  /// Tokenizes a vertical paragraph into glyph cells:
+  /// - 1-3 consecutive ASCII digits -> single `isTcy: true` cell (`app.js:150`)
+  /// - Paired exclamation/question marks (`！？`, `？！`, `！！`, `？？`) ->
+  ///   single `isTcy: true` cell
+  /// - Other characters mapped via [verticalPunctuationMap] (`rotate90: false`)
+  ///   or [verticalRotateChars] (`rotate90: true`).
+  static List<_LayoutCell> _tokenizeVerticalCells(String line) {
+    final runes = line.runes.map(String.fromCharCode).toList();
+    final out = <_LayoutCell>[];
+    var i = 0;
+    while (i < runes.length) {
+      final ch = runes[i];
+
+      // 1-3 consecutive ASCII digits -> tate-chu-yoko (only when run <= 3).
+      if (_asciiDigitPattern.hasMatch(ch)) {
+        var j = i;
+        while (j < runes.length && _asciiDigitPattern.hasMatch(runes[j])) {
+          j++;
+        }
+        final runLen = j - i;
+        if (runLen <= 3) {
+          final token = runes.sublist(i, j).join();
+          out.add(
+            _LayoutCell(
+              display: token,
+              raw: token,
+              isTcy: runLen >= 2,
+              rotate90: false,
+            ),
+          );
+          i = j;
+          continue;
+        }
+        // 4+ digits (e.g. a year): render digit-by-digit vertically.
+        for (var k = i; k < j; k++) {
+          out.add(
+            _LayoutCell(
+              display: runes[k],
+              raw: runes[k],
+              isTcy: false,
+              rotate90: false,
+            ),
+          );
+        }
+        i = j;
+        continue;
+      }
+
+      // Paired `！？` / `？！` / `！！` / `？？` -> compact horizontal tate-chu-yoko
+      // pair rendered with proportional ASCII `!?`/`?!`/`!!`/`??` so both marks
+      // sit snugly side-by-side inside a single vertical em cell.
+      if ((ch == '！' || ch == '？') &&
+          i + 1 < runes.length &&
+          (runes[i + 1] == '！' || runes[i + 1] == '？') &&
+          (i + 2 >= runes.length ||
+              (runes[i + 2] != '！' && runes[i + 2] != '？'))) {
+        final rawPair = '$ch${runes[i + 1]}';
+        final compactPair = rawPair.replaceAll('！', '!').replaceAll('？', '?');
+        out.add(
+          _LayoutCell(
+            display: compactPair,
+            raw: rawPair,
+            isTcy: true,
+            rotate90: false,
+            isNoStart: true,
+          ),
+        );
+        i += 2;
+        continue;
+      }
+
+      final mapped = verticalPunctuationMap[ch];
+      if (mapped != null) {
+        out.add(
+          _LayoutCell(
+            display: mapped,
+            raw: ch,
+            isTcy: false,
+            rotate90: false,
+            isNoStart:
+                lineStartForbidden.contains(mapped) ||
+                lineStartForbidden.contains(ch),
+          ),
+        );
+      } else {
+        out.add(
+          _LayoutCell(
+            display: ch,
+            raw: ch,
+            isTcy: false,
+            rotate90: verticalRotateChars.contains(ch),
+            isNoStart: lineStartForbidden.contains(ch),
+          ),
+        );
+      }
+      i++;
+    }
+    return out;
+  }
+
+  static List<_LayoutCell> _tokenizeHorizontalCells(String line) {
+    final out = <_LayoutCell>[];
+    for (final rune in line.runes) {
+      final ch = String.fromCharCode(rune);
+      out.add(
+        _LayoutCell(
+          display: ch,
+          raw: ch,
+          isTcy: false,
+          rotate90: false,
+          isNoStart: lineStartForbidden.contains(ch),
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// Splits [segments] into columns with per-column capacities [caps], hanging
+  /// line-start forbidden punctuation onto the end of the preceding column
+  /// (`app.js:181-192`).
+  static List<List<_LayoutCell>>? _layoutColsWithHangingKinsoku(
+    List<List<_LayoutCell>> segments,
+    List<int> caps,
+  ) {
+    final cols = <List<_LayoutCell>>[];
+    var c = 0;
+    for (final seg in segments) {
+      var i = 0;
+      while (i < seg.length) {
+        if (c >= caps.length) {
+          return null;
+        }
+        final cap = caps[c];
+        if (cap < 1) {
+          return null;
+        }
+        final end = math.min(seg.length, i + cap);
+        final part = <_LayoutCell>[...seg.sublist(i, end)];
+        i = end;
+        // Hang forbidden line-start punctuation at the end of this column
+        // (overflow check catches cases where hanging pushes past the arc).
+        while (i < seg.length && seg[i].isNoStart) {
+          part.add(seg[i]);
+          i++;
+        }
+        cols.add(part);
+        c++;
+      }
+    }
+    return cols;
+  }
+
+  ({List<GlyphPlacement> glyphs, bool fitsAll}) _layoutVerticalContour({
+    required List<List<_LayoutCell>> segments,
     required Rect safeBox,
     required BubbleContourField field,
     required double fontSize,
     required double aspect,
+    required int fontWeight,
   }) {
     final glyphW = fontSize / aspect;
     final glyphH = fontSize;
-    final colStepX = glyphW * lineSpacingRatio;
-    final rowStepY = glyphH * glyphAdvanceRatio;
+    final adv = glyphH * glyphAdvanceRatio;
+    final halfW = glyphW * 0.44;
 
-    if (colStepX <= 0 || rowStepY <= 0) {
+    final double pitchH;
+    if (field.sourceColumnCount > 1 &&
+        field.sourceColPitchNorm != null &&
+        field.sourceEmNorm != null &&
+        field.sourceEmNorm! > 0) {
+      final ratio = field.sourceColPitchNorm! / field.sourceEmNorm!;
+      pitchH = (fontSize * ratio).clamp(fontSize * 1.22, fontSize * 1.62);
+    } else {
+      pitchH = fontSize * lineSpacingRatio;
+    }
+    final pitchX = pitchH / aspect;
+    if (pitchX <= 0 || adv <= 0) {
       return (glyphs: const [], fitsAll: false);
     }
 
-    // Determine usable column x-coordinates (right-to-left for vertical manga).
-    final maxCols = math.max(
-      1,
-      ((safeBox.width - glyphW) / colStepX).floor() + 1,
+    // Contour margin in grid pixels (`app.js:199`: `max(2.5, em*0.22)` scaled
+    // to grid resolution) so glyphs keep clean breathing room from black borders.
+    final gridScaleY = field.roiNorm.height > 0
+        ? field.height / field.roiNorm.height
+        : 0.0;
+    final mg = math.max(2.5, (fontSize * gridScaleY * 0.28).clamp(2.5, 10.0));
+    final halfWGrid =
+        halfW *
+        (field.roiNorm.width > 0 ? field.width / field.roiNorm.width : 0.0);
+
+    // Locate typographic center `(xc, yc)` inside contour (app.js:204-205).
+    var xc = safeBox.center.dx;
+    var yc = safeBox.center.dy;
+    final h0 = field.horizontalSpanAt(
+      yc,
+      marginPx: mg + halfWGrid * 0.5,
+      seedXNorm: xc,
     );
-
-    // Split characters into columns honoring contour vertical spans and kinsoku.
-    final columns = <List<String>>[];
-    final colCenterXs = <double>[];
-    final colSpans = <(double, double)>[];
-
-    var cursor = 0;
-    // Try placing columns centered around the safeBox center; expand outward
-    // by first estimating how many columns we need.
-    final avgCap = math.max(
-      1,
-      ((safeBox.height - glyphH) / rowStepY).floor() + 1,
-    );
-    final estCols = ((chars.length + avgCap - 1) ~/ avgCap).clamp(1, maxCols);
-
-    for (var colCount = estCols; colCount <= maxCols; colCount++) {
-      columns.clear();
-      colCenterXs.clear();
-      colSpans.clear();
-      cursor = 0;
-
-      final totalWidth = (colCount - 1) * colStepX + glyphW;
-      final rightMostX = safeBox.center.dx + totalWidth / 2 - glyphW / 2;
-
-      var validColumns = true;
-      for (var c = 0; c < colCount && cursor < chars.length; c++) {
-        final cx = rightMostX - c * colStepX;
-        if (cx - glyphW * 0.5 < safeBox.left - 1e-6 ||
-            cx + glyphW * 0.5 > safeBox.right + 1e-6) {
-          validColumns = false;
-          break;
-        }
-        final contourSpan = field.verticalSpanAt(cx, marginPx: 1.5);
-        final top = math.max(
-          safeBox.top,
-          contourSpan == null ? safeBox.top : contourSpan.$1,
-        );
-        final bottom = math.min(
-          safeBox.bottom,
-          contourSpan == null ? safeBox.bottom : contourSpan.$2,
-        );
-        final availH = bottom - top;
-        final cap = availH < glyphH
-            ? 0
-            : ((availH - glyphH) / rowStepY).floor() + 1;
-        if (cap <= 0) {
-          continue;
-        }
-        final take = _takeLineWithKinsoku(chars, cursor, cap);
-        if (take <= 0) {
-          continue;
-        }
-        columns.add(chars.sublist(cursor, cursor + take));
-        colCenterXs.add(cx);
-        colSpans.add((top, bottom));
-        cursor += take;
+    if (h0 != null) {
+      final l = math.max(safeBox.left, h0.$1);
+      final r = math.min(safeBox.right, h0.$2);
+      if (r > l) {
+        xc = (l + r) * 0.5;
       }
-
-      if (validColumns && cursor >= chars.length) {
-        break;
+    }
+    final v0 = field.verticalSpanAt(
+      xc,
+      marginPx: mg,
+      halfWidthNorm: halfW,
+      seedYNorm: yc,
+    );
+    if (v0 != null) {
+      final t = math.max(safeBox.top, v0.$1);
+      final b = math.min(safeBox.bottom, v0.$2);
+      if (b > t) {
+        yc = (t + b) * 0.5;
+      }
+    }
+    final h1 = field.horizontalSpanAt(
+      yc,
+      marginPx: mg + halfWGrid * 0.5,
+      seedXNorm: xc,
+    );
+    if (h1 != null) {
+      final l = math.max(safeBox.left, h1.$1);
+      final r = math.min(safeBox.right, h1.$2);
+      if (r > l) {
+        xc = (l + r) * 0.5;
       }
     }
 
+    List<GlyphPlacement>? bestPartial;
+
+    for (var n = 1; n <= 14; n++) {
+      final totalSpanX = (n - 1) * pitchX;
+      final xs = <double>[
+        for (var j = 0; j < n; j++) xc + totalSpanX * 0.5 - j * pitchX,
+      ];
+
+      final runs = <(double, double)>[];
+      var validN = true;
+      for (final x in xs) {
+        if (x - glyphW * 0.5 < safeBox.left - 1e-5 ||
+            x + glyphW * 0.5 > safeBox.right + 1e-5) {
+          validN = false;
+          break;
+        }
+        final span = field.verticalSpanAt(
+          x,
+          marginPx: mg,
+          halfWidthNorm: halfW,
+          seedYNorm: yc,
+        );
+        if (span == null) {
+          validN = false;
+          break;
+        }
+        final top = math.max(safeBox.top, span.$1);
+        final bot = math.min(safeBox.bottom, span.$2);
+        if (bot - top < glyphH * 0.92) {
+          validN = false;
+          break;
+        }
+        runs.add((top, bot));
+      }
+      if (!validN) {
+        if (n > 1) {
+          break;
+        }
+        continue;
+      }
+
+      final caps = <int>[
+        for (final r in runs)
+          math.max(0, ((r.$2 - r.$1 - glyphH + adv) / adv).floor()),
+      ];
+      var cols = _layoutColsWithHangingKinsoku(segments, caps);
+      if (cols == null) {
+        continue;
+      }
+
+      // Balance column lengths without increasing column count (`app.js:212`):
+      // eliminates ugly single-character orphan columns.
+      final maxLen0 = cols.fold<int>(
+        0,
+        (acc, col) => math.max(acc, col.length),
+      );
+      for (var lim = maxLen0 - 1; lim >= 1; lim--) {
+        final capped = <int>[for (final c in caps) math.min(c, lim)];
+        final balanced = _layoutColsWithHangingKinsoku(segments, capped);
+        if (balanced == null || balanced.length > cols!.length) {
+          break;
+        }
+        cols = balanced;
+      }
+
+      // Shared top-line alignment (`app.js:214-219`): center the longest column
+      // within its run to determine `blockTop`, then align other columns to
+      // `blockTop` unless pushed down/up by the curved bubble contour.
+      var longestIdx = 0;
+      var longestCells = 0;
+      for (var j = 0; j < cols!.length; j++) {
+        if (cols[j].length > longestCells) {
+          longestCells = cols[j].length;
+          longestIdx = j;
+        }
+      }
+      final lMax = longestCells * adv;
+      final rm = runs[longestIdx];
+      final padHalf = (adv - glyphH) * 0.5;
+      final blockTop = _clampRange(
+        (rm.$1 + rm.$2) * 0.5 - lMax * 0.5,
+        rm.$1 - padHalf,
+        rm.$2 - lMax + padHalf,
+      );
+
+      // Recenter if fewer columns were used than `n`.
+      final usedN = cols.length;
+      final usedXs = usedN == n
+          ? xs
+          : <double>[
+              for (var j = 0; j < usedN; j++)
+                xc + (usedN - 1) * pitchX * 0.5 - j * pitchX,
+            ];
+      final usedRuns = usedN == n
+          ? runs
+          : <(double, double)?>[
+              for (final x in usedXs)
+                field.verticalSpanAt(
+                  x,
+                  marginPx: mg,
+                  halfWidthNorm: halfW,
+                  seedYNorm: yc,
+                ),
+            ].map((s) => s ?? (safeBox.top, safeBox.bottom)).toList();
+
+      final glyphs = <GlyphPlacement>[];
+      for (var j = 0; j < usedN; j++) {
+        final col = cols[j];
+        final r = usedRuns[j];
+        final rTop = math.max(safeBox.top, r.$1);
+        final rBot = math.min(safeBox.bottom, r.$2);
+        final colL = col.length * adv;
+        final colTop = _clampRange(
+          blockTop,
+          rTop - padHalf,
+          rBot - colL + padHalf,
+        );
+        for (var i = 0; i < col.length; i++) {
+          final cell = col[i];
+          glyphs.add(
+            GlyphPlacement(
+              cell.display,
+              Offset(usedXs[j], colTop + (i + 0.5) * adv),
+              fontSize,
+              rotate90: cell.rotate90,
+              isTcy: cell.isTcy,
+              fontWeight: fontWeight,
+            ),
+          );
+        }
+      }
+
+      bestPartial = glyphs;
+      // Check hanging kinsoku / edge bounds (`app.js:220`): require clean
+      // distance from curved black borders; if any glyph touches the margin,
+      // try `n + 1` columns or smoothly shrink font size.
+      if (_allGlyphsInBounds(
+        glyphs,
+        safeBox: safeBox,
+        field: field,
+        aspect: aspect,
+        minDistGridPx: math.max(1.8, mg * 0.65),
+      )) {
+        return (glyphs: glyphs, fitsAll: true);
+      }
+    }
+
+    if (bestPartial != null) {
+      return (glyphs: bestPartial, fitsAll: false);
+    }
+
+    // Fallback: simple grid inside safeBox so caller can clip/shrink cleanly.
+    return _layoutVerticalSimpleFallback(
+      segments: segments,
+      safeBox: safeBox,
+      fontSize: fontSize,
+      aspect: aspect,
+      fontWeight: fontWeight,
+    );
+  }
+
+  ({List<GlyphPlacement> glyphs, bool fitsAll}) _layoutVerticalSimpleFallback({
+    required List<List<_LayoutCell>> segments,
+    required Rect safeBox,
+    required double fontSize,
+    required double aspect,
+    required int fontWeight,
+  }) {
+    final glyphW = fontSize / aspect;
+    final glyphH = fontSize;
+    final adv = glyphH * glyphAdvanceRatio;
+    final pitchX = (fontSize * lineSpacingRatio) / aspect;
+    final maxCols = math.max(
+      1,
+      ((safeBox.width - glyphW) / pitchX).floor() + 1,
+    );
+    final cap = math.max(1, ((safeBox.height - glyphH) / adv).floor() + 1);
+    final flat = <_LayoutCell>[for (final s in segments) ...s];
+    final cols = <List<_LayoutCell>>[];
+    var i = 0;
+    while (i < flat.length && cols.length < maxCols) {
+      final end = math.min(flat.length, i + cap);
+      cols.add(flat.sublist(i, end));
+      i = end;
+    }
     final glyphs = <GlyphPlacement>[];
-    for (var i = 0; i < columns.length; i++) {
-      final col = columns[i];
-      final cx = colCenterXs[i];
-      final (top, bottom) = colSpans[i];
-      final colHeight = (col.length - 1) * rowStepY + glyphH;
-      final startY =
-          top + math.max(0.0, (bottom - top - colHeight) / 2) + glyphH / 2;
+    final totalW = (cols.length - 1) * pitchX;
+    for (var j = 0; j < cols.length; j++) {
+      final col = cols[j];
+      final cx = safeBox.center.dx + totalW * 0.5 - j * pitchX;
+      final colH = col.length * adv;
+      final top = safeBox.center.dy - colH * 0.5;
       for (var r = 0; r < col.length; r++) {
-        final ch = col[r];
-        final cy = startY + r * rowStepY;
+        final cell = col[r];
         glyphs.add(
           GlyphPlacement(
-            ch,
-            Offset(cx, cy),
+            cell.display,
+            Offset(cx, top + (r + 0.5) * adv),
             fontSize,
-            rotate90: verticalRotateChars.contains(ch),
+            rotate90: cell.rotate90,
+            isTcy: cell.isTcy,
+            fontWeight: fontWeight,
           ),
         );
       }
     }
-
-    return (glyphs: glyphs, fitsAll: cursor >= chars.length);
+    return (glyphs: glyphs, fitsAll: i >= flat.length);
   }
 
-  ({List<GlyphPlacement> glyphs, bool fitsAll}) _layoutHorizontal({
-    required List<String> chars,
+  ({List<GlyphPlacement> glyphs, bool fitsAll}) _layoutHorizontalContour({
+    required List<List<_LayoutCell>> segments,
     required Rect safeBox,
     required BubbleContourField field,
     required double fontSize,
     required double aspect,
+    required int fontWeight,
   }) {
     final glyphW = fontSize / aspect;
     final glyphH = fontSize;
     final charStepX = glyphW * glyphAdvanceRatio;
-    final rowStepY = glyphH * lineSpacingRatio;
+    final rowStepY = glyphH * 1.24;
 
     if (charStepX <= 0 || rowStepY <= 0) {
       return (glyphs: const [], fitsAll: false);
@@ -377,35 +876,28 @@ class ContourTypesetter {
       1,
       ((safeBox.height - glyphH) / rowStepY).floor() + 1,
     );
-    final avgCap = math.max(
-      1,
-      ((safeBox.width - glyphW) / charStepX).floor() + 1,
-    );
-    final estRows = ((chars.length + avgCap - 1) ~/ avgCap).clamp(1, maxRows);
 
-    final lines = <List<String>>[];
-    final lineCenterYs = <double>[];
-    final lineSpans = <(double, double)>[];
-    var cursor = 0;
-
-    for (var rowCount = estRows; rowCount <= maxRows; rowCount++) {
-      lines.clear();
-      lineCenterYs.clear();
-      lineSpans.clear();
-      cursor = 0;
-
+    List<GlyphPlacement>? bestPartial;
+    for (var rowCount = 1; rowCount <= maxRows; rowCount++) {
       final totalH = (rowCount - 1) * rowStepY + glyphH;
-      final topMostY = safeBox.center.dy - totalH / 2 + glyphH / 2;
+      final topMostY = safeBox.center.dy - totalH * 0.5 + glyphH * 0.5;
+      final ys = <double>[
+        for (var r = 0; r < rowCount; r++) topMostY + r * rowStepY,
+      ];
 
+      final spans = <(double, double)>[];
       var validRows = true;
-      for (var r = 0; r < rowCount && cursor < chars.length; r++) {
-        final cy = topMostY + r * rowStepY;
-        if (cy - glyphH * 0.5 < safeBox.top - 1e-6 ||
-            cy + glyphH * 0.5 > safeBox.bottom + 1e-6) {
+      for (final cy in ys) {
+        if (cy - glyphH * 0.5 < safeBox.top - 1e-5 ||
+            cy + glyphH * 0.5 > safeBox.bottom + 1e-5) {
           validRows = false;
           break;
         }
-        final contourSpan = field.horizontalSpanAt(cy, marginPx: 1.5);
+        final contourSpan = field.horizontalSpanAt(
+          cy,
+          marginPx: 1.5,
+          seedXNorm: safeBox.center.dx,
+        );
         final left = math.max(
           safeBox.left,
           contourSpan == null ? safeBox.left : contourSpan.$1,
@@ -414,60 +906,89 @@ class ContourTypesetter {
           safeBox.right,
           contourSpan == null ? safeBox.right : contourSpan.$2,
         );
-        final availW = right - left;
-        final cap = availW < glyphW
-            ? 0
-            : ((availW - glyphW) / charStepX).floor() + 1;
-        if (cap <= 0) {
-          continue;
+        if (right - left < glyphW * 0.92) {
+          validRows = false;
+          break;
         }
-        final take = _takeLineWithKinsoku(chars, cursor, cap);
-        if (take <= 0) {
-          continue;
+        spans.add((left, right));
+      }
+      if (!validRows) {
+        if (rowCount > 1) {
+          break;
         }
-        lines.add(chars.sublist(cursor, cursor + take));
-        lineCenterYs.add(cy);
-        lineSpans.add((left, right));
-        cursor += take;
+        continue;
       }
 
-      if (validRows && cursor >= chars.length) {
-        break;
+      final caps = <int>[
+        for (final s in spans)
+          math.max(0, ((s.$2 - s.$1 - glyphW + charStepX) / charStepX).floor()),
+      ];
+      var lines = _layoutColsWithHangingKinsoku(segments, caps);
+      if (lines == null) {
+        continue;
+      }
+
+      // Balance horizontal line lengths without adding rows.
+      final maxLen0 = lines.fold<int>(0, (acc, l) => math.max(acc, l.length));
+      for (var lim = maxLen0 - 1; lim >= 1; lim--) {
+        final capped = <int>[for (final c in caps) math.min(c, lim)];
+        final balanced = _layoutColsWithHangingKinsoku(segments, capped);
+        if (balanced == null || balanced.length > lines!.length) {
+          break;
+        }
+        lines = balanced;
+      }
+
+      final usedRows = lines!.length;
+      final usedTotalH = (usedRows - 1) * rowStepY + glyphH;
+      final usedTopY = safeBox.center.dy - usedTotalH * 0.5 + glyphH * 0.5;
+      final glyphs = <GlyphPlacement>[];
+      for (var r = 0; r < usedRows; r++) {
+        final line = lines[r];
+        final cy = usedRows == rowCount ? ys[r] : usedTopY + r * rowStepY;
+        final (left, right) = usedRows == rowCount
+            ? spans[r]
+            : (safeBox.left, safeBox.right);
+        final lineW = (line.length - 1) * charStepX + glyphW;
+        final startX =
+            left + math.max(0.0, (right - left - lineW) * 0.5) + glyphW * 0.5;
+        for (var c = 0; c < line.length; c++) {
+          glyphs.add(
+            GlyphPlacement(
+              line[c].display,
+              Offset(startX + c * charStepX, cy),
+              fontSize,
+              fontWeight: fontWeight,
+            ),
+          );
+        }
+      }
+
+      bestPartial = glyphs;
+      if (_allGlyphsInBounds(
+        glyphs,
+        safeBox: safeBox,
+        field: field,
+        aspect: aspect,
+      )) {
+        return (glyphs: glyphs, fitsAll: true);
       }
     }
 
-    final glyphs = <GlyphPlacement>[];
-    for (var i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      final cy = lineCenterYs[i];
-      final (left, right) = lineSpans[i];
-      final lineW = (line.length - 1) * charStepX + glyphW;
-      final startX =
-          left + math.max(0.0, (right - left - lineW) / 2) + glyphW / 2;
-      for (var c = 0; c < line.length; c++) {
-        final cx = startX + c * charStepX;
-        glyphs.add(GlyphPlacement(line[c], Offset(cx, cy), fontSize));
-      }
-    }
-
-    return (glyphs: glyphs, fitsAll: cursor >= chars.length);
+    return (glyphs: bestPartial ?? const [], fitsAll: false);
   }
 
-  /// Takes up to [cap] characters starting at [start], preventing the next line
-  /// from starting with a kinsoku (line-start forbidden) punctuation character.
-  int _takeLineWithKinsoku(List<String> chars, int start, int cap) {
-    final remaining = chars.length - start;
-    if (remaining <= cap) {
-      return remaining;
+  static double _clampRange(double value, double minVal, double maxVal) {
+    if (minVal > maxVal) {
+      return (minVal + maxVal) * 0.5;
     }
-    var take = cap;
-    // If the first character of the next line is forbidden at line-start,
-    // pull back one character so that character moves to the next line with
-    // a non-punctuation leader (provided current line still has >= 1 char).
-    while (take > 1 && lineStartForbidden.contains(chars[start + take])) {
-      take--;
+    if (value < minVal) {
+      return minVal;
     }
-    return take;
+    if (value > maxVal) {
+      return maxVal;
+    }
+    return value;
   }
 
   bool _allGlyphsInBounds(
@@ -475,9 +996,16 @@ class ContourTypesetter {
     required Rect safeBox,
     required BubbleContourField field,
     required double aspect,
+    double minDistGridPx = 0.0,
   }) {
     for (final g in glyphs) {
-      if (!_glyphInBounds(g, safeBox: safeBox, field: field, aspect: aspect)) {
+      if (!_glyphInBounds(
+        g,
+        safeBox: safeBox,
+        field: field,
+        aspect: aspect,
+        minDistGridPx: minDistGridPx,
+      )) {
         return false;
       }
     }
@@ -489,9 +1017,10 @@ class ContourTypesetter {
     required Rect safeBox,
     required BubbleContourField field,
     required double aspect,
+    double minDistGridPx = 0.0,
   }) {
-    final halfW = (glyph.fontSize / aspect) * 0.5;
-    final halfH = glyph.fontSize * 0.5;
+    final halfW = (glyph.fontSize / aspect) * 0.48;
+    final halfH = glyph.fontSize * 0.48;
     const eps = 1e-4;
     if (glyph.center.dx - halfW < safeBox.left - eps ||
         glyph.center.dx + halfW > safeBox.right + eps ||
@@ -504,6 +1033,7 @@ class ContourTypesetter {
       glyph.center.dy,
       halfW,
       halfH,
+      minDistGridPx: minDistGridPx,
     );
   }
 
@@ -521,9 +1051,20 @@ class ContourTypesetter {
     }
     return kept;
   }
+}
 
-  String _normalizeText(String text) => text
-      .replaceAll(RegExp(r'[\r\n\t]+'), ' ')
-      .replaceAll(RegExp(r' {2,}'), ' ')
-      .trim();
+class _LayoutCell {
+  const _LayoutCell({
+    required this.display,
+    required this.raw,
+    required this.isTcy,
+    required this.rotate90,
+    this.isNoStart = false,
+  });
+
+  final String display;
+  final String raw;
+  final bool isTcy;
+  final bool rotate90;
+  final bool isNoStart;
 }

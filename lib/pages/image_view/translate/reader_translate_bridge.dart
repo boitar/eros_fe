@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:eros_fe/translate/translate.dart';
+import 'package:eros_fe/utils/logger.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -14,6 +15,7 @@ class _CachedPatchImage {
 
   final ui.Image image;
   final String? patchFile;
+  bool disposed = false;
 }
 
 class _InFlightPatchLoad {
@@ -251,7 +253,7 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
     final effectivePatchFile = patchFile ?? _currentPatchFileFor(ser, bubbleId);
     final existing = _patchImages[key];
     if (existing != null) {
-      if (existing.image.debugDisposed) {
+      if (existing.disposed) {
         _patchImages.remove(key);
       } else if (existing.patchFile != effectivePatchFile) {
         _disposePatchEntry(_patchImages.remove(key));
@@ -292,7 +294,6 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
       if (_disposed ||
           _loadingPatchTokens[key]?.token != token ||
           image == null ||
-          image.debugDisposed ||
           !_isSerInPatchWindow(ser)) {
         return;
       }
@@ -302,11 +303,19 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
       }
       // Clone creates an independent zero-copy GPU handle owned exclusively by
       // this bridge so disposing here never invalidates the controller's cache.
+      // Never access `image.debugDisposed` outside asserts: it throws
+      // `StateError` in Flutter Release builds!
       final cloned = image.clone();
       _disposePatchEntry(_patchImages.remove(key));
       _patchImages[key] = _CachedPatchImage(cloned, expectedPatchFile);
       _enforcePatchLruLimit();
       _bumpRepaint();
+    } catch (e, st) {
+      logger.w(
+        'ReaderTranslateBridge._loadPatch failed [ser=$ser, bubble=$bubbleId, patch=$expectedPatchFile]: $e',
+        error: e,
+        stackTrace: st,
+      );
     } finally {
       if (_loadingPatchTokens[key]?.token == token) {
         _loadingPatchTokens.remove(key);
@@ -381,7 +390,8 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   static void _disposePatchEntry(_CachedPatchImage? entry) {
-    if (entry != null && !entry.image.debugDisposed) {
+    if (entry != null && !entry.disposed) {
+      entry.disposed = true;
       entry.image.dispose();
     }
   }
@@ -576,6 +586,9 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
     _retainedBubbles[ser] = ordered;
     for (final bubble in ordered) {
       _evictIfPatchFileChanged(ser, bubble);
+      if (bubble.patchFile != null && bubble.patchFile!.isNotEmpty) {
+        cachedPatchImage(ser, bubble.bubbleId, patchFile: bubble.patchFile);
+      }
     }
 
     if (!snapshot.enabled) {

@@ -838,6 +838,12 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           if (!isStillCurrent()) {
             return;
           }
+          if (!isPrefetch) {
+            await _predecodePatches(ser, rendered.renders);
+            if (!isStillCurrent()) {
+              return;
+            }
+          }
           _setPageState(
             ser,
             PageTranslateState(
@@ -1020,11 +1026,21 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         priority: priority,
         tag: tag,
         imageBytes: detected.imageBytes,
+        decodedRgba: detected.decodedRgba,
         loadBytesIfNeeded: imageRef.loadBytes,
       );
 
       if (!isStillCurrent()) {
         return;
+      }
+
+      // Pre-decode current page's patches before emitting PageRevealed so frame
+      // 1 of the wipe animation already has real transparent ink patches ready.
+      if (!isPrefetch || _snapshot.value.currentSers.contains(ser)) {
+        await _predecodePatches(ser, rendered.renders);
+        if (!isStillCurrent()) {
+          return;
+        }
       }
 
       // Always publish if this job is still the active job for this page.
@@ -1253,6 +1269,16 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     )) {
       return;
     }
+    await _predecodePatches(ser, rendered.renders);
+    if (!_isCurrentJob(
+      ser,
+      jobId: jobId,
+      sourceGeneration: sourceGeneration,
+      sourceId: activeSourceId,
+      targetLang: targetLang,
+    )) {
+      return;
+    }
     _setPageState(
       ser,
       PageTranslateState(
@@ -1266,6 +1292,34 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       ),
     );
     await _refreshSourceStatusesForCurrentPage();
+  }
+
+  Future<void> _predecodePatches(int ser, List<BubbleRender> renders) async {
+    if (_disposed || renders.isEmpty) {
+      return;
+    }
+    final futures = <Future<void>>[];
+    for (final render in renders) {
+      final patchFile = render.patchFile;
+      if (patchFile == null || patchFile.isEmpty) {
+        continue;
+      }
+      futures.add(
+        _patchCache.getOrLoad(ser, patchFile).then((_) {}).catchError((
+          Object e,
+          StackTrace st,
+        ) {
+          logger.w(
+            'ImageTranslate patch predecode failed [ser=$ser, patch=$patchFile]: $e',
+            error: e,
+            stackTrace: st,
+          );
+        }),
+      );
+    }
+    if (futures.isNotEmpty) {
+      await Future.wait(futures);
+    }
   }
 
   Future<TranslationLayer?> _loadLayerForSer(int ser) async {

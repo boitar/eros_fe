@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart' as dio;
@@ -5,12 +6,20 @@ import 'package:dio/dio.dart' as dio;
 import '../contract/language_utils.dart';
 import '../contract/models.dart';
 import '../contract/source.dart';
+import 'cancel_token_impl.dart';
 
 /// Text-only adapter function for Google Translate (injectable for unit tests).
 typedef GoogleTranslateFn = Future<String> Function(
   String text, {
   required String from,
   required String to,
+});
+
+typedef _CancelableGoogleTranslateFn = Future<String> Function(
+  String text, {
+  required String from,
+  required String to,
+  CancelToken? cancel,
 });
 
 /// Built-in free online provider using Google Translate's `client=gtx` endpoint.
@@ -22,14 +31,17 @@ typedef GoogleTranslateFn = Future<String> Function(
 /// Privacy rule: ONLY OCR text strings are sent; image bytes are never uploaded.
 class GoogleProvider implements TranslateProvider {
   GoogleProvider({GoogleTranslateFn? translateFn, dio.Dio? httpClient})
-    : _translateFn =
-          translateFn ??
-          ((text, {required from, required to}) => _defaultGoogleTranslate(
-            text,
-            from: from,
-            to: to,
-            httpClient: httpClient,
-          ));
+    : _translateFn = translateFn != null
+          ? ((text, {required from, required to, cancel}) =>
+                translateFn(text, from: from, to: to))
+          : ((text, {required from, required to, cancel}) =>
+                _defaultGoogleTranslate(
+                  text,
+                  from: from,
+                  to: to,
+                  httpClient: httpClient,
+                  cancel: cancel,
+                ));
 
   static const TranslateSourceConfig defaultConfig = TranslateSourceConfig(
     id: 'google',
@@ -74,7 +86,7 @@ class GoogleProvider implements TranslateProvider {
     'uk',
   };
 
-  final GoogleTranslateFn _translateFn;
+  final _CancelableGoogleTranslateFn _translateFn;
 
   @override
   TranslateSourceConfig get config => defaultConfig;
@@ -107,7 +119,12 @@ class GoogleProvider implements TranslateProvider {
     if (req.segments.length > 1) {
       final joined = req.segments.map((s) => s.text).join(_batchDelimiter);
       try {
-        final raw = await _translateFn(joined, from: fromCode, to: toCode);
+        final raw = await _translateFn(
+          joined,
+          from: fromCode,
+          to: toCode,
+          cancel: cancel,
+        );
         if (cancel?.isCancelled == true) {
           throw const TranslateCancelled();
         }
@@ -122,7 +139,7 @@ class GoogleProvider implements TranslateProvider {
         rethrow;
       } catch (e) {
         final mapped = _mapFailure(e);
-        if (mapped is RateLimited) {
+        if (mapped is TranslateCancelled || mapped is RateLimited) {
           throw mapped;
         }
         // For length / formatting / transient batch failures, fall back to
@@ -140,6 +157,7 @@ class GoogleProvider implements TranslateProvider {
           segment.text,
           from: fromCode,
           to: toCode,
+          cancel: cancel,
         );
         if (cancel?.isCancelled == true) {
           throw const TranslateCancelled();
@@ -183,10 +201,15 @@ class GoogleProvider implements TranslateProvider {
     required String from,
     required String to,
     dio.Dio? httpClient,
+    CancelToken? cancel,
   }) async {
+    if (cancel?.isCancelled == true) {
+      throw const TranslateCancelled();
+    }
     if (text.trim().isEmpty) {
       return '';
     }
+    final ownsClient = httpClient == null;
     final client =
         httpClient ??
         dio.Dio(
@@ -199,12 +222,51 @@ class GoogleProvider implements TranslateProvider {
           ),
         );
 
-    final chunks = _splitLongText(text, _maxSingleChunkChars);
-    final results = <String>[];
-    for (final chunk in chunks) {
-      results.add(await _requestGtxSingle(client, chunk, from: from, to: to));
+    final dioCancel = dio.CancelToken();
+    Timer? pollTimer;
+    if (cancel != null) {
+      void triggerCancel() {
+        if (!dioCancel.isCancelled) {
+          dioCancel.cancel('TranslateCancelled');
+        }
+      }
+
+      if (cancel is SimpleCancelToken) {
+        cancel.addListener(triggerCancel);
+      } else {
+        pollTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
+          if (cancel.isCancelled) {
+            triggerCancel();
+            pollTimer?.cancel();
+          }
+        });
+      }
     }
-    return results.join('\n');
+
+    try {
+      final chunks = _splitLongText(text, _maxSingleChunkChars);
+      final results = <String>[];
+      for (final chunk in chunks) {
+        if (cancel?.isCancelled == true || dioCancel.isCancelled) {
+          throw const TranslateCancelled();
+        }
+        results.add(
+          await _requestGtxSingle(
+            client,
+            chunk,
+            from: from,
+            to: to,
+            cancelToken: dioCancel,
+          ),
+        );
+      }
+      return results.join('\n');
+    } finally {
+      pollTimer?.cancel();
+      if (ownsClient) {
+        client.close(force: true);
+      }
+    }
   }
 
   static Future<String> _requestGtxSingle(
@@ -212,6 +274,7 @@ class GoogleProvider implements TranslateProvider {
     String text, {
     required String from,
     required String to,
+    dio.CancelToken? cancelToken,
   }) async {
     final queryBytes = utf8.encode(text).length;
     final dio.Response<Object?> response;
@@ -225,6 +288,7 @@ class GoogleProvider implements TranslateProvider {
           'dt': 't',
         },
         data: <String, String>{'q': text},
+        cancelToken: cancelToken,
         options: dio.Options(
           contentType: dio.Headers.formUrlEncodedContentType,
           responseType: dio.ResponseType.plain,
@@ -240,6 +304,7 @@ class GoogleProvider implements TranslateProvider {
           'dt': 't',
           'q': text,
         },
+        cancelToken: cancelToken,
         options: dio.Options(responseType: dio.ResponseType.plain),
       );
     }
@@ -320,6 +385,9 @@ class GoogleProvider implements TranslateProvider {
       return error;
     }
     if (error is dio.DioException) {
+      if (error.type == dio.DioExceptionType.cancel) {
+        return const TranslateCancelled();
+      }
       final status = error.response?.statusCode;
       if (status == 429) {
         return const RateLimited(

@@ -301,7 +301,11 @@ class _SelfDrawnMangaPreviewPainter extends CustomPainter {
           final gx = rect.left + glyph.center.dx * rect.width;
           final gy = rect.top + glyph.center.dy * rect.height;
           // ContourTypesetter normalizes glyph.fontSize to imageHeight.
-          final fontSize = (glyph.fontSize * rect.height).clamp(8.0, 48.0);
+          final baseSize = (glyph.fontSize * rect.height).clamp(8.0, 48.0);
+          final tcyLen = glyph.char.runes.length;
+          final fontSize = glyph.isTcy
+              ? (tcyLen >= 3 ? baseSize * 0.62 : baseSize * 0.80)
+              : baseSize;
           final tp = TextPainter(
             text: TextSpan(
               text: glyph.char,
@@ -309,7 +313,9 @@ class _SelfDrawnMangaPreviewPainter extends CustomPainter {
                 color: color,
                 fontSize: fontSize,
                 fontFamily: fontFamily,
-                fontWeight: FontWeight.w500,
+                fontWeight: TranslateLayerPainter.resolveFontWeight(
+                  glyph.fontWeight,
+                ),
                 height: 1.0,
               ),
             ),
