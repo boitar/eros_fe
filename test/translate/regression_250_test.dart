@@ -2738,6 +2738,776 @@ void main() {
       );
     });
   });
+
+  group('12. Codex R3 review fixes (patch race & unifyPage cache)', () {
+    test('R3 #1a: corrupt decode race never deletes concurrently replaced valid PNG, still heals unchanged corrupt file, and skips delete when stale/disposed', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r3_patch_safe_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final patchStore = PatchStore(tempDir.path);
+      final corruptBytes = Uint8List.fromList([0xDE, 0xAD, 0xBE, 0xEF, 0x01]);
+      final validImg = img.Image(width: 8, height: 8, numChannels: 4);
+      img.fill(validImg, color: img.ColorRgba8(10, 20, 30, 255));
+      final validPng = Uint8List.fromList(img.encodePng(validImg));
+
+      Future<ui.Image> makeUiImage() {
+        final c = Completer<ui.Image>();
+        ui.decodeImageFromPixels(
+          Uint8List(4),
+          1,
+          1,
+          ui.PixelFormat.rgba8888,
+          c.complete,
+        );
+        return c.future;
+      }
+
+      // Case 1: Disk file is atomically replaced with valid PNG WITHOUT
+      // calling invalidate() while corrupt decode is in flight -> old failed
+      // decode MUST NOT delete the newly written valid PNG.
+      final path1 = await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'r3-race1',
+        bubbleId: 'b0',
+        pngBytes: corruptBytes,
+        detectionGeneration: 10,
+      );
+      final gate1 = Completer<void>();
+      final cache1 = PatchImageLruCache(
+        store: patchStore,
+        decoder: (bytes) async {
+          if (bytes.length == corruptBytes.length) {
+            await gate1.future;
+            return null;
+          }
+          return makeUiImage();
+        },
+      );
+      addTearDown(cache1.dispose);
+      final staleLoad1 = cache1.getOrLoad(1, path1);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'r3-race1',
+        bubbleId: 'b0',
+        pngBytes: validPng,
+        detectionGeneration: 10,
+      );
+      gate1.complete();
+      expect(await staleLoad1, isNull);
+      expect(
+        await patchStore.patchExistsOnDisk(path1),
+        isTrue,
+        reason: 'Old corrupt decode must never delete atomically replaced valid PNG',
+      );
+      expect(await patchStore.readPatchBytes(path1), equals(validPng));
+
+      // Case 2: Disk file replaced AND invalidated + newly loaded into cache
+      // while old corrupt decode is still pending -> old decode must NOT
+      // delete disk file and must NOT evict the freshly cached valid image.
+      final path2 = await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'r3-race2',
+        bubbleId: 'b0',
+        pngBytes: corruptBytes,
+        detectionGeneration: 10,
+      );
+      final gate2 = Completer<void>();
+      final cache2 = PatchImageLruCache(
+        store: patchStore,
+        decoder: (bytes) async {
+          if (bytes.length == corruptBytes.length) {
+            await gate2.future;
+            throw StateError('Corrupt PNG');
+          }
+          return makeUiImage();
+        },
+      );
+      addTearDown(cache2.dispose);
+      final staleLoad2 = cache2.getOrLoad(1, path2);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'r3-race2',
+        bubbleId: 'b0',
+        pngBytes: validPng,
+        detectionGeneration: 10,
+      );
+      cache2.invalidate(path2);
+      final freshImg = await cache2.getOrLoad(1, path2);
+      expect(freshImg, isNotNull);
+      gate2.complete();
+      expect(await staleLoad2, isNull);
+      expect(await patchStore.patchExistsOnDisk(path2), isTrue);
+      expect(
+        cache2.length,
+        equals(1),
+        reason: 'Stale failed decode must not invalidate freshly cached entry',
+      );
+
+      // Case 3: Unchanged corrupt file on disk + non-stale load -> deleted.
+      final path3 = await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'r3-heal3',
+        bubbleId: 'b0',
+        pngBytes: corruptBytes,
+        detectionGeneration: 10,
+      );
+      final cache3 = PatchImageLruCache(
+        store: patchStore,
+        decoder: (_) async => null,
+      );
+      addTearDown(cache3.dispose);
+      expect(await cache3.getOrLoad(1, path3), isNull);
+      expect(
+        await patchStore.patchExistsOnDisk(path3),
+        isFalse,
+        reason: 'Unchanged corrupt file must be deleted so next render heals',
+      );
+
+      // Case 4: Disposed / stale load failing decode MUST NOT delete disk file.
+      final path4 = await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'r3-disposed4',
+        bubbleId: 'b0',
+        pngBytes: corruptBytes,
+        detectionGeneration: 10,
+      );
+      final gate4 = Completer<void>();
+      final cache4 = PatchImageLruCache(
+        store: patchStore,
+        decoder: (_) async {
+          await gate4.future;
+          return null;
+        },
+      );
+      final disposedLoad = cache4.getOrLoad(1, path4);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      cache4.dispose();
+      gate4.complete();
+      expect(await disposedLoad, isNull);
+      expect(
+        await patchStore.patchExistsOnDisk(path4),
+        isTrue,
+        reason: 'Disposed/stale load failure must not delete disk patch',
+      );
+    });
+
+    test('R3 #1b: concurrent savePatch calls to the same path all succeed with zero leftover .tmp files', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r3_tmp_race_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final patchStore = PatchStore(tempDir.path);
+      final payloads = [
+        for (var i = 0; i < 8; i++)
+          Uint8List.fromList(List<int>.filled(64 + i * 7, 10 + i)),
+      ];
+
+      final paths = await Future.wait([
+        for (final bytes in payloads)
+          patchStore.savePatch(
+            gid: '250',
+            imageKey: 'same-img',
+            bubbleId: 'b0',
+            pngBytes: bytes,
+            detectionGeneration: 77,
+          ),
+      ]);
+      expect(paths.toSet().length, equals(1));
+
+      final finalBytes = await patchStore.readPatchBytes(paths.first);
+      expect(finalBytes, isNotNull);
+      final matchesOne = payloads.any(
+        (p) =>
+            p.length == finalBytes!.length &&
+            List.generate(
+              p.length,
+              (i) => p[i] == finalBytes[i],
+            ).every((v) => v),
+      );
+      expect(matchesOne, isTrue);
+
+      final gidDir = Directory('${tempDir.path}/250');
+      final files = gidDir
+          .listSync()
+          .whereType<File>()
+          .map((f) => f.path)
+          .toList();
+      expect(
+        files.where((f) => f.endsWith('.tmp')),
+        isEmpty,
+        reason: 'No leftover .tmp files after concurrent savePatch calls',
+      );
+    });
+
+    test('R3 #2a: unifyPage cold render stores post-analysis signature so first warm reopen hits cache directly', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r3_unify_hit_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore(tempDir.path);
+
+      final page = img.Image(width: 640, height: 420, numChannels: 4);
+      img.fill(page, color: img.ColorRgba8(230, 230, 230, 255));
+      final white = img.ColorRgba8(255, 255, 255, 255);
+      final ink = img.ColorRgba8(24, 24, 24, 255);
+      for (final cx in [160.0, 480.0]) {
+        for (var y = 0; y < 420; y++) {
+          for (var x = 0; x < 640; x++) {
+            final dx = (x - cx) / 110.0;
+            final dy = (y - 210.0) / 150.0;
+            final d2 = dx * dx + dy * dy;
+            if (d2 <= 0.94) {
+              page.setPixel(x, y, white);
+            } else if (d2 <= 1.0) {
+              page.setPixel(x, y, ink);
+            }
+          }
+        }
+        for (var r = 0; r < 4; r++) {
+          _drawCrossGlyph(page, (cx - 10).round(), 120 + r * 44, 18, ink);
+        }
+      }
+      final pngBytes = Uint8List.fromList(img.encodePng(page));
+      const boxA = Rect.fromLTRB(0.16, 0.24, 0.34, 0.76);
+      const bubbleA = Rect.fromLTRB(0.08, 0.14, 0.42, 0.86);
+      const boxB = Rect.fromLTRB(0.66, 0.24, 0.84, 0.76);
+      const bubbleB = Rect.fromLTRB(0.58, 0.14, 0.92, 0.86);
+
+      final gen1 = await repo.commitDetectedLayer(
+        TranslationLayer(
+          imageKey: 'r3-unify-warm-img',
+          gid: '250',
+          ser: 1,
+          imageWidth: 640,
+          imageHeight: 420,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: boxA,
+              bubbleBox: bubbleA,
+              orientation: TextOrientation.vertical,
+              sourceText: '原文甲',
+            ),
+            TranslationBubble(
+              id: 'b1',
+              order: 1,
+              kind: BubbleKind.dialogue,
+              textBox: boxB,
+              bubbleBox: bubbleB,
+              orientation: TextOrientation.vertical,
+              sourceText: '原文乙',
+            ),
+          ],
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+      final translated = (await repo.upsertSourceVersion(
+        'r3-unify-warm-img',
+        resultKey: 'google:v1:-:zh-Hans',
+        sourceId: 'google',
+        version: TranslationVersion(
+          texts: const {'b0': '统一字号甲译文', 'b1': '统一字号乙译文'},
+          createdAt: DateTime.utc(2026, 12, 5),
+          ocrRevisions: const {'b0': 0, 'b1': 0},
+        ),
+        expectedDetectionGeneration: gen1.detectionGeneration,
+      ))!;
+
+      final countingRunner = _CountingLayoutRunner();
+      final lanes = TranslateLanePool();
+      addTearDown(lanes.dispose);
+      final scheduler = TranslateScheduler(
+        lanes: lanes,
+        detector: _StaticDetector(const []),
+        ocr: _StaticOcr(const {}),
+        repository: repo,
+        patchStore: patchStore,
+        layoutRunner: countingRunner,
+      );
+      const unifySettings = ImageTranslateSettings(
+        fontSize: FontSizePolicy.unifyPage,
+      );
+
+      final cold = await scheduler.renderLayer(
+        layer: translated,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: unifySettings,
+        priority: 0,
+        tag: 'unify-cold',
+        imageBytes: pngBytes,
+      );
+      expect(cold.committed, isTrue);
+      expect(countingRunner.calls, equals(1));
+
+      // First warm reopen right after cold render must hit cache with 0
+      // layout calls and 0 image loads!
+      final persisted = (await repo.getLayer('r3-unify-warm-img'))!;
+      expect(persisted.bubbles.every((b) => b.sourceEmNorm != null), isTrue);
+      expect(
+        persisted.bubbles.every(
+          (b) => b.cachedLayout?.unifiedFontSizeNorm != null,
+        ),
+        isTrue,
+      );
+      var loadBytesCalls = 0;
+      final warm = await scheduler.renderLayer(
+        layer: persisted,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: unifySettings,
+        priority: 0,
+        tag: 'unify-warm',
+        loadBytesIfNeeded: () async {
+          loadBytesCalls++;
+          return pngBytes;
+        },
+      );
+      expect(warm.committed, isTrue);
+      expect(
+        countingRunner.calls,
+        equals(1),
+        reason: 'First warm reopen under unifyPage must hit post-analysis cache directly',
+      );
+      expect(loadBytesCalls, equals(0));
+      expect(warm.renders.length, equals(cold.renders.length));
+      for (var i = 0; i < cold.renders.length; i++) {
+        expect(
+          warm.renders[i].glyphs.length,
+          equals(cold.renders[i].glyphs.length),
+        );
+        for (var j = 0; j < cold.renders[i].glyphs.length; j++) {
+          expect(
+            warm.renders[i].glyphs[j].center,
+            equals(cold.renders[i].glyphs[j].center),
+          );
+          expect(
+            warm.renders[i].glyphs[j].fontSize,
+            equals(cold.renders[i].glyphs[j].fontSize),
+          );
+        }
+      }
+    });
+
+    test('R3 #2b: unifyPage re-typesets cached neighbor A when unifiedFontSize shifts, preserves A & syncs signature when unchanged', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r3_unify_sync_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore(tempDir.path);
+      const boxA = Rect.fromLTRB(0.10, 0.20, 0.35, 0.80);
+      const boxB = Rect.fromLTRB(0.60, 0.20, 0.85, 0.80);
+
+      final patchA = await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'r3-sync-img',
+        bubbleId: 'b0',
+        pngBytes: Uint8List.fromList([1, 2, 3, 4]),
+        detectionGeneration: 1,
+      );
+      final patchB = await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'r3-sync-img',
+        bubbleId: 'b1',
+        pngBytes: Uint8List.fromList([1, 2, 3, 4]),
+        detectionGeneration: 1,
+      );
+
+      // Build a synthetic pre-analysis signature matching A's cachedLayout so
+      // A is initially reused while B misses (cachedLayout == null).
+      const initialTextA = '邻居气泡甲';
+      const initialTextB = '补分析气泡乙';
+      final preSig =
+          'unify:1000x1000;'
+          'b0@em=0.020000:tb=0.100000,0.200000,0.350000,0.800000:bb=null;'
+          'b1@txt=${initialTextB.length}:${Uri.encodeComponent(initialTextB)}:tb=0.600000,0.200000,0.850000,0.800000:bb=null;';
+      const origGlyphsA = [
+        GlyphPlacement('邻', Offset(0.22, 0.30), 0.0192),
+        GlyphPlacement('居', Offset(0.22, 0.35), 0.0192),
+        GlyphPlacement('气', Offset(0.22, 0.40), 0.0192),
+        GlyphPlacement('泡', Offset(0.22, 0.45), 0.0192),
+        GlyphPlacement('甲', Offset(0.22, 0.50), 0.0192),
+      ];
+
+      // Sub-case 1: B's analysis yields a larger sourceEm -> unifiedFontSize
+      // shifts from 0.0192 to 0.0360 -> cached neighbor A MUST be re-typeset
+      // to the new unified font size!
+      final baseLayer = TranslationLayer(
+        imageKey: 'r3-sync-img',
+        gid: '250',
+        ser: 1,
+        imageWidth: 1000,
+        imageHeight: 1000,
+        detectorId: 'det',
+        ocrId: 'ocr',
+        sourceLang: 'ja',
+        pipelineVersion: TranslationLayer.currentPipelineVersion,
+        detectionGeneration: 1,
+        bubbles: [
+          TranslationBubble(
+            id: 'b0',
+            order: 0,
+            kind: BubbleKind.dialogue,
+            textBox: boxA,
+            orientation: TextOrientation.vertical,
+            sourceText: 'A',
+            hasAnalyzedMetrics: true,
+            inkArgb: 0xFF1A1A1A,
+            sourceEmNorm: 0.020,
+            patchFile: patchA,
+            patchRect: boxA,
+            cachedLayout: CachedBubbleLayout(
+              resultKey: 'google:v1:-:zh-Hans',
+              version: 0,
+              text: initialTextA,
+              fontSizePolicy: FontSizePolicy.unifyPage.name,
+              horizontalPolicy: HorizontalTextPolicy.followSource.name,
+              glyphs: origGlyphsA,
+              pageLayoutSignature: preSig,
+              unifiedFontSizeNorm: 0.0192,
+            ),
+          ),
+          TranslationBubble(
+            id: 'b1',
+            order: 1,
+            kind: BubbleKind.dialogue,
+            textBox: boxB,
+            orientation: TextOrientation.vertical,
+            sourceText: 'B',
+            patchFile: patchB,
+            patchRect: boxB,
+          ),
+        ],
+        results: {
+          'google:v1:-:zh-Hans': TranslationSourceResult(
+            resultKey: 'google:v1:-:zh-Hans',
+            sourceId: 'google',
+            versions: [
+              TranslationVersion(
+                texts: const {'b0': initialTextA, 'b1': initialTextB},
+                createdAt: DateTime.utc(2026, 12, 5),
+                ocrRevisions: const {'b0': 0, 'b1': 0},
+              ),
+            ],
+            current: 0,
+          ),
+        },
+        updatedAt: DateTime.utc(2026, 12, 5),
+      );
+      await repo.saveLayer(baseLayer);
+
+      final shiftingRunner = _FakeUnifiedRunner(
+        unifiedEm: 0.036,
+        analyzedEmForB: 0.038,
+      );
+      final lanes = TranslateLanePool();
+      addTearDown(lanes.dispose);
+      final schedulerShift = TranslateScheduler(
+        lanes: lanes,
+        detector: _StaticDetector(const []),
+        ocr: _StaticOcr(const {}),
+        repository: repo,
+        patchStore: patchStore,
+        layoutRunner: shiftingRunner,
+      );
+      const unifySettings = ImageTranslateSettings(
+        fontSize: FontSizePolicy.unifyPage,
+      );
+      final shifted = await schedulerShift.renderLayer(
+        layer: baseLayer,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: unifySettings,
+        priority: 0,
+        tag: 'shift',
+      );
+      expect(shifted.committed, isTrue);
+      expect(
+        shiftingRunner.calls,
+        equals(2),
+        reason: 'Diverged unifiedFontSizeNorm must trigger a second-pass re-typeset for A',
+      );
+      final shiftedA = shifted.renders.firstWhere((r) => r.bubbleId == 'b0');
+      expect(shiftedA.glyphs.first.fontSize, closeTo(0.036, 1e-6));
+      final persistedShifted = (await repo.getLayer('r3-sync-img'))!;
+      final uA = persistedShifted.bubbles
+          .firstWhere((b) => b.id == 'b0')
+          .cachedLayout!
+          .unifiedFontSizeNorm!;
+      final uB = persistedShifted.bubbles
+          .firstWhere((b) => b.id == 'b1')
+          .cachedLayout!
+          .unifiedFontSizeNorm!;
+      expect((uA - uB).abs(), lessThanOrEqualTo(1e-6));
+
+      // Sub-case 2: B analyzes to a value that leaves unifiedFontSizeNorm
+      // unchanged (0.0192) -> A keeps its exact original cached glyphs AND
+      // updates its cachedLayout.pageLayoutSignature to postPageLayoutSig so
+      // the next warm reopen hits with 0 layout calls!
+      await repo.saveLayer(baseLayer);
+      final stableRunner = _FakeUnifiedRunner(
+        unifiedEm: 0.0192,
+        analyzedEmForB: 0.020,
+      );
+      final schedulerStable = TranslateScheduler(
+        lanes: lanes,
+        detector: _StaticDetector(const []),
+        ocr: _StaticOcr(const {}),
+        repository: repo,
+        patchStore: patchStore,
+        layoutRunner: stableRunner,
+      );
+      final stable = await schedulerStable.renderLayer(
+        layer: baseLayer,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: unifySettings,
+        priority: 0,
+        tag: 'stable',
+      );
+      expect(stable.committed, isTrue);
+      expect(stableRunner.calls, equals(1));
+      final stableA = stable.renders.firstWhere((r) => r.bubbleId == 'b0');
+      expect(stableA.glyphs, equals(origGlyphsA));
+      final persistedStable = (await repo.getLayer('r3-sync-img'))!;
+      final sigA = persistedStable.bubbles
+          .firstWhere((b) => b.id == 'b0')
+          .cachedLayout!
+          .pageLayoutSignature;
+      final sigB = persistedStable.bubbles
+          .firstWhere((b) => b.id == 'b1')
+          .cachedLayout!
+          .pageLayoutSignature;
+      expect(sigA, equals(sigB));
+      expect(sigA, isNot(equals(preSig)));
+
+      // Next warm open must hit directly with 0 additional layout calls.
+      final warmAfterSync = await schedulerStable.renderLayer(
+        layer: persistedStable,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: unifySettings,
+        priority: 0,
+        tag: 'stable-warm',
+      );
+      expect(warmAfterSync.committed, isTrue);
+      expect(stableRunner.calls, equals(1));
+    });
+
+    test('R3 #2c: unifyPage with sourceEmNorm == null invalidates cache on equal-length text with different cellCount', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r3_unify_txt_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore(tempDir.path);
+      const boxA = Rect.fromLTRB(0.10, 0.15, 0.35, 0.80);
+      const boxB = Rect.fromLTRB(0.60, 0.15, 0.85, 0.80);
+      final patchA = await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'r3-eqlen-img',
+        bubbleId: 'b0',
+        pngBytes: Uint8List.fromList([1, 2, 3, 4]),
+        detectionGeneration: 1,
+      );
+      final patchB = await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'r3-eqlen-img',
+        bubbleId: 'b1',
+        pngBytes: Uint8List.fromList([1, 2, 3, 4]),
+        detectionGeneration: 1,
+      );
+      final layer = TranslationLayer(
+        imageKey: 'r3-eqlen-img',
+        gid: '250',
+        ser: 1,
+        imageWidth: 800,
+        imageHeight: 1200,
+        detectorId: 'det',
+        ocrId: 'ocr',
+        sourceLang: 'ja',
+        pipelineVersion: TranslationLayer.currentPipelineVersion,
+        detectionGeneration: 1,
+        bubbles: [
+          TranslationBubble(
+            id: 'b0',
+            order: 0,
+            kind: BubbleKind.dialogue,
+            textBox: boxA,
+            orientation: TextOrientation.vertical,
+            sourceText: 'A',
+            patchFile: patchA,
+            patchRect: boxA,
+          ),
+          TranslationBubble(
+            id: 'b1',
+            order: 1,
+            kind: BubbleKind.dialogue,
+            textBox: boxB,
+            orientation: TextOrientation.vertical,
+            sourceText: 'B',
+            patchFile: patchB,
+            patchRect: boxB,
+          ),
+        ],
+        results: {
+          'google:v1:-:zh-Hans': TranslationSourceResult(
+            resultKey: 'google:v1:-:zh-Hans',
+            sourceId: 'google',
+            versions: [
+              TranslationVersion(
+                // Both 6 chars, but '123！？甲' packs into fewer cells (TCY)
+                // than '一二三四五六'.
+                texts: const {'b0': '甲乙丙丁', 'b1': '一二三四五六'},
+                createdAt: DateTime.utc(2026, 12, 5),
+                ocrRevisions: const {'b0': 0, 'b1': 0},
+              ),
+            ],
+            current: 0,
+          ),
+        },
+        updatedAt: DateTime.utc(2026, 12, 5),
+      );
+      await repo.saveLayer(layer);
+
+      final countingRunner = _CountingLayoutRunner();
+      final lanes = TranslateLanePool();
+      addTearDown(lanes.dispose);
+      final scheduler = TranslateScheduler(
+        lanes: lanes,
+        detector: _StaticDetector(const []),
+        ocr: _StaticOcr(const {}),
+        repository: repo,
+        patchStore: patchStore,
+        layoutRunner: countingRunner,
+      );
+      const unifySettings = ImageTranslateSettings(
+        fontSize: FontSizePolicy.unifyPage,
+      );
+
+      // Initial render without source pixels -> sourceEmNorm remains null.
+      final r1 = await scheduler.renderLayer(
+        layer: layer,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: unifySettings,
+        priority: 0,
+        tag: 'eqlen-1',
+      );
+      expect(r1.committed, isTrue);
+      expect(countingRunner.calls, equals(1));
+      final saved1 = (await repo.getLayer('r3-eqlen-img'))!;
+      expect(saved1.bubbles.every((b) => b.sourceEmNorm == null), isTrue);
+
+      // Edit b1 to an equal-length (6 chars) string with different cellCount
+      // (TCY '123' + paired '！？' + '甲' = 3 cells instead of 6).
+      final edited = (await repo.pinBubble(
+        'r3-eqlen-img',
+        const BubblePin(bubbleId: 'b1', editedText: '123！？甲'),
+        expectedDetectionGeneration: 1,
+      ))!;
+      expect('123！？甲'.length, equals('一二三四五六'.length));
+
+      final r2 = await scheduler.renderLayer(
+        layer: edited,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: unifySettings,
+        priority: 0,
+        tag: 'eqlen-2',
+      );
+      expect(r2.committed, isTrue);
+      expect(
+        countingRunner.calls,
+        equals(2),
+        reason: 'Equal-length text with different cellCount must invalidate unifyPage signature',
+      );
+      // Because b0's pageLayoutSignature also changed, b0 must NOT be marked
+      // skipLayout in the new layout pass.
+      expect(
+        countingRunner.lastSkippedIds,
+        isEmpty,
+        reason: 'b0 must not falsely hit old signature when b1 text changed',
+      );
+    });
+  });
+}
+
+class _CountingLayoutRunner extends LayoutIsolateRunner {
+  _CountingLayoutRunner() : super(useIsolate: false);
+
+  int calls = 0;
+  Set<String> lastSkippedIds = const {};
+
+  @override
+  Future<List<BubbleLayoutOutput>> runPageLayout(PageLayoutInput input) async {
+    calls++;
+    lastSkippedIds = {
+      for (final b in input.bubbles)
+        if (b.skipLayout) b.bubbleId,
+    };
+    return LayoutIsolateRunner.computePageLayoutSync(input);
+  }
+}
+
+class _FakeUnifiedRunner extends LayoutIsolateRunner {
+  _FakeUnifiedRunner({required this.unifiedEm, required this.analyzedEmForB})
+    : super(useIsolate: false);
+
+  final double unifiedEm;
+  final double analyzedEmForB;
+  int calls = 0;
+
+  @override
+  Future<List<BubbleLayoutOutput>> runPageLayout(PageLayoutInput input) async {
+    calls++;
+    return [
+      for (final b in input.bubbles)
+        if (b.skipLayout)
+          BubbleLayoutOutput(
+            bubbleId: b.bubbleId,
+            glyphs: const [],
+            inkArgb: b.cachedInkArgb ?? 0xFF1A1A1A,
+            usedFontSize: 0,
+            hasAnalyzedInk: false,
+            unifiedFontSizeNorm: unifiedEm,
+            skippedLayout: true,
+          )
+        else
+          BubbleLayoutOutput(
+            bubbleId: b.bubbleId,
+            glyphs: [
+              for (var i = 0; i < b.translatedText.length; i++)
+                GlyphPlacement(
+                  b.translatedText[i],
+                  Offset(b.textBox.center.dx, b.textBox.top + 0.05 * (i + 1)),
+                  unifiedEm,
+                ),
+            ],
+            inkArgb: b.cachedInkArgb ?? 0xFF1A1A1A,
+            usedFontSize: unifiedEm,
+            sourceEmNorm: b.bubbleId == 'b1'
+                ? analyzedEmForB
+                : (b.cachedSourceEmNorm ?? 0.020),
+            hasAnalyzedInk: true,
+            unifiedFontSizeNorm: unifiedEm,
+          ),
+    ];
+  }
 }
 
 class _StubNativeTranslateBridge implements NativeTranslateBridge {

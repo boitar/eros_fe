@@ -494,13 +494,16 @@ class TranslateScheduler {
               );
             }
 
-            // Under `FontSizePolicy.unifyPage`, include the participating
-            // bubble set & sizing inputs in the cache key so visibility or
-            // text changes that alter the unified font size invalidate stale
-            // cached glyphs.
-            final String? pageLayoutSig =
-                settings.fontSize == FontSizePolicy.unifyPage
+            // Under `FontSizePolicy.unifyPage`, include image dimensions,
+            // participating bubble geometry (`textBox` + `bubbleBox`),
+            // measured `sourceEmNorm`, and exact text content when unmeasured
+            // so any change that alters the page-unified font size invalidates
+            // stale cached glyphs.
+            final isUnifyPage = settings.fontSize == FontSizePolicy.unifyPage;
+            final String? pageLayoutSig = isUnifyPage
                 ? _computeUnifiedPageLayoutSignature(
+                    imageWidth: layer.imageWidth,
+                    imageHeight: layer.imageHeight,
                     visibleBubbles: visibleBubbles,
                     resolvedById: resolvedById,
                   )
@@ -511,6 +514,7 @@ class TranslateScheduler {
             // contour glyphs even when another bubble on the same page is edited
             // or rebuilt!
             final cachedRendersById = <String, BubbleRender>{};
+            final cachedUnifiedEmById = <String, double>{};
             final missIds = <String>{};
             for (final bubble in visibleBubbles) {
               final meta = resolvedById[bubble.id];
@@ -519,8 +523,11 @@ class TranslateScheduler {
               }
               final cachedLayout = bubble.cachedLayout;
               final patchValid = !missingPatchIds.contains(bubble.id);
+              final hasUnifiedEm =
+                  !isUnifyPage || cachedLayout?.unifiedFontSizeNorm != null;
               if (patchValid &&
                   cachedLayout != null &&
+                  hasUnifiedEm &&
                   cachedLayout.matches(
                     resultKey: meta.effectiveKey,
                     version: meta.version,
@@ -549,8 +556,39 @@ class TranslateScheduler {
                   pinned: meta.pinValid,
                   overflowFallback: cachedLayout.overflowFallback,
                 );
+                if (cachedLayout.unifiedFontSizeNorm != null) {
+                  cachedUnifiedEmById[bubble.id] =
+                      cachedLayout.unifiedFontSizeNorm!;
+                }
               } else {
                 missIds.add(bubble.id);
+              }
+            }
+
+            // Under `unifyPage`, verify all reused bubbles agree on the exact
+            // same `unifiedFontSizeNorm` before allowing the fast warm return.
+            if (isUnifyPage &&
+                missIds.isEmpty &&
+                cachedRendersById.length > 1) {
+              double? refUnifiedEm;
+              var unifiedConsistent = true;
+              for (final id in cachedRendersById.keys) {
+                final em = cachedUnifiedEmById[id];
+                if (em == null) {
+                  unifiedConsistent = false;
+                  break;
+                }
+                if (refUnifiedEm == null) {
+                  refUnifiedEm = em;
+                } else if ((em - refUnifiedEm).abs() > 1e-6) {
+                  unifiedConsistent = false;
+                  break;
+                }
+              }
+              if (!unifiedConsistent) {
+                missIds.addAll(cachedRendersById.keys);
+                cachedRendersById.clear();
+                cachedUnifiedEmById.clear();
               }
             }
 
@@ -664,15 +702,225 @@ class TranslateScheduler {
               ),
             );
 
-            final outputById = {for (final o in outputs) o.bubbleId: o};
+            final outputById = <String, BubbleLayoutOutput>{
+              for (final o in outputs) o.bubbleId: o,
+            };
+
+            // Under `unifyPage`, if re-analyzing/re-laying out missed bubbles
+            // shifted `unifiedFontSizeNorm` by > 1e-6 relative to any reused
+            // bubble's cached unified font size, re-typeset those diverged
+            // reused bubbles so the entire page strictly shares one font size.
+            if (isUnifyPage && cachedRendersById.isNotEmpty) {
+              double? computedUnifiedEm;
+              for (final o in outputs) {
+                if (o.unifiedFontSizeNorm != null) {
+                  computedUnifiedEm = o.unifiedFontSizeNorm;
+                  break;
+                }
+              }
+              if (computedUnifiedEm != null) {
+                final divergedIds = <String>{};
+                for (final id in cachedRendersById.keys) {
+                  final prevEm = cachedUnifiedEmById[id];
+                  if (prevEm == null ||
+                      (prevEm - computedUnifiedEm).abs() > 1e-6) {
+                    divergedIds.add(id);
+                  }
+                }
+                if (divergedIds.isNotEmpty) {
+                  final allDivergedAnalyzed = divergedIds.every((id) {
+                    for (final b in visibleBubbles) {
+                      if (b.id == id) {
+                        return b.hasAnalyzedMetrics;
+                      }
+                    }
+                    return false;
+                  });
+                  final retypesetTargetIds = allDivergedAnalyzed
+                      ? divergedIds
+                      : <String>{
+                          for (final b in visibleBubbles)
+                            if (resolvedById.containsKey(b.id)) b.id,
+                        };
+                  for (final id in retypesetTargetIds) {
+                    cachedRendersById.remove(id);
+                    cachedUnifiedEmById.remove(id);
+                  }
+                  final secondPassInputs = <BubbleLayoutInput>[];
+                  for (final b in visibleBubbles) {
+                    final meta = resolvedById[b.id];
+                    if (meta == null) {
+                      continue;
+                    }
+                    final needsRetypeset = retypesetTargetIds.contains(b.id);
+                    final firstOut = outputById[b.id];
+                    final useFirstMetrics =
+                        firstOut != null && firstOut.hasAnalyzedInk;
+                    secondPassInputs.add(
+                      BubbleLayoutInput(
+                        bubbleId: b.id,
+                        order: b.order,
+                        kind: b.kind,
+                        textBox: b.textBox,
+                        bubbleBox: b.bubbleBox,
+                        orientation:
+                            useFirstMetrics &&
+                                firstOut.detectedOrientation != null
+                            ? firstOut.detectedOrientation!
+                            : b.orientation,
+                        sourceText: b.sourceText,
+                        translatedText: meta.text,
+                        isFreeText: b.isFreeText,
+                        cachedInkArgb: useFirstMetrics
+                            ? firstOut.inkArgb
+                            : b.inkArgb,
+                        cachedOutlineArgb: useFirstMetrics
+                            ? firstOut.outlineArgb
+                            : b.outlineArgb,
+                        cachedOutlineWidthNorm: useFirstMetrics
+                            ? firstOut.outlineWidthNorm
+                            : b.outlineWidthNorm,
+                        cachedBackdropArgb: useFirstMetrics
+                            ? firstOut.backdropArgb
+                            : b.backdropArgb,
+                        cachedSourceEmNorm: useFirstMetrics
+                            ? firstOut.sourceEmNorm
+                            : b.sourceEmNorm,
+                        cachedSourceColPitchNorm: useFirstMetrics
+                            ? firstOut.sourceColPitchNorm
+                            : b.sourceColPitchNorm,
+                        cachedStrokeRatioQ: useFirstMetrics
+                            ? firstOut.strokeRatioQ
+                            : b.strokeRatioQ,
+                        cachedSourceColumnCount: useFirstMetrics
+                            ? firstOut.sourceColumnCount
+                            : b.sourceColumnCount,
+                        skipLayout: !needsRetypeset,
+                        needsPatch: false,
+                      ),
+                    );
+                  }
+                  final retypesetOutputs = await _layoutRunner.runPageLayout(
+                    PageLayoutInput(
+                      imageWidth: resolvedWidth,
+                      imageHeight: resolvedHeight,
+                      bubbles: secondPassInputs,
+                      encodedImageBytes: rgba == null ? bytes : null,
+                      decodedRgba: rgba,
+                      fontSizePolicy: settings.fontSize,
+                      horizontalPolicy: settings.horizontal,
+                      generatePatches: false,
+                    ),
+                  );
+                  for (final o in retypesetOutputs) {
+                    if (retypesetTargetIds.contains(o.bubbleId)) {
+                      final prev = outputById[o.bubbleId];
+                      outputById[o.bubbleId] = prev == null
+                          ? o
+                          : BubbleLayoutOutput(
+                              bubbleId: o.bubbleId,
+                              glyphs: o.glyphs,
+                              inkArgb: o.inkArgb,
+                              usedFontSize: o.usedFontSize,
+                              outlineArgb: o.outlineArgb,
+                              outlineWidthNorm: o.outlineWidthNorm,
+                              backdropArgb: o.backdropArgb,
+                              sourceEmNorm: o.sourceEmNorm,
+                              sourceColPitchNorm: o.sourceColPitchNorm,
+                              strokeRatioQ: o.strokeRatioQ,
+                              sourceColumnCount: o.sourceColumnCount,
+                              detectedOrientation: o.detectedOrientation,
+                              patchPngBytes:
+                                  o.patchPngBytes ?? prev.patchPngBytes,
+                              patchRect: o.patchRect ?? prev.patchRect,
+                              overflowFallback: o.overflowFallback,
+                              falsePositive: o.falsePositive,
+                              hasAnalyzedInk: o.hasAnalyzedInk,
+                              unifiedFontSizeNorm: o.unifiedFontSizeNorm,
+                              skippedLayout: o.skippedLayout,
+                            );
+                    }
+                  }
+                }
+              }
+            }
+
+            // Compute post-analysis page layout signature using each bubble's
+            // final `sourceEmNorm` and resolved image dimensions so the very
+            // first warm reopen after a cold render hits the cache directly.
+            final String? postPageLayoutSig = isUnifyPage
+                ? _computeUnifiedPageLayoutSignature(
+                    imageWidth: resolvedWidth,
+                    imageHeight: resolvedHeight,
+                    visibleBubbles: visibleBubbles,
+                    resolvedById: resolvedById,
+                    sourceEmOverrides: <String, double?>{
+                      for (final b in visibleBubbles)
+                        b.id:
+                            (!cachedRendersById.containsKey(b.id) &&
+                                outputById[b.id]?.hasAnalyzedInk == true)
+                            ? outputById[b.id]!.sourceEmNorm
+                            : b.sourceEmNorm,
+                    },
+                  )
+                : null;
+
             final updatedBubbles = <TranslationBubble>[];
             final writtenPatchFiles = <String>[];
-            var layerModified = false;
+            var layerModified =
+                resolvedWidth != layer.imageWidth ||
+                resolvedHeight != layer.imageHeight;
             var savedNewPatch = false;
 
             for (final bubble in layer.bubbles) {
               if (cachedRendersById.containsKey(bubble.id)) {
-                updatedBubbles.add(bubble);
+                final existingCached = bubble.cachedLayout;
+                if (isUnifyPage &&
+                    existingCached != null &&
+                    existingCached.pageLayoutSignature != postPageLayoutSig) {
+                  // Unified font size stayed identical while a neighbor's
+                  // post-analysis signature changed: refresh signature only so
+                  // the next warm open hits directly without discarding glyphs.
+                  updatedBubbles.add(
+                    TranslationBubble(
+                      id: bubble.id,
+                      order: bubble.order,
+                      kind: bubble.kind,
+                      textBox: bubble.textBox,
+                      bubbleBox: bubble.bubbleBox,
+                      orientation: bubble.orientation,
+                      sourceText: bubble.sourceText,
+                      ocrRevision: bubble.ocrRevision,
+                      hasAnalyzedMetrics: bubble.hasAnalyzedMetrics,
+                      inkArgb: bubble.inkArgb,
+                      outlineArgb: bubble.outlineArgb,
+                      outlineWidthNorm: bubble.outlineWidthNorm,
+                      backdropArgb: bubble.backdropArgb,
+                      sourceEmNorm: bubble.sourceEmNorm,
+                      sourceColPitchNorm: bubble.sourceColPitchNorm,
+                      strokeRatioQ: bubble.strokeRatioQ,
+                      sourceColumnCount: bubble.sourceColumnCount,
+                      isFreeText: bubble.isFreeText,
+                      isLikelySfx: bubble.isLikelySfx,
+                      patchFile: bubble.patchFile,
+                      patchRect: bubble.patchRect,
+                      cachedLayout: CachedBubbleLayout(
+                        resultKey: existingCached.resultKey,
+                        version: existingCached.version,
+                        text: existingCached.text,
+                        fontSizePolicy: existingCached.fontSizePolicy,
+                        horizontalPolicy: existingCached.horizontalPolicy,
+                        glyphs: existingCached.glyphs,
+                        overflowFallback: existingCached.overflowFallback,
+                        pageLayoutSignature: postPageLayoutSig,
+                        unifiedFontSizeNorm: existingCached.unifiedFontSizeNorm,
+                      ),
+                    ),
+                  );
+                  layerModified = true;
+                } else {
+                  updatedBubbles.add(bubble);
+                }
                 continue;
               }
               final out = outputById[bubble.id];
@@ -736,7 +984,7 @@ class TranslateScheduler {
                   horizontalPolicy: settings.horizontal.name,
                   glyphs: out.glyphs,
                   overflowFallback: out.overflowFallback,
-                  pageLayoutSignature: pageLayoutSig,
+                  pageLayoutSignature: postPageLayoutSig,
                   unifiedFontSizeNorm: out.unifiedFontSizeNorm,
                 );
                 if (analyzed ||
@@ -747,7 +995,7 @@ class TranslateScheduler {
                       text: meta.text,
                       fontSizePolicy: settings.fontSize.name,
                       horizontalPolicy: settings.horizontal.name,
-                      pageLayoutSignature: pageLayoutSig,
+                      pageLayoutSignature: postPageLayoutSig,
                       unifiedFontSizeNorm: out.unifiedFontSizeNorm,
                     )) {
                   nextCachedLayout = candidateLayout;
@@ -801,6 +1049,8 @@ class TranslateScheduler {
             var committed = true;
             if (layerModified) {
               finalLayer = layer.copyWith(
+                imageWidth: resolvedWidth,
+                imageHeight: resolvedHeight,
                 bubbles: updatedBubbles,
                 updatedAt: DateTime.now().toUtc(),
               );
@@ -1103,6 +1353,8 @@ class TranslateScheduler {
   static const int maxOcrCropPixels = maxOcrCropDim * maxOcrCropDim;
 
   static String _computeUnifiedPageLayoutSignature({
+    required int imageWidth,
+    required int imageHeight,
     required List<TranslationBubble> visibleBubbles,
     required Map<
       String,
@@ -1115,26 +1367,49 @@ class TranslateScheduler {
       })
     >
     resolvedById,
+    Map<String, double?>? sourceEmOverrides,
   }) {
-    final buf = StringBuffer('unify:');
+    final buf = StringBuffer('unify:${imageWidth}x$imageHeight;');
     for (final b in visibleBubbles) {
       final meta = resolvedById[b.id];
       if (meta == null) {
         continue;
       }
+      final em =
+          sourceEmOverrides != null && sourceEmOverrides.containsKey(b.id)
+          ? sourceEmOverrides[b.id]
+          : b.sourceEmNorm;
       buf
         ..write(b.id)
         ..write('@')
-        ..write(b.sourceEmNorm?.toStringAsFixed(5) ?? 'len=${meta.text.length}')
-        ..write(':')
-        ..write(b.textBox.left.toStringAsFixed(4))
+        ..write(
+          em != null
+              ? 'em=${em.toStringAsFixed(6)}'
+              : 'txt=${meta.text.length}:${Uri.encodeComponent(meta.text)}',
+        )
+        ..write(':tb=')
+        ..write(b.textBox.left.toStringAsFixed(6))
         ..write(',')
-        ..write(b.textBox.top.toStringAsFixed(4))
+        ..write(b.textBox.top.toStringAsFixed(6))
         ..write(',')
-        ..write(b.textBox.right.toStringAsFixed(4))
+        ..write(b.textBox.right.toStringAsFixed(6))
         ..write(',')
-        ..write(b.textBox.bottom.toStringAsFixed(4))
-        ..write(';');
+        ..write(b.textBox.bottom.toStringAsFixed(6))
+        ..write(':bb=');
+      final bb = b.bubbleBox;
+      if (bb == null) {
+        buf.write('null');
+      } else {
+        buf
+          ..write(bb.left.toStringAsFixed(6))
+          ..write(',')
+          ..write(bb.top.toStringAsFixed(6))
+          ..write(',')
+          ..write(bb.right.toStringAsFixed(6))
+          ..write(',')
+          ..write(bb.bottom.toStringAsFixed(6));
+      }
+      buf.write(';');
     }
     return buf.toString();
   }

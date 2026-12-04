@@ -27,8 +27,10 @@ class PatchStore {
   }
 
   final String rootDir;
+  static int _tmpSeq = 0;
 
-  /// Writes PNG bytes atomically and returns the path relative to [rootDir].
+  /// Writes PNG bytes atomically via a unique per-write temporary file and
+  /// returns the path relative to [rootDir].
   Future<String> savePatch({
     required String gid,
     required String imageKey,
@@ -48,10 +50,19 @@ class PatchStore {
     if (!dir.existsSync()) {
       await dir.create(recursive: true);
     }
-    final tmpFile = File('$fullPath.tmp');
-    await tmpFile.writeAsBytes(pngBytes, flush: true);
-    await tmpFile.rename(fullPath);
-    return relativePath;
+    final tmpFile = File('$fullPath.$pid.${_tmpSeq++}.tmp');
+    try {
+      await tmpFile.writeAsBytes(pngBytes, flush: true);
+      await tmpFile.rename(fullPath);
+      return relativePath;
+    } catch (_) {
+      try {
+        if (tmpFile.existsSync()) {
+          await tmpFile.delete();
+        }
+      } catch (_) {}
+      rethrow;
+    }
   }
 
   /// Verifies that [patchFile] exists on disk and is non-empty so evicted
@@ -133,6 +144,41 @@ class PatchStore {
         await file.delete();
       }
     } catch (_) {}
+  }
+
+  /// Deletes [patchFile] ONLY if it still exists on disk with exact byte-for-
+  /// byte equality against [expectedBytes]. If a concurrent atomic rename has
+  /// already replaced the file with valid new bytes, skips deletion and
+  /// returns `false`.
+  Future<bool> deletePatchFileIfMatches(
+    String patchFile,
+    Uint8List expectedBytes,
+  ) async {
+    if (patchFile.isEmpty) {
+      return false;
+    }
+    try {
+      final file = File(resolvePath(patchFile));
+      if (!file.existsSync()) {
+        return false;
+      }
+      if (await file.length() != expectedBytes.length) {
+        return false;
+      }
+      final currentBytes = await file.readAsBytes();
+      if (currentBytes.length != expectedBytes.length) {
+        return false;
+      }
+      for (var i = 0; i < expectedBytes.length; i++) {
+        if (currentBytes[i] != expectedBytes[i]) {
+          return false;
+        }
+      }
+      await file.delete();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   String resolvePath(String patchFile) {
@@ -236,7 +282,9 @@ class PatchImageLruCache {
     final keyGen = _keyInvalidations[patchFile] ?? 0;
     final bytes = await store.readPatchBytes(patchFile);
     if (bytes == null || bytes.isEmpty) {
-      invalidate(patchFile);
+      if (!_isStaleLoad(ser, patchFile, gen, keyGen)) {
+        invalidate(patchFile);
+      }
       return null;
     }
     if (_isStaleLoad(ser, patchFile, gen, keyGen)) {
@@ -251,12 +299,19 @@ class PatchImageLruCache {
       image = null;
     }
     if (image == null) {
-      // Non-empty file failed to decode (corrupt/truncated PNG): remove it
-      // from disk so the next render self-heals by regenerating the patch.
-      if (decodeFailed || bytes.isNotEmpty) {
-        await store.deletePatchFile(patchFile);
+      // Never delete or invalidate if this load has already been superseded by
+      // dispose, clear, page eviction, or concurrent invalidation.
+      if (_isStaleLoad(ser, patchFile, gen, keyGen)) {
+        return null;
       }
-      invalidate(patchFile);
+      // Non-empty file failed to decode (corrupt/truncated PNG): delete ONLY
+      // if disk bytes still match the exact corrupt bytes we read.
+      if ((decodeFailed || bytes.isNotEmpty) && bytes.isNotEmpty) {
+        await store.deletePatchFileIfMatches(patchFile, bytes);
+      }
+      if (!_isStaleLoad(ser, patchFile, gen, keyGen)) {
+        invalidate(patchFile);
+      }
       return null;
     }
     if (_isStaleLoad(ser, patchFile, gen, keyGen)) {
