@@ -415,18 +415,26 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       if (sourceId != null &&
           sourceId != _snapshot.value.activeSourceId &&
           newResult != null) {
-        updated =
-            await repository.pinBubble(
-              updated.imageKey,
-              BubblePin(
-                bubbleId: bubbleId,
-                resultKey: resultKey,
-                version: newResult.current,
-              ),
-            ) ??
-            updated;
+        final pinned = await repository.pinBubble(
+          updated.imageKey,
+          BubblePin(
+            bubbleId: bubbleId,
+            resultKey: resultKey,
+            version: newResult.current,
+          ),
+          expectedDetectionGeneration: updated.detectionGeneration,
+        );
+        if (pinned == null) {
+          // Layer was re-detected or cleared while pinning; abort without
+          // publishing stale bubble IDs.
+          return;
+        }
+        updated = pinned;
       }
       await _rerenderAndPublish(ser, updated);
+    } on TranslateCancelled {
+      // Layer generation was superseded or cleared in flight; abort cleanly.
+      return;
     } on TranslateFailure catch (failure) {
       _handleProviderFailure(ser, provider.config.id, failure);
     }
@@ -448,7 +456,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       imageRef: imageRef,
       tag: _visibleTag(ser),
     );
-    if (updated == null) {
+    if (updated == null || identical(updated, layer)) {
       return;
     }
     await retranslateBubble(ser, bubbleId);
@@ -466,6 +474,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final updated = await repository.pinBubble(
       layer.imageKey,
       BubblePin(bubbleId: bubbleId, editedText: text),
+      expectedDetectionGeneration: layer.detectionGeneration,
     );
     if (updated != null) {
       await _rerenderAndPublish(ser, updated);
@@ -481,7 +490,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     if (layer == null) {
       return;
     }
-    final updated = await repository.unpinBubble(layer.imageKey, bubbleId);
+    final updated = await repository.unpinBubble(
+      layer.imageKey,
+      bubbleId,
+      expectedDetectionGeneration: layer.detectionGeneration,
+    );
     if (updated != null) {
       await _rerenderAndPublish(ser, updated);
     }
@@ -523,6 +536,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final updated = await repository.pinBubble(
       layer.imageKey,
       BubblePin(bubbleId: bubbleId, resultKey: targetKey, version: version),
+      expectedDetectionGeneration: layer.detectionGeneration,
     );
     if (updated != null) {
       await _rerenderAndPublish(ser, updated);
@@ -861,7 +875,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             tag: tag,
             loadBytesIfNeeded: imageRef.loadBytes,
           );
-          if (!isStillCurrent()) {
+          if (!isStillCurrent() || !rendered.committed) {
             return;
           }
           if (!isPrefetch) {
@@ -906,7 +920,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
               tag: tag,
               loadBytesIfNeeded: imageRef.loadBytes,
             );
-            if (isStillCurrent() && fallbackRendered.renders.isNotEmpty) {
+            if (isStillCurrent() &&
+                fallbackRendered.committed &&
+                fallbackRendered.renders.isNotEmpty) {
               _setPageState(
                 ser,
                 PageTranslateState(
@@ -918,7 +934,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
                   fromCache: true,
                   bubbles: fallbackRendered.renders,
                   detectedBoxes: [
-                    for (final b in fallbackRendered.layer.bubbles) b.textBox,
+                    for (final b in fallbackRendered.renders) b.textBox,
                   ],
                   revision: page(ser).value.revision + 1,
                 ),
@@ -1059,7 +1075,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         loadBytesIfNeeded: imageRef.loadBytes,
       );
 
-      if (!isStillCurrent()) {
+      if (!isStillCurrent() || !rendered.committed) {
         return;
       }
 
@@ -1282,20 +1298,23 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       return;
     }
     final resultKey = provider.resultKeyFor(targetLang);
+    final imageRef = await session.images.resolve(ser);
     final rendered = await scheduler.renderLayer(
       layer: layer,
       resultKey: resultKey,
       settings: _settings,
       priority: TranslateScheduler.priorityVisible,
       tag: _visibleTag(ser),
+      loadBytesIfNeeded: imageRef?.loadBytes,
     );
-    if (!_isCurrentJob(
-      ser,
-      jobId: jobId,
-      sourceGeneration: sourceGeneration,
-      sourceId: activeSourceId,
-      targetLang: targetLang,
-    )) {
+    if (!rendered.committed ||
+        !_isCurrentJob(
+          ser,
+          jobId: jobId,
+          sourceGeneration: sourceGeneration,
+          sourceId: activeSourceId,
+          targetLang: targetLang,
+        )) {
       return;
     }
     await _predecodePatches(ser, rendered.renders);
@@ -1316,7 +1335,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         progress: 1.0,
         resultKey: resultKey,
         bubbles: rendered.renders,
-        detectedBoxes: [for (final b in rendered.layer.bubbles) b.textBox],
+        detectedBoxes: [for (final b in rendered.renders) b.textBox],
         revision: page(ser).value.revision + 1,
       ),
     );

@@ -111,7 +111,8 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
   final Map<(int, String), _InFlightPatchLoad> _loadingPatchTokens =
       <(int, String), _InFlightPatchLoad>{};
   int _patchLoadSerial = 0;
-  final Map<String, ui.Picture> _pictureCache = <String, ui.Picture>{};
+  final LinkedHashMap<_PictureCacheKey, ui.Picture> _pictureCache =
+      LinkedHashMap<_PictureCacheKey, ui.Picture>();
   final Map<int, VoidCallback> _pageListeners = <int, VoidCallback>{};
 
   late final VoidCallback _snapshotListener;
@@ -397,23 +398,6 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  static int _glyphsLayoutHash(List<GlyphPlacement> glyphs) {
-    var h = glyphs.length;
-    for (final g in glyphs) {
-      h = Object.hash(
-        h,
-        g.char,
-        (g.center.dx * 10000).round(),
-        (g.center.dy * 10000).round(),
-        (g.fontSize * 100000).round(),
-        g.rotate90,
-        g.isTcy,
-        g.fontWeight,
-      );
-    }
-    return h;
-  }
-
   /// Returns a cached pre-recorded [ui.Picture] for a settled bubble's glyphs.
   ui.Picture getOrRecordGlyphPicture({
     required int ser,
@@ -422,18 +406,22 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
     required String fontFamily,
     required ui.Picture Function() record,
   }) {
-    final glyphsHash = _glyphsLayoutHash(bubble.glyphs);
-    final boxSig =
-        '${(bubble.textBox.left * 10000).round()},'
-        '${(bubble.textBox.top * 10000).round()},'
-        '${(bubble.textBox.right * 10000).round()},'
-        '${(bubble.textBox.bottom * 10000).round()}';
-    final key =
-        '$ser:${bubble.bubbleId}:${bubble.resultKey}:${bubble.version}:'
-        '${bubble.text.hashCode}:${bubble.inkArgb}:${bubble.outlineArgb}:'
-        '${bubble.outlineWidthNorm?.toStringAsFixed(5)}:${bubble.backdropArgb}:'
-        '${bubble.glyphs.length}:$glyphsHash:$boxSig:'
-        '${destSize.width.toStringAsFixed(2)}x${destSize.height.toStringAsFixed(2)}:$fontFamily';
+    final key = _PictureCacheKey(
+      ser: ser,
+      bubbleId: bubble.bubbleId,
+      resultKey: bubble.resultKey,
+      version: bubble.version,
+      text: bubble.text,
+      inkArgb: bubble.inkArgb,
+      outlineArgb: bubble.outlineArgb,
+      outlineWidthNorm: bubble.outlineWidthNorm,
+      backdropArgb: bubble.backdropArgb,
+      overflowFallback: bubble.overflowFallback,
+      textBox: bubble.textBox,
+      destSize: destSize,
+      fontFamily: fontFamily,
+      glyphs: List<GlyphPlacement>.unmodifiable(bubble.glyphs),
+    );
     final cached = _pictureCache[key];
     if (cached != null) {
       return cached;
@@ -809,4 +797,111 @@ class ReaderTranslateBridge extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(controller.dispose());
     super.dispose();
   }
+}
+
+/// Exact immutable cache key for pre-recorded settled glyph [ui.Picture]s.
+///
+/// Compares raw unrounded [Size], [Rect], color/stroke parameters, and every
+/// [GlyphPlacement] field so sub-pixel layout or size changes never collide.
+@immutable
+class _PictureCacheKey {
+  const _PictureCacheKey({
+    required this.ser,
+    required this.bubbleId,
+    required this.resultKey,
+    required this.version,
+    required this.text,
+    required this.inkArgb,
+    required this.outlineArgb,
+    required this.outlineWidthNorm,
+    required this.backdropArgb,
+    required this.overflowFallback,
+    required this.textBox,
+    required this.destSize,
+    required this.fontFamily,
+    required this.glyphs,
+  });
+
+  final int ser;
+  final String bubbleId;
+  final ResultKey resultKey;
+  final int version;
+  final String text;
+  final int inkArgb;
+  final int? outlineArgb;
+  final double? outlineWidthNorm;
+  final int? backdropArgb;
+  final bool overflowFallback;
+  final Rect textBox;
+  final Size destSize;
+  final String fontFamily;
+  final List<GlyphPlacement> glyphs;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    if (other is! _PictureCacheKey) {
+      return false;
+    }
+    if (ser != other.ser ||
+        bubbleId != other.bubbleId ||
+        resultKey != other.resultKey ||
+        version != other.version ||
+        text != other.text ||
+        inkArgb != other.inkArgb ||
+        outlineArgb != other.outlineArgb ||
+        outlineWidthNorm != other.outlineWidthNorm ||
+        backdropArgb != other.backdropArgb ||
+        overflowFallback != other.overflowFallback ||
+        textBox != other.textBox ||
+        destSize != other.destSize ||
+        fontFamily != other.fontFamily ||
+        glyphs.length != other.glyphs.length) {
+      return false;
+    }
+    for (var i = 0; i < glyphs.length; i++) {
+      final a = glyphs[i];
+      final b = other.glyphs[i];
+      if (a.char != b.char ||
+          a.center != b.center ||
+          a.fontSize != b.fontSize ||
+          a.rotate90 != b.rotate90 ||
+          a.isTcy != b.isTcy ||
+          a.fontWeight != b.fontWeight) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    ser,
+    bubbleId,
+    resultKey,
+    version,
+    text,
+    inkArgb,
+    outlineArgb,
+    outlineWidthNorm,
+    backdropArgb,
+    overflowFallback,
+    textBox,
+    destSize,
+    fontFamily,
+    Object.hashAll(
+      glyphs.map(
+        (g) => Object.hash(
+          g.char,
+          g.center,
+          g.fontSize,
+          g.rotate90,
+          g.isTcy,
+          g.fontWeight,
+        ),
+      ),
+    ),
+  );
 }

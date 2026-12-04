@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
 import 'package:isar_community/isar.dart';
@@ -115,22 +117,27 @@ abstract interface class LayerRepository {
 
   Future<List<TranslationLayer>> getLayersByGallery(String gid);
 
-  Future<void> saveLayer(
+  /// Persists [layer]. When [expectedDetectionGeneration] is supplied, the
+  /// write is strictly guarded: if the record no longer exists (e.g. after
+  /// cache clear) or its `detectionGeneration` does not match, the stale write
+  /// is rejected without re-inserting the old layer and `false` is returned.
+  Future<bool> saveLayer(
     TranslationLayer layer, {
     int? expectedDetectionGeneration,
   });
 
   /// Atomically commits a fresh detection/upgrade snapshot inside the write
-  /// transaction: increments `detectionGeneration` monotonically and migrates
-  /// manual `editedText` pins from the latest persisted `existing.pins` via
-  /// strict 1-to-1 mutual-best IoU matching.
+  /// transaction: allocates a strictly monotonic, non-reused
+  /// `detectionGeneration` and migrates manual `editedText` pins from the
+  /// latest persisted `existing.pins` via strict 1-to-1 mutual-best IoU
+  /// matching (retaining ambiguous/unmatched edits in `unmatchedEdits`).
   Future<TranslationLayer> commitDetectedLayer(TranslationLayer layer);
 
   /// Appends [version] under [resultKey], keeping all prior versions and
   /// advancing `current` to the newest version. Single-bubble pins are untouched.
-  /// If [expectedDetectionGeneration] is given and does not match the latest
-  /// persisted `detectionGeneration`, the stale write is discarded and `null`
-  /// is returned.
+  /// If [expectedDetectionGeneration] is given and the record is missing or its
+  /// `detectionGeneration` does not match, the stale write is discarded and
+  /// `null` is returned.
   Future<TranslationLayer?> upsertSourceVersion(
     ImageKey imageKey, {
     required ResultKey resultKey,
@@ -144,13 +151,22 @@ abstract interface class LayerRepository {
     ImageKey imageKey, {
     required ResultKey resultKey,
     required int version,
+    int? expectedDetectionGeneration,
   });
 
   /// Pins a single bubble (edited text or specific source/version).
-  Future<TranslationLayer?> pinBubble(ImageKey imageKey, BubblePin pin);
+  Future<TranslationLayer?> pinBubble(
+    ImageKey imageKey,
+    BubblePin pin, {
+    int? expectedDetectionGeneration,
+  });
 
   /// Removes a single bubble pin, restoring it to the page-level source.
-  Future<TranslationLayer?> unpinBubble(ImageKey imageKey, String bubbleId);
+  Future<TranslationLayer?> unpinBubble(
+    ImageKey imageKey,
+    String bubbleId, {
+    int? expectedDetectionGeneration,
+  });
 
   /// Updates a bubble's OCR source text, increments its `ocrRevision`, and
   /// optionally refreshes its `isLikelySfx` classification.
@@ -159,6 +175,7 @@ abstract interface class LayerRepository {
     required String bubbleId,
     required String sourceText,
     bool? isLikelySfx,
+    int? expectedDetectionGeneration,
   });
 
   Future<GalleryTranslatePref?> getGalleryPref(String gid);
@@ -234,26 +251,27 @@ class IsarLayerRepository implements LayerRepository {
   }
 
   @override
-  Future<void> saveLayer(
+  Future<bool> saveLayer(
     TranslationLayer layer, {
     int? expectedDetectionGeneration,
   }) => _keyLock.run(layer.imageKey, () async {
-    await _isar.writeTxn(() async {
+    return _isar.writeTxn<bool>(() async {
       final existingEntity = await _isar.translationLayerEntitys.getByImageKey(
         layer.imageKey,
       );
       final existing = existingEntity == null
           ? null
           : _decodeLayer(existingEntity.payloadJson);
-      if (existing != null &&
-          expectedDetectionGeneration != null &&
-          existing.detectionGeneration != expectedDetectionGeneration) {
-        return;
+      if (expectedDetectionGeneration != null &&
+          (existing == null ||
+              existing.detectionGeneration != expectedDetectionGeneration)) {
+        return false;
       }
       final merged = existing == null
           ? layer
           : _mergePreservingConcurrentResultsAndPins(existing, layer);
       await _isar.translationLayerEntitys.putByImageKey(_encodeEntity(merged));
+      return true;
     });
   });
 
@@ -325,35 +343,49 @@ class IsarLayerRepository implements LayerRepository {
     ImageKey imageKey, {
     required ResultKey resultKey,
     required int version,
-  }) => _mutateLayerAtomically(
-    imageKey,
-    (existing) => _applySelectSourceVersion(
+    int? expectedDetectionGeneration,
+  }) => _mutateLayerAtomically(imageKey, (existing) {
+    if (expectedDetectionGeneration != null &&
+        existing.detectionGeneration != expectedDetectionGeneration) {
+      return null;
+    }
+    return _applySelectSourceVersion(
       existing,
       resultKey: resultKey,
       version: version,
-    ),
-  );
+    );
+  });
 
   @override
-  Future<TranslationLayer?> pinBubble(ImageKey imageKey, BubblePin pin) =>
-      _mutateLayerAtomically(
-        imageKey,
-        (existing) => existing.copyWith(
-          pins: {...existing.pins, pin.bubbleId: pin},
-          updatedAt: DateTime.now().toUtc(),
-        ),
-      );
+  Future<TranslationLayer?> pinBubble(
+    ImageKey imageKey,
+    BubblePin pin, {
+    int? expectedDetectionGeneration,
+  }) => _mutateLayerAtomically(imageKey, (existing) {
+    if (expectedDetectionGeneration != null &&
+        existing.detectionGeneration != expectedDetectionGeneration) {
+      return null;
+    }
+    return existing.copyWith(
+      pins: {...existing.pins, pin.bubbleId: pin},
+      updatedAt: DateTime.now().toUtc(),
+    );
+  });
 
   @override
-  Future<TranslationLayer?> unpinBubble(ImageKey imageKey, String bubbleId) =>
-      _mutateLayerAtomically(imageKey, (existing) {
-        final nextPins = Map<String, BubblePin>.from(existing.pins)
-          ..remove(bubbleId);
-        return existing.copyWith(
-          pins: nextPins,
-          updatedAt: DateTime.now().toUtc(),
-        );
-      });
+  Future<TranslationLayer?> unpinBubble(
+    ImageKey imageKey,
+    String bubbleId, {
+    int? expectedDetectionGeneration,
+  }) => _mutateLayerAtomically(imageKey, (existing) {
+    if (expectedDetectionGeneration != null &&
+        existing.detectionGeneration != expectedDetectionGeneration) {
+      return null;
+    }
+    final nextPins = Map<String, BubblePin>.from(existing.pins)
+      ..remove(bubbleId);
+    return existing.copyWith(pins: nextPins, updatedAt: DateTime.now().toUtc());
+  });
 
   @override
   Future<TranslationLayer?> updateBubbleOcr(
@@ -361,15 +393,19 @@ class IsarLayerRepository implements LayerRepository {
     required String bubbleId,
     required String sourceText,
     bool? isLikelySfx,
-  }) => _mutateLayerAtomically(
-    imageKey,
-    (existing) => _applyUpdateBubbleOcr(
+    int? expectedDetectionGeneration,
+  }) => _mutateLayerAtomically(imageKey, (existing) {
+    if (expectedDetectionGeneration != null &&
+        existing.detectionGeneration != expectedDetectionGeneration) {
+      return null;
+    }
+    return _applyUpdateBubbleOcr(
       existing,
       bubbleId: bubbleId,
       sourceText: sourceText,
       isLikelySfx: isLikelySfx,
-    ),
-  );
+    );
+  });
 
   @override
   Future<GalleryTranslatePref?> getGalleryPref(String gid) async {
@@ -486,7 +522,7 @@ class InMemoryLayerRepository implements LayerRepository {
   }
 
   @override
-  Future<void> saveLayer(
+  Future<bool> saveLayer(
     TranslationLayer layer, {
     int? expectedDetectionGeneration,
   }) => _keyLock.run(layer.imageKey, () async {
@@ -494,14 +530,15 @@ class InMemoryLayerRepository implements LayerRepository {
       await Future<void>.delayed(artificialDelay);
     }
     final existing = _layers[layer.imageKey];
-    if (existing != null &&
-        expectedDetectionGeneration != null &&
-        existing.detectionGeneration != expectedDetectionGeneration) {
-      return;
+    if (expectedDetectionGeneration != null &&
+        (existing == null ||
+            existing.detectionGeneration != expectedDetectionGeneration)) {
+      return false;
     }
     _layers[layer.imageKey] = existing == null
         ? layer
         : _mergePreservingConcurrentResultsAndPins(existing, layer);
+    return true;
   });
 
   @override
@@ -560,35 +597,49 @@ class InMemoryLayerRepository implements LayerRepository {
     ImageKey imageKey, {
     required ResultKey resultKey,
     required int version,
-  }) => _mutateLayerAtomically(
-    imageKey,
-    (existing) => _applySelectSourceVersion(
+    int? expectedDetectionGeneration,
+  }) => _mutateLayerAtomically(imageKey, (existing) {
+    if (expectedDetectionGeneration != null &&
+        existing.detectionGeneration != expectedDetectionGeneration) {
+      return null;
+    }
+    return _applySelectSourceVersion(
       existing,
       resultKey: resultKey,
       version: version,
-    ),
-  );
+    );
+  });
 
   @override
-  Future<TranslationLayer?> pinBubble(ImageKey imageKey, BubblePin pin) =>
-      _mutateLayerAtomically(
-        imageKey,
-        (existing) => existing.copyWith(
-          pins: {...existing.pins, pin.bubbleId: pin},
-          updatedAt: DateTime.now().toUtc(),
-        ),
-      );
+  Future<TranslationLayer?> pinBubble(
+    ImageKey imageKey,
+    BubblePin pin, {
+    int? expectedDetectionGeneration,
+  }) => _mutateLayerAtomically(imageKey, (existing) {
+    if (expectedDetectionGeneration != null &&
+        existing.detectionGeneration != expectedDetectionGeneration) {
+      return null;
+    }
+    return existing.copyWith(
+      pins: {...existing.pins, pin.bubbleId: pin},
+      updatedAt: DateTime.now().toUtc(),
+    );
+  });
 
   @override
-  Future<TranslationLayer?> unpinBubble(ImageKey imageKey, String bubbleId) =>
-      _mutateLayerAtomically(imageKey, (existing) {
-        final nextPins = Map<String, BubblePin>.from(existing.pins)
-          ..remove(bubbleId);
-        return existing.copyWith(
-          pins: nextPins,
-          updatedAt: DateTime.now().toUtc(),
-        );
-      });
+  Future<TranslationLayer?> unpinBubble(
+    ImageKey imageKey,
+    String bubbleId, {
+    int? expectedDetectionGeneration,
+  }) => _mutateLayerAtomically(imageKey, (existing) {
+    if (expectedDetectionGeneration != null &&
+        existing.detectionGeneration != expectedDetectionGeneration) {
+      return null;
+    }
+    final nextPins = Map<String, BubblePin>.from(existing.pins)
+      ..remove(bubbleId);
+    return existing.copyWith(pins: nextPins, updatedAt: DateTime.now().toUtc());
+  });
 
   @override
   Future<TranslationLayer?> updateBubbleOcr(
@@ -596,15 +647,19 @@ class InMemoryLayerRepository implements LayerRepository {
     required String bubbleId,
     required String sourceText,
     bool? isLikelySfx,
-  }) => _mutateLayerAtomically(
-    imageKey,
-    (existing) => _applyUpdateBubbleOcr(
+    int? expectedDetectionGeneration,
+  }) => _mutateLayerAtomically(imageKey, (existing) {
+    if (expectedDetectionGeneration != null &&
+        existing.detectionGeneration != expectedDetectionGeneration) {
+      return null;
+    }
+    return _applyUpdateBubbleOcr(
       existing,
       bubbleId: bubbleId,
       sourceText: sourceText,
       isLikelySfx: isLikelySfx,
-    ),
-  );
+    );
+  });
 
   @override
   Future<GalleryTranslatePref?> getGalleryPref(String gid) async => _prefs[gid];
@@ -656,129 +711,169 @@ class InMemoryLayerRepository implements LayerRepository {
   }
 }
 
+/// Process-wide monotonic high-water mark so clearing cache and immediately
+/// re-detecting never reuses a prior `detectionGeneration` (even within the
+/// same microsecond), while `DateTime.now().microsecondsSinceEpoch` keeps
+/// post-restart generations strictly above persisted values.
+int _lastIssuedDetectionGeneration = 0;
+
+int _allocateNextDetectionGeneration(
+  TranslationLayer? existing,
+  TranslationLayer incoming,
+) {
+  final nowUs = DateTime.now().microsecondsSinceEpoch;
+  final floor = math.max(
+    _lastIssuedDetectionGeneration,
+    math.max(existing?.detectionGeneration ?? 0, incoming.detectionGeneration),
+  );
+  final next = math.max(floor + 1, nowUs);
+  _lastIssuedDetectionGeneration = next;
+  return next;
+}
+
 /// Builds the committed detection layer inside the write transaction,
-/// monotonically advancing `detectionGeneration` and migrating user manual
-/// `editedText` pins from the latest persisted [existing] via strict 1-to-1
-/// mutual-best IoU matching (never resurrecting pins deleted during detection,
-/// never dropping pins edited/added during detection, and refusing ambiguous
-/// ties).
+/// monotonically advancing `detectionGeneration` without reuse and migrating
+/// user manual `editedText` pins from the latest persisted [existing] via
+/// strict 1-to-1 mutual-best IoU matching (never resurrecting pins deleted
+/// during detection, never dropping pins edited/added during detection, and
+/// preserving ambiguous/unmatched manual edits in `unmatchedEdits`).
 TranslationLayer _buildCommittedDetectedLayer(
   TranslationLayer? existing,
   TranslationLayer incoming,
 ) {
-  final nextGeneration = existing == null
-      ? (incoming.detectionGeneration > 0 ? incoming.detectionGeneration : 1)
-      : existing.detectionGeneration + 1;
-  final migratedPins = existing == null
-      ? const <String, BubblePin>{}
-      : migrateManualPinsMutualBest(existing, incoming.bubbles);
+  final nextGeneration = _allocateNextDetectionGeneration(existing, incoming);
+  final migration = existing == null
+      ? (
+          migratedPins: const <String, BubblePin>{},
+          unmatchedEdits: incoming.unmatchedEdits,
+        )
+      : migrateManualPinsWithFallback(existing, incoming.bubbles);
   return incoming.copyWith(
     detectionGeneration: nextGeneration,
-    pins: migratedPins,
+    pins: migration.migratedPins,
+    unmatchedEdits: migration.unmatchedEdits,
     results: const <ResultKey, TranslationSourceResult>{},
   );
 }
 
-/// Strict 1-to-1 mutual-best IoU migration for user manual `editedText` pins.
+/// Strict 1-to-1 mutual-best IoU migration for user manual `editedText` pins,
+/// returning only the uniquely matched pins.
+Map<String, BubblePin> migrateManualPinsMutualBest(
+  TranslationLayer previous,
+  List<TranslationBubble> nextBubbles, {
+  double minIou = 0.45,
+}) => migrateManualPinsWithFallback(
+  previous,
+  nextBubbles,
+  minIou: minIou,
+).migratedPins;
+
+/// Strict 1-to-1 mutual-best IoU migration in `O(M + N)` auxiliary space.
 ///
 /// An old bubble `oldB` migrates its `editedText` to `newB` iff:
 /// 1. `iou(oldB.textBox, newB.textBox) >= minIou` (0.45);
 /// 2. `newB` is the strict unique best match for `oldB` (no tie within 1e-6);
 /// 3. `oldB` is the strict unique best match for `newB` across ALL old bubbles
 ///    (no tie within 1e-6).
-Map<String, BubblePin> migrateManualPinsMutualBest(
+///
+/// Any active user manual `editedText` in `previous.pins` that fails strict
+/// unique matching (split/merge/tied IoU) is preserved in `unmatchedEdits`
+/// rather than discarded, while revoked pins (absent from `previous.pins`) are
+/// never resurrected.
+({
+  Map<String, BubblePin> migratedPins,
+  List<UnmatchedBubbleEdit> unmatchedEdits,
+})
+migrateManualPinsWithFallback(
   TranslationLayer previous,
   List<TranslationBubble> nextBubbles, {
   double minIou = 0.45,
 }) {
-  if (previous.pins.isEmpty ||
-      previous.bubbles.isEmpty ||
-      nextBubbles.isEmpty) {
-    return const <String, BubblePin>{};
+  final preservedUnmatched = <UnmatchedBubbleEdit>[...previous.unmatchedEdits];
+  if (previous.pins.isEmpty || previous.bubbles.isEmpty) {
+    return (
+      migratedPins: const <String, BubblePin>{},
+      unmatchedEdits: List<UnmatchedBubbleEdit>.unmodifiable(
+        preservedUnmatched,
+      ),
+    );
   }
   const tieEps = 1e-6;
   final oldBubbles = previous.bubbles;
   final oldCount = oldBubbles.length;
   final newCount = nextBubbles.length;
 
-  // Precompute pairwise IoU matrix once.
-  final ious = List<List<double>>.generate(
-    oldCount,
-    (oi) => List<double>.generate(
-      newCount,
-      (ni) => _rectIou(oldBubbles[oi].textBox, nextBubbles[ni].textBox),
-      growable: false,
-    ),
-    growable: false,
-  );
+  // O(M + N) single-pass tracking of (bestIdx, bestIou, secondIou) per row/col.
+  final oldBestIdx = Int32List(oldCount)..fillRange(0, oldCount, -1);
+  final oldBestIou = Float64List(oldCount);
+  final oldSecondIou = Float64List(oldCount);
 
-  // Best unique new index for each old bubble.
-  final bestNewForOld = List<int?>.filled(oldCount, null);
+  final newBestIdx = Int32List(newCount)..fillRange(0, newCount, -1);
+  final newBestIou = Float64List(newCount);
+  final newSecondIou = Float64List(newCount);
+
   for (var oi = 0; oi < oldCount; oi++) {
-    var bestVal = -1.0;
-    var bestIdx = -1;
-    var tied = false;
+    final oldBox = oldBubbles[oi].textBox;
     for (var ni = 0; ni < newCount; ni++) {
-      final v = ious[oi][ni];
+      final v = _rectIou(oldBox, nextBubbles[ni].textBox);
       if (v < minIou) {
         continue;
       }
-      if (v > bestVal + tieEps) {
-        bestVal = v;
-        bestIdx = ni;
-        tied = false;
-      } else if ((v - bestVal).abs() <= tieEps) {
-        tied = true;
+      // Update row (old -> new) top-2.
+      if (v > oldBestIou[oi]) {
+        oldSecondIou[oi] = oldBestIou[oi];
+        oldBestIou[oi] = v;
+        oldBestIdx[oi] = ni;
+      } else if (v > oldSecondIou[oi]) {
+        oldSecondIou[oi] = v;
       }
-    }
-    if (bestIdx >= 0 && !tied) {
-      bestNewForOld[oi] = bestIdx;
-    }
-  }
-
-  // Best unique old index for each new bubble (across ALL old bubbles to
-  // guarantee unpinned old bubbles still block ambiguous misassignment).
-  final bestOldForNew = List<int?>.filled(newCount, null);
-  for (var ni = 0; ni < newCount; ni++) {
-    var bestVal = -1.0;
-    var bestIdx = -1;
-    var tied = false;
-    for (var oi = 0; oi < oldCount; oi++) {
-      final v = ious[oi][ni];
-      if (v < minIou) {
-        continue;
+      // Update column (new -> old) top-2 across ALL old bubbles so unpinned
+      // old bubbles still block ambiguous misassignment.
+      if (v > newBestIou[ni]) {
+        newSecondIou[ni] = newBestIou[ni];
+        newBestIou[ni] = v;
+        newBestIdx[ni] = oi;
+      } else if (v > newSecondIou[ni]) {
+        newSecondIou[ni] = v;
       }
-      if (v > bestVal + tieEps) {
-        bestVal = v;
-        bestIdx = oi;
-        tied = false;
-      } else if ((v - bestVal).abs() <= tieEps) {
-        tied = true;
-      }
-    }
-    if (bestIdx >= 0 && !tied) {
-      bestOldForNew[ni] = bestIdx;
     }
   }
 
   final migrated = <String, BubblePin>{};
   for (var oi = 0; oi < oldCount; oi++) {
     final oldBubble = oldBubbles[oi];
-    final pin = previous.pins[oldBubble.id];
-    if (pin?.editedText == null) {
+    final editedText = previous.pins[oldBubble.id]?.editedText;
+    if (editedText == null) {
       continue;
     }
-    final ni = bestNewForOld[oi];
-    if (ni == null || bestOldForNew[ni] != oi) {
-      continue;
+    final ni = oldBestIdx[oi];
+    final uniqueForOld =
+        ni >= 0 && (oldBestIou[oi] - oldSecondIou[oi]) > tieEps;
+    final uniqueForNew =
+        uniqueForOld &&
+        newBestIdx[ni] == oi &&
+        (newBestIou[ni] - newSecondIou[ni]) > tieEps;
+    if (uniqueForNew) {
+      final nextBubble = nextBubbles[ni];
+      migrated[nextBubble.id] = BubblePin(
+        bubbleId: nextBubble.id,
+        editedText: editedText,
+      );
+    } else {
+      final entry = UnmatchedBubbleEdit(
+        oldBubbleId: oldBubble.id,
+        textBox: oldBubble.textBox,
+        editedText: editedText,
+      );
+      if (!preservedUnmatched.contains(entry)) {
+        preservedUnmatched.add(entry);
+      }
     }
-    final nextBubble = nextBubbles[ni];
-    migrated[nextBubble.id] = BubblePin(
-      bubbleId: nextBubble.id,
-      editedText: pin!.editedText,
-    );
   }
-  return Map<String, BubblePin>.unmodifiable(migrated);
+  return (
+    migratedPins: Map<String, BubblePin>.unmodifiable(migrated),
+    unmatchedEdits: List<UnmatchedBubbleEdit>.unmodifiable(preservedUnmatched),
+  );
 }
 
 double _rectIou(Rect a, Rect b) {
@@ -851,6 +946,7 @@ TranslationLayer _mergePreservingConcurrentResultsAndPins(
     bubbles: mergedBubbles,
     results: mergedResults,
     pins: mergedPins,
+    unmatchedEdits: existing.unmatchedEdits,
     updatedAt: mergedUpdatedAt,
     detectionGeneration: existing.detectionGeneration,
   );

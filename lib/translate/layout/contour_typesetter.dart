@@ -940,12 +940,16 @@ class ContourTypesetter {
     final perTrack = (n / tracks).ceil();
     final stepMain = isVert ? boxH / perTrack : boxW / perTrack;
     final stepCross = isVert ? boxW / tracks : boxH / tracks;
-    final finalEm = math
-        .min(
+    // Allow the last-resort grid to follow the exact cell pitch without
+    // clamping upward to `minFallbackEm` so ultra-dense text never overlaps
+    // adjacent cells.
+    final cellPitchEm =
+        math.min(
           isVert ? stepMain : stepCross,
           (isVert ? stepCross : stepMain) * aspect,
-        )
-        .clamp(minFallbackEm, startFontSize);
+        ) *
+        0.92;
+    final finalEm = math.max(1e-4, math.min(cellPitchEm, startFontSize));
 
     final glyphs = <GlyphPlacement>[];
     for (var idx = 0; idx < n; idx++) {

@@ -99,12 +99,12 @@ class LayoutIsolateRunner {
     for (var i = 0; i < input.bubbles.length; i++) {
       final bubble = input.bubbles[i];
       final safeClip = input.bubbles.length > 1 ? clippedSafeBoxes[i] : null;
-      if (decoded != null) {
+      if (decoded != null && !bubble.skipLayout) {
         final analyzed = analyzer.analyzeAndPatch(
           sourceImage: decoded,
           textBox: bubble.textBox,
           bubbleBox: bubble.bubbleBox,
-          generatePatch: input.generatePatches,
+          generatePatch: input.generatePatches && bubble.needsPatch,
           safeBoundsClip: safeClip,
           isFreeText: bubble.isFreeText,
           orientationHint: bubble.orientation,
@@ -202,6 +202,21 @@ class LayoutIsolateRunner {
       final patchRect = patchRects[i];
       final safeClip = clippedSafeBoxes[i];
 
+      if (bubble.skipLayout) {
+        outputs.add(
+          BubbleLayoutOutput(
+            bubbleId: bubble.bubbleId,
+            glyphs: const [],
+            inkArgb: field.inkArgb,
+            usedFontSize: 0,
+            hasAnalyzedInk: false,
+            unifiedFontSizeNorm: unifiedFontSize,
+            skippedLayout: true,
+          ),
+        );
+        continue;
+      }
+
       if (field.falsePositive) {
         outputs.add(
           BubbleLayoutOutput(
@@ -211,6 +226,7 @@ class LayoutIsolateRunner {
             usedFontSize: 0,
             falsePositive: true,
             hasAnalyzedInk: field.hasAnalyzedInk,
+            unifiedFontSizeNorm: unifiedFontSize,
           ),
         );
         continue;
@@ -253,6 +269,7 @@ class LayoutIsolateRunner {
           patchRect: patchRect,
           overflowFallback: layout.overflowFallback,
           hasAnalyzedInk: field.hasAnalyzedInk,
+          unifiedFontSizeNorm: unifiedFontSize,
         ),
       );
     }

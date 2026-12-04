@@ -554,11 +554,12 @@ abstract final class TranslateLayerPainter {
         ? 0.0
         : bubble.glyphs.map((g) => g.center.dx).reduce(math.max);
 
+    final minFontPx = bubble.overflowFallback ? 1.0 : 4.5;
     for (final glyph in bubble.glyphs) {
       final gx = destinationRect.left + glyph.center.dx * destinationRect.width;
       final gy = destinationRect.top + glyph.center.dy * destinationRect.height;
       final fontSize = (glyph.fontSize * destinationRect.height).clamp(
-        4.5,
+        minFontPx,
         128.0,
       );
       final col =
@@ -743,11 +744,12 @@ abstract final class TranslateLayerPainter {
       );
       return;
     }
+    final minFontPx = bubble.overflowFallback ? 1.0 : 4.5;
     for (final glyph in bubble.glyphs) {
       final gx = destinationRect.left + glyph.center.dx * destinationRect.width;
       final gy = destinationRect.top + glyph.center.dy * destinationRect.height;
       final fontSize = (glyph.fontSize * destinationRect.height).clamp(
-        4.5,
+        minFontPx,
         128.0,
       );
       final strokeWidth = _resolveOutlineStrokeWidth(

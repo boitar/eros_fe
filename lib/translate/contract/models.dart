@@ -26,6 +26,8 @@ class CachedBubbleLayout {
     required this.horizontalPolicy,
     required this.glyphs,
     this.overflowFallback = false,
+    this.pageLayoutSignature,
+    this.unifiedFontSizeNorm,
   });
 
   factory CachedBubbleLayout.fromJson(Map<String, Object?> json) =>
@@ -40,6 +42,8 @@ class CachedBubbleLayout {
             .map(GlyphPlacement.fromJson)
             .toList(growable: false),
         overflowFallback: json['overflowFallback'] as bool? ?? false,
+        pageLayoutSignature: json['pageLayoutSignature'] as String?,
+        unifiedFontSizeNorm: (json['unifiedFontSizeNorm'] as num?)?.toDouble(),
       );
 
   final ResultKey resultKey;
@@ -50,18 +54,33 @@ class CachedBubbleLayout {
   final List<GlyphPlacement> glyphs;
   final bool overflowFallback;
 
+  /// Optional signature of the visible bubble set & inputs when
+  /// `FontSizePolicy.unifyPage` is active so edits or visibility changes that
+  /// affect the page-unified font size invalidate stale glyphs.
+  final String? pageLayoutSignature;
+
+  /// Actual normalized unified font size used when `FontSizePolicy.unifyPage`
+  /// produced this layout (null under `perBubble`).
+  final double? unifiedFontSizeNorm;
+
   bool matches({
     required ResultKey resultKey,
     required int version,
     required String text,
     required String fontSizePolicy,
     required String horizontalPolicy,
+    String? pageLayoutSignature,
+    double? unifiedFontSizeNorm,
   }) =>
       this.resultKey == resultKey &&
       this.version == version &&
       this.text == text &&
       this.fontSizePolicy == fontSizePolicy &&
-      this.horizontalPolicy == horizontalPolicy;
+      this.horizontalPolicy == horizontalPolicy &&
+      this.pageLayoutSignature == pageLayoutSignature &&
+      (unifiedFontSizeNorm == null ||
+          (this.unifiedFontSizeNorm != null &&
+              (this.unifiedFontSizeNorm! - unifiedFontSizeNorm).abs() <= 1e-6));
 
   Map<String, Object?> toJson() => {
     'resultKey': resultKey,
@@ -71,7 +90,47 @@ class CachedBubbleLayout {
     'horizontalPolicy': horizontalPolicy,
     'glyphs': [for (final g in glyphs) g.toJson()],
     if (overflowFallback) 'overflowFallback': overflowFallback,
+    if (pageLayoutSignature != null) 'pageLayoutSignature': pageLayoutSignature,
+    if (unifiedFontSizeNorm != null) 'unifiedFontSizeNorm': unifiedFontSizeNorm,
   };
+}
+
+/// Preserves a user's manual `editedText` that could not be unambiguously
+/// auto-migrated across re-detection (e.g. split, merged, or tied IoU boxes).
+@immutable
+class UnmatchedBubbleEdit {
+  const UnmatchedBubbleEdit({
+    required this.oldBubbleId,
+    required this.textBox,
+    required this.editedText,
+  });
+
+  factory UnmatchedBubbleEdit.fromJson(Map<String, Object?> json) =>
+      UnmatchedBubbleEdit(
+        oldBubbleId: json['oldBubbleId'] as String,
+        textBox: _readRect(json['textBox'] as Map<String, Object?>),
+        editedText: json['editedText'] as String,
+      );
+
+  final String oldBubbleId;
+  final Rect textBox;
+  final String editedText;
+
+  Map<String, Object?> toJson() => {
+    'oldBubbleId': oldBubbleId,
+    'textBox': _rectJson(textBox),
+    'editedText': editedText,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is UnmatchedBubbleEdit &&
+      other.oldBubbleId == oldBubbleId &&
+      other.textBox == textBox &&
+      other.editedText == editedText;
+
+  @override
+  int get hashCode => Object.hash(oldBubbleId, textBox, editedText);
 }
 
 @immutable
@@ -316,6 +375,7 @@ class TranslationLayer {
     required this.bubbles,
     this.results = const {},
     this.pins = const {},
+    this.unmatchedEdits = const [],
     required this.updatedAt,
     this.pipelineVersion = 1,
     this.freeTextPolicy,
@@ -346,6 +406,10 @@ class TranslationLayer {
           (id, item) =>
               MapEntry(id, BubblePin.fromJson(item as Map<String, Object?>)),
         ),
+        unmatchedEdits: (json['unmatchedEdits'] as List<Object?>? ?? const [])
+            .cast<Map<String, Object?>>()
+            .map(UnmatchedBubbleEdit.fromJson)
+            .toList(growable: false),
         updatedAt: DateTime.parse(json['updatedAt'] as String),
         pipelineVersion: json['pipelineVersion'] as int? ?? 1,
         freeTextPolicy: json['freeTextPolicy'] as String?,
@@ -366,6 +430,7 @@ class TranslationLayer {
   final List<TranslationBubble> bubbles;
   final Map<ResultKey, TranslationSourceResult> results;
   final Map<String, BubblePin> pins;
+  final List<UnmatchedBubbleEdit> unmatchedEdits;
   final DateTime updatedAt;
   final int pipelineVersion;
   final String? freeTextPolicy;
@@ -437,6 +502,7 @@ class TranslationLayer {
     List<TranslationBubble>? bubbles,
     Map<ResultKey, TranslationSourceResult>? results,
     Map<String, BubblePin>? pins,
+    List<UnmatchedBubbleEdit>? unmatchedEdits,
     DateTime? updatedAt,
     int? pipelineVersion,
     String? freeTextPolicy,
@@ -453,6 +519,7 @@ class TranslationLayer {
     bubbles: bubbles ?? this.bubbles,
     results: results ?? this.results,
     pins: pins ?? this.pins,
+    unmatchedEdits: unmatchedEdits ?? this.unmatchedEdits,
     updatedAt: updatedAt ?? this.updatedAt,
     pipelineVersion: pipelineVersion ?? this.pipelineVersion,
     freeTextPolicy: freeTextPolicy ?? this.freeTextPolicy,
@@ -471,6 +538,8 @@ class TranslationLayer {
     'bubbles': bubbles.map((item) => item.toJson()).toList(),
     'results': results.map((id, item) => MapEntry(id, item.toJson())),
     'pins': pins.map((id, item) => MapEntry(id, item.toJson())),
+    if (unmatchedEdits.isNotEmpty)
+      'unmatchedEdits': [for (final item in unmatchedEdits) item.toJson()],
     'updatedAt': updatedAt.toUtc().toIso8601String(),
     'pipelineVersion': pipelineVersion,
     if (freeTextPolicy != null) 'freeTextPolicy': freeTextPolicy,

@@ -154,45 +154,54 @@ class TranslateScheduler {
             );
 
             final allRects = [for (final b in selected) b.textBox];
-            final orientations = <TextOrientation>[];
-            final crops = <OcrCrop>[];
-            for (var i = 0; i < selected.length; i++) {
-              final b = selected[i];
-              final bubbleId = 'b$i';
-              final orientation =
-                  BubbleRoiAnalyzer.detectTextOrientationFromRgba(
-                    rgba: rgba,
-                    imgWidth: width,
-                    imgHeight: height,
-                    textBox: b.textBox,
-                  );
-              orientations.add(orientation);
-              crops.add(
-                cropGrayscaleForOcr(
-                  bubbleId: bubbleId,
+            final cropBounds = _computeAllOcrCropBounds(
+              allRects,
+              imgWidth: width,
+              imgHeight: height,
+            );
+            final orientations = <TextOrientation>[
+              for (final b in selected)
+                BubbleRoiAnalyzer.detectTextOrientationFromRgba(
                   rgba: rgba,
                   imgWidth: width,
                   imgHeight: height,
-                  rect: b.textBox,
-                  orientation: orientation,
-                  siblingRects: allRects,
-                  selfIndex: i,
+                  textBox: b.textBox,
                 ),
-              );
-            }
+            ];
 
             final recognized = <String, String>{};
             final confidences = <String, double>{};
             var doneCount = 0;
-            await for (final line in ocr.recognize(crops, cancel: cancel)) {
-              recognized[line.bubbleId] = _sanitizeOcrText(line.text);
-              confidences[line.bubbleId] = line.confidence;
-              doneCount++;
-              if (crops.isNotEmpty) {
-                onStage?.call(
-                  PageTranslatePhase.recognizing,
-                  progress: 0.35 + (doneCount / crops.length) * 0.25,
-                );
+            const ocrChunkSize = 4;
+            for (
+              var start = 0;
+              start < selected.length;
+              start += ocrChunkSize
+            ) {
+              if (cancel?.isCancelled ?? false) {
+                throw const TranslateCancelled();
+              }
+              final end = math.min(selected.length, start + ocrChunkSize);
+              final batch = <OcrCrop>[
+                for (var i = start; i < end; i++)
+                  _cropGrayscaleWithBounds(
+                    bubbleId: 'b$i',
+                    rgba: rgba,
+                    imgWidth: width,
+                    bounds: cropBounds[i],
+                    orientation: orientations[i],
+                  ),
+              ];
+              await for (final line in ocr.recognize(batch, cancel: cancel)) {
+                recognized[line.bubbleId] = _sanitizeOcrText(line.text);
+                confidences[line.bubbleId] = line.confidence;
+                doneCount++;
+                if (selected.isNotEmpty) {
+                  onStage?.call(
+                    PageTranslatePhase.recognizing,
+                    progress: 0.35 + (doneCount / selected.length) * 0.25,
+                  );
+                }
               }
             }
 
@@ -374,10 +383,10 @@ class TranslateScheduler {
           expectedDetectionGeneration: layer.detectionGeneration,
         );
         if (saved == null) {
-          // Detection generation moved forward while this network call was in
-          // flight; return the latest persisted layer without writing stale
-          // bubble IDs over the new generation.
-          return (await repository.getLayer(layer.imageKey)) ?? layer;
+          // Detection generation moved forward or the layer was cleared while
+          // this network call was in flight; abort so callers (e.g. single-
+          // bubble source switch / retranslate) never pin or publish stale IDs.
+          throw const TranslateCancelled();
         }
         return saved;
       },
@@ -387,7 +396,12 @@ class TranslateScheduler {
   }
 
   /// Runs contour layout & PNG patch generation on the `render` lane.
-  Future<({TranslationLayer layer, List<BubbleRender> renders})> renderLayer({
+  ///
+  /// Returns `committed == false` if the layer's `detectionGeneration` was
+  /// superseded or cleared before saving; callers must discard stale renders
+  /// and skip UI publishing when `committed == false`.
+  Future<({TranslationLayer layer, List<BubbleRender> renders, bool committed})>
+  renderLayer({
     required TranslationLayer layer,
     required ResultKey resultKey,
     required ImageTranslateSettings settings,
@@ -399,11 +413,13 @@ class TranslateScheduler {
   }) async {
     final visibleBubbles = visibleBubblesFor(layer, settings.freeText);
     if (visibleBubbles.isEmpty) {
-      return (layer: layer, renders: const <BubbleRender>[]);
+      return (layer: layer, renders: const <BubbleRender>[], committed: true);
     }
 
     final handle = lanes.render
-        .enqueue<({TranslationLayer layer, List<BubbleRender> renders})>(
+        .enqueue<
+          ({TranslationLayer layer, List<BubbleRender> renders, bool committed})
+        >(
           priority: priority,
           tag: tag,
           action: () async {
@@ -422,97 +438,160 @@ class TranslateScheduler {
             }
             final needsPatches = missingPatchIds.isNotEmpty;
 
-            // Fast warm-cache path: if all visible patches are valid on disk
-            // AND every visible bubble already carries a matching cold-contour
-            // `CachedBubbleLayout`, reuse those exact glyphs for 100% cold/warm
-            // parity with zero contour drift.
-            if (!needsPatches) {
-              final fastRenders = <BubbleRender>[];
-              var allLayoutsCached = true;
-              for (final bubble in visibleBubbles) {
-                final resolvedText = resolveFreshBubbleText(
-                  layer,
-                  bubble,
-                  resultKey,
-                );
-                if (resolvedText == null || resolvedText.isEmpty) {
-                  continue;
-                }
-                final pin = layer.pins[bubble.id];
-                final pinValid = _isPinActiveForBubble(
-                  layer,
-                  bubble,
-                  pin,
-                  resultKey,
-                );
-                final effectiveKey = pinValid
-                    ? (pin?.resultKey ?? resultKey)
-                    : resultKey;
-                final sourceResult = layer.results[effectiveKey];
-                final versionCount = sourceResult?.versions.length ?? 1;
-                final int version =
-                    (pinValid
-                            ? (pin?.version ?? sourceResult?.current ?? 0)
-                            : (sourceResult?.current ?? 0))
-                        .clamp(0, math.max(0, versionCount - 1))
-                        .toInt();
-                final cachedLayout = bubble.cachedLayout;
-                if (cachedLayout == null ||
-                    !cachedLayout.matches(
-                      resultKey: effectiveKey,
-                      version: version,
-                      text: resolvedText,
-                      fontSizePolicy: settings.fontSize.name,
-                      horizontalPolicy: settings.horizontal.name,
-                    )) {
-                  allLayoutsCached = false;
-                  break;
-                }
-                fastRenders.add(
-                  BubbleRender(
-                    bubbleId: bubble.id,
-                    order: bubble.order,
-                    textBox: bubble.textBox,
-                    text: resolvedText,
-                    sourceText: bubble.sourceText,
-                    glyphs: cachedLayout.glyphs,
-                    inkArgb: bubble.inkArgb ?? 0xFF1A1A1A,
-                    outlineArgb: bubble.outlineArgb,
-                    outlineWidthNorm: bubble.outlineWidthNorm,
-                    backdropArgb: bubble.backdropArgb,
-                    isFreeText: bubble.isFreeText,
-                    resultKey: effectiveKey,
-                    version: version,
-                    versionCount: versionCount,
-                    patchFile: bubble.patchFile,
-                    patchRect: bubble.patchRect,
-                    pinned: pinValid,
-                    overflowFallback: cachedLayout.overflowFallback,
-                  ),
-                );
+            // Pre-resolve display text & pin metadata once per visible bubble.
+            final resolvedById =
+                <
+                  String,
+                  ({
+                    String text,
+                    ResultKey effectiveKey,
+                    int version,
+                    int versionCount,
+                    bool pinValid,
+                  })
+                >{};
+            for (final bubble in visibleBubbles) {
+              final resolvedText = resolveFreshBubbleText(
+                layer,
+                bubble,
+                resultKey,
+              );
+              if (resolvedText == null || resolvedText.isEmpty) {
+                continue;
               }
-              if (allLayoutsCached) {
-                return (layer: layer, renders: fastRenders);
+              final pin = layer.pins[bubble.id];
+              final pinValid = _isPinActiveForBubble(
+                layer,
+                bubble,
+                pin,
+                resultKey,
+              );
+              final effectiveKey = pinValid
+                  ? (pin?.resultKey ?? resultKey)
+                  : resultKey;
+              final sourceResult = layer.results[effectiveKey];
+              final versionCount = sourceResult?.versions.length ?? 1;
+              final int version =
+                  (pinValid
+                          ? (pin?.version ?? sourceResult?.current ?? 0)
+                          : (sourceResult?.current ?? 0))
+                      .clamp(0, math.max(0, versionCount - 1))
+                      .toInt();
+              resolvedById[bubble.id] = (
+                text: resolvedText,
+                effectiveKey: effectiveKey,
+                version: version,
+                versionCount: versionCount,
+                pinValid: pinValid,
+              );
+            }
+
+            if (resolvedById.isEmpty) {
+              return (
+                layer: layer,
+                renders: const <BubbleRender>[],
+                committed: true,
+              );
+            }
+
+            // Under `FontSizePolicy.unifyPage`, include the participating
+            // bubble set & sizing inputs in the cache key so visibility or
+            // text changes that alter the unified font size invalidate stale
+            // cached glyphs.
+            final String? pageLayoutSig =
+                settings.fontSize == FontSizePolicy.unifyPage
+                ? _computeUnifiedPageLayoutSignature(
+                    visibleBubbles: visibleBubbles,
+                    resolvedById: resolvedById,
+                  )
+                : null;
+
+            // Per-bubble warm-cache reuse: each bubble whose patch is valid on
+            // disk and whose `CachedBubbleLayout` matches keeps its exact cold-
+            // contour glyphs even when another bubble on the same page is edited
+            // or rebuilt!
+            final cachedRendersById = <String, BubbleRender>{};
+            final missIds = <String>{};
+            for (final bubble in visibleBubbles) {
+              final meta = resolvedById[bubble.id];
+              if (meta == null) {
+                continue;
+              }
+              final cachedLayout = bubble.cachedLayout;
+              final patchValid = !missingPatchIds.contains(bubble.id);
+              if (patchValid &&
+                  cachedLayout != null &&
+                  cachedLayout.matches(
+                    resultKey: meta.effectiveKey,
+                    version: meta.version,
+                    text: meta.text,
+                    fontSizePolicy: settings.fontSize.name,
+                    horizontalPolicy: settings.horizontal.name,
+                    pageLayoutSignature: pageLayoutSig,
+                  )) {
+                cachedRendersById[bubble.id] = BubbleRender(
+                  bubbleId: bubble.id,
+                  order: bubble.order,
+                  textBox: bubble.textBox,
+                  text: meta.text,
+                  sourceText: bubble.sourceText,
+                  glyphs: cachedLayout.glyphs,
+                  inkArgb: bubble.inkArgb ?? 0xFF1A1A1A,
+                  outlineArgb: bubble.outlineArgb,
+                  outlineWidthNorm: bubble.outlineWidthNorm,
+                  backdropArgb: bubble.backdropArgb,
+                  isFreeText: bubble.isFreeText,
+                  resultKey: meta.effectiveKey,
+                  version: meta.version,
+                  versionCount: meta.versionCount,
+                  patchFile: bubble.patchFile,
+                  patchRect: bubble.patchRect,
+                  pinned: meta.pinValid,
+                  overflowFallback: cachedLayout.overflowFallback,
+                );
+              } else {
+                missIds.add(bubble.id);
               }
             }
 
+            if (missIds.isEmpty) {
+              if (layer.detectionGeneration > 0) {
+                final latest = await repository.getLayer(layer.imageKey);
+                if (latest == null ||
+                    latest.detectionGeneration != layer.detectionGeneration) {
+                  return (
+                    layer: layer,
+                    renders: const <BubbleRender>[],
+                    committed: false,
+                  );
+                }
+              }
+              return (
+                layer: layer,
+                renders: [
+                  for (final b in visibleBubbles)
+                    if (cachedRendersById[b.id] case final r?) r,
+                ],
+                committed: true,
+              );
+            }
+
+            // Provide source image pixels for any cache-missed bubble (e.g.
+            // single-bubble edit) whenever `loadBytesIfNeeded` is available so
+            // it re-typesets against its true pixel contour rather than a
+            // synthetic ellipse, while still skipping patch synthesis unless
+            // patches are actually missing.
             Uint8List? bytes = imageBytes;
             Uint8List? rgba = decodedRgba;
             var resolvedWidth = layer.imageWidth;
             var resolvedHeight = layer.imageHeight;
-            if (needsPatches &&
-                rgba == null &&
-                bytes == null &&
-                loadBytesIfNeeded != null) {
+            if (rgba == null && bytes == null && loadBytesIfNeeded != null) {
               bytes = await loadBytesIfNeeded();
             }
-            if (needsPatches &&
-                rgba == null &&
-                bytes != null &&
-                bytes.isNotEmpty) {
+            if (rgba == null && bytes != null && bytes.isNotEmpty) {
               // Ensure formats not supported by pure-Dart `package:image`
-              // (such as AVIF/HEIC/extended WebP) still get real v3 patches
-              // via Flutter's native codec fallback.
+              // (such as AVIF/HEIC/extended WebP) still get real contours &
+              // v3 patches via Flutter's native codec fallback.
               img.Image? pureDecoded;
               try {
                 pureDecoded = img.decodeImage(bytes);
@@ -533,10 +612,11 @@ class TranslateScheduler {
 
             final inputs = <BubbleLayoutInput>[];
             for (final b in visibleBubbles) {
-              final text = resolveFreshBubbleText(layer, b, resultKey);
-              if (text == null || text.isEmpty) {
+              final meta = resolvedById[b.id];
+              if (meta == null) {
                 continue;
               }
+              final reused = cachedRendersById.containsKey(b.id);
               inputs.add(
                 BubbleLayoutInput(
                   bubbleId: b.id,
@@ -546,7 +626,7 @@ class TranslateScheduler {
                   bubbleBox: b.bubbleBox,
                   orientation: b.orientation,
                   sourceText: b.sourceText,
-                  translatedText: text,
+                  translatedText: meta.text,
                   isFreeText: b.isFreeText,
                   cachedInkArgb: b.inkArgb,
                   cachedOutlineArgb: b.outlineArgb,
@@ -556,12 +636,18 @@ class TranslateScheduler {
                   cachedSourceColPitchNorm: b.sourceColPitchNorm,
                   cachedStrokeRatioQ: b.strokeRatioQ,
                   cachedSourceColumnCount: b.sourceColumnCount,
+                  skipLayout: reused,
+                  needsPatch: missingPatchIds.contains(b.id),
                 ),
               );
             }
 
             if (inputs.isEmpty) {
-              return (layer: layer, renders: const <BubbleRender>[]);
+              return (
+                layer: layer,
+                renders: const <BubbleRender>[],
+                committed: true,
+              );
             }
 
             final hasSourcePixels = rgba != null || bytes != null;
@@ -570,8 +656,8 @@ class TranslateScheduler {
                 imageWidth: resolvedWidth,
                 imageHeight: resolvedHeight,
                 bubbles: inputs,
-                encodedImageBytes: needsPatches && rgba == null ? bytes : null,
-                decodedRgba: needsPatches ? rgba : null,
+                encodedImageBytes: rgba == null ? bytes : null,
+                decodedRgba: rgba,
                 fontSizePolicy: settings.fontSize,
                 horizontalPolicy: settings.horizontal,
                 generatePatches: needsPatches && hasSourcePixels,
@@ -580,12 +666,17 @@ class TranslateScheduler {
 
             final outputById = {for (final o in outputs) o.bubbleId: o};
             final updatedBubbles = <TranslationBubble>[];
+            final writtenPatchFiles = <String>[];
             var layerModified = false;
             var savedNewPatch = false;
 
             for (final bubble in layer.bubbles) {
+              if (cachedRendersById.containsKey(bubble.id)) {
+                updatedBubbles.add(bubble);
+                continue;
+              }
               final out = outputById[bubble.id];
-              if (out == null || out.falsePositive) {
+              if (out == null || out.falsePositive || out.skippedLayout) {
                 updatedBubbles.add(bubble);
                 continue;
               }
@@ -600,6 +691,7 @@ class TranslateScheduler {
                   pngBytes: out.patchPngBytes!,
                   detectionGeneration: layer.detectionGeneration,
                 );
+                writtenPatchFiles.add(patchFile);
                 patchRect = out.patchRect;
                 layerModified = true;
                 savedNewPatch = true;
@@ -633,50 +725,30 @@ class TranslateScheduler {
                   ? out.detectedOrientation!
                   : bubble.orientation;
 
-              final resolvedText = resolveFreshBubbleText(
-                layer,
-                bubble,
-                resultKey,
-              );
+              final meta = resolvedById[bubble.id];
               CachedBubbleLayout? nextCachedLayout = bubble.cachedLayout;
-              if (resolvedText != null &&
-                  resolvedText.isNotEmpty &&
-                  out.glyphs.isNotEmpty) {
-                final pin = layer.pins[bubble.id];
-                final pinValid = _isPinActiveForBubble(
-                  layer,
-                  bubble,
-                  pin,
-                  resultKey,
-                );
-                final effectiveKey = pinValid
-                    ? (pin?.resultKey ?? resultKey)
-                    : resultKey;
-                final sourceResult = layer.results[effectiveKey];
-                final versionCount = sourceResult?.versions.length ?? 1;
-                final int version =
-                    (pinValid
-                            ? (pin?.version ?? sourceResult?.current ?? 0)
-                            : (sourceResult?.current ?? 0))
-                        .clamp(0, math.max(0, versionCount - 1))
-                        .toInt();
+              if (meta != null && out.glyphs.isNotEmpty) {
                 final candidateLayout = CachedBubbleLayout(
-                  resultKey: effectiveKey,
-                  version: version,
-                  text: resolvedText,
+                  resultKey: meta.effectiveKey,
+                  version: meta.version,
+                  text: meta.text,
                   fontSizePolicy: settings.fontSize.name,
                   horizontalPolicy: settings.horizontal.name,
                   glyphs: out.glyphs,
                   overflowFallback: out.overflowFallback,
+                  pageLayoutSignature: pageLayoutSig,
+                  unifiedFontSizeNorm: out.unifiedFontSizeNorm,
                 );
                 if (analyzed ||
                     bubble.cachedLayout == null ||
                     !bubble.cachedLayout!.matches(
-                      resultKey: effectiveKey,
-                      version: version,
-                      text: resolvedText,
+                      resultKey: meta.effectiveKey,
+                      version: meta.version,
+                      text: meta.text,
                       fontSizePolicy: settings.fontSize.name,
                       horizontalPolicy: settings.horizontal.name,
+                      pageLayoutSignature: pageLayoutSig,
+                      unifiedFontSizeNorm: out.unifiedFontSizeNorm,
                     )) {
                   nextCachedLayout = candidateLayout;
                   layerModified = true;
@@ -726,20 +798,46 @@ class TranslateScheduler {
             }
 
             var finalLayer = layer;
+            var committed = true;
             if (layerModified) {
               finalLayer = layer.copyWith(
                 bubbles: updatedBubbles,
                 updatedAt: DateTime.now().toUtc(),
               );
-              await repository.saveLayer(
+              committed = await repository.saveLayer(
                 finalLayer,
                 expectedDetectionGeneration: layer.detectionGeneration,
               );
-              if (savedNewPatch) {
+              // ONLY delete strictly older generation patches after the layer
+              // save is confirmed committed so a stale render can NEVER delete
+              // newer `g2` patches or publish stale UI.
+              if (committed && savedNewPatch) {
                 await patchStore.deleteStalePatchesForImage(
                   gid: layer.gid,
                   imageKey: layer.imageKey,
                   keepGeneration: layer.detectionGeneration,
+                );
+              }
+              if (!committed) {
+                // Clean up only the stale patch files written by this rejected
+                // render attempt; never touch any newer generation's patches.
+                for (final staleFile in writtenPatchFiles) {
+                  await patchStore.deletePatchFile(staleFile);
+                }
+                return (
+                  layer: finalLayer,
+                  renders: const <BubbleRender>[],
+                  committed: false,
+                );
+              }
+            } else if (layer.detectionGeneration > 0) {
+              final latest = await repository.getLayer(layer.imageKey);
+              if (latest == null ||
+                  latest.detectionGeneration != layer.detectionGeneration) {
+                return (
+                  layer: finalLayer,
+                  renders: const <BubbleRender>[],
+                  committed: false,
                 );
               }
             }
@@ -750,37 +848,22 @@ class TranslateScheduler {
             );
             final renders = <BubbleRender>[];
             for (final bubble in visibleAfter) {
-              final out = outputById[bubble.id];
-              final resolvedText = resolveFreshBubbleText(
-                finalLayer,
-                bubble,
-                resultKey,
-              );
-              if (out == null || out.falsePositive || resolvedText == null) {
+              final reusedRender = cachedRendersById[bubble.id];
+              if (reusedRender != null) {
+                renders.add(reusedRender);
                 continue;
               }
-              final pin = finalLayer.pins[bubble.id];
-              final pinValid = _isPinActiveForBubble(
-                finalLayer,
-                bubble,
-                pin,
-                resultKey,
-              );
-              final effectiveKey = pinValid
-                  ? (pin?.resultKey ?? resultKey)
-                  : resultKey;
-              final sourceResult = finalLayer.results[effectiveKey];
-              final versionCount = sourceResult?.versions.length ?? 1;
-              final version = pinValid
-                  ? (pin?.version ?? sourceResult?.current ?? 0)
-                  : (sourceResult?.current ?? 0);
-
+              final out = outputById[bubble.id];
+              final meta = resolvedById[bubble.id];
+              if (out == null || out.falsePositive || meta == null) {
+                continue;
+              }
               renders.add(
                 BubbleRender(
                   bubbleId: bubble.id,
                   order: bubble.order,
                   textBox: bubble.textBox,
-                  text: resolvedText,
+                  text: meta.text,
                   sourceText: bubble.sourceText,
                   glyphs: out.glyphs,
                   inkArgb: bubble.inkArgb ?? out.inkArgb,
@@ -794,18 +877,18 @@ class TranslateScheduler {
                       ? out.backdropArgb
                       : bubble.backdropArgb,
                   isFreeText: bubble.isFreeText,
-                  resultKey: effectiveKey,
-                  version: version.clamp(0, versionCount - 1),
-                  versionCount: versionCount,
+                  resultKey: meta.effectiveKey,
+                  version: meta.version,
+                  versionCount: meta.versionCount,
                   patchFile: bubble.patchFile,
                   patchRect: bubble.patchRect,
-                  pinned: pinValid,
+                  pinned: meta.pinValid,
                   overflowFallback: out.overflowFallback,
                 ),
               );
             }
 
-            return (layer: finalLayer, renders: renders);
+            return (layer: finalLayer, renders: renders, committed: true);
           },
         );
 
@@ -879,19 +962,22 @@ class TranslateScheduler {
           selfIndex: selfIdx,
         );
         final lines = await ocr.recognize([crop]).toList();
-        final newText = lines.isEmpty
-            ? bubble.sourceText
-            : _sanitizeOcrText(lines.first.text);
-        final effectiveText = newText.isEmpty ? bubble.sourceText : newText;
-        final confidence = lines.isEmpty ? 1.0 : lines.first.confidence;
+        final newText = lines.isEmpty ? '' : _sanitizeOcrText(lines.first.text);
+        if (newText.isEmpty) {
+          // Empty OCR result: preserve the bubble's existing sourceText,
+          // isLikelySfx classification, and ocrRevision untouched.
+          return layer;
+        }
+        final confidence = lines.first.confidence;
         final updatedSfx =
             bubble.isFreeText &&
-            isLikelySfxText(effectiveText, confidence: confidence);
+            isLikelySfxText(newText, confidence: confidence);
         return repository.updateBubbleOcr(
           layer.imageKey,
           bubbleId: bubbleId,
-          sourceText: effectiveText,
+          sourceText: newText,
           isLikelySfx: updatedSfx,
+          expectedDetectionGeneration: layer.detectionGeneration,
         );
       },
     );
@@ -1016,6 +1102,160 @@ class TranslateScheduler {
   static const int maxOcrCropDim = 448;
   static const int maxOcrCropPixels = maxOcrCropDim * maxOcrCropDim;
 
+  static String _computeUnifiedPageLayoutSignature({
+    required List<TranslationBubble> visibleBubbles,
+    required Map<
+      String,
+      ({
+        String text,
+        ResultKey effectiveKey,
+        int version,
+        int versionCount,
+        bool pinValid,
+      })
+    >
+    resolvedById,
+  }) {
+    final buf = StringBuffer('unify:');
+    for (final b in visibleBubbles) {
+      final meta = resolvedById[b.id];
+      if (meta == null) {
+        continue;
+      }
+      buf
+        ..write(b.id)
+        ..write('@')
+        ..write(b.sourceEmNorm?.toStringAsFixed(5) ?? 'len=${meta.text.length}')
+        ..write(':')
+        ..write(b.textBox.left.toStringAsFixed(4))
+        ..write(',')
+        ..write(b.textBox.top.toStringAsFixed(4))
+        ..write(',')
+        ..write(b.textBox.right.toStringAsFixed(4))
+        ..write(',')
+        ..write(b.textBox.bottom.toStringAsFixed(4))
+        ..write(';');
+    }
+    return buf.toString();
+  }
+
+  /// Precomputes clamped four-way padded pixel bounds for every bubble in a
+  /// page once, avoiding repeated per-sibling float-to-pixel conversions.
+  static List<({int x0, int y0, int x1, int y1})> _computeAllOcrCropBounds(
+    List<Rect> rects, {
+    required int imgWidth,
+    required int imgHeight,
+  }) {
+    final n = rects.length;
+    if (n == 0) {
+      return const [];
+    }
+    final raw = <({int x0, int y0, int x1, int y1})>[
+      for (final rect in rects)
+        () {
+          final rx0 = (rect.left * imgWidth).floor().clamp(0, imgWidth - 1);
+          final ry0 = (rect.top * imgHeight).floor().clamp(0, imgHeight - 1);
+          final rx1 = (rect.right * imgWidth).ceil().clamp(rx0 + 1, imgWidth);
+          final ry1 = (rect.bottom * imgHeight).ceil().clamp(
+            ry0 + 1,
+            imgHeight,
+          );
+          return (x0: rx0, y0: ry0, x1: rx1, y1: ry1);
+        }(),
+    ];
+
+    final out = <({int x0, int y0, int x1, int y1})>[];
+    for (var i = 0; i < n; i++) {
+      final self = raw[i];
+      final rawW = self.x1 - self.x0;
+      final rawH = self.y1 - self.y0;
+      final padX = (rawW * 0.045).round().clamp(3, 14);
+      final padY = (rawH * 0.045).round().clamp(3, 14);
+
+      var x0 = (self.x0 - padX).clamp(0, self.x0);
+      var y0 = (self.y0 - padY).clamp(0, self.y0);
+      var x1 = (self.x1 + padX).clamp(self.x1, imgWidth);
+      var y1 = (self.y1 + padY).clamp(self.y1, imgHeight);
+
+      for (var j = 0; j < n; j++) {
+        if (j == i) {
+          continue;
+        }
+        final sib = raw[j];
+        if (sib.y0 < y1 && sib.y1 > y0) {
+          if (sib.x1 <= self.x0) {
+            final midX = ((sib.x1 + self.x0) / 2).ceil();
+            x0 = math.max(x0, math.min(midX, self.x0));
+          } else if (sib.x0 >= self.x1) {
+            final midX = ((self.x1 + sib.x0) / 2).floor();
+            x1 = math.min(x1, math.max(midX, self.x1));
+          }
+        }
+        if (sib.x0 < x1 && sib.x1 > x0) {
+          if (sib.y1 <= self.y0) {
+            final midY = ((sib.y1 + self.y0) / 2).ceil();
+            y0 = math.max(y0, math.min(midY, self.y0));
+          } else if (sib.y0 >= self.y1) {
+            final midY = ((self.y1 + sib.y0) / 2).floor();
+            y1 = math.min(y1, math.max(midY, self.y1));
+          }
+        }
+      }
+      out.add((x0: x0, y0: y0, x1: x1, y1: y1));
+    }
+    return out;
+  }
+
+  static OcrCrop _cropGrayscaleWithBounds({
+    required String bubbleId,
+    required Uint8List rgba,
+    required int imgWidth,
+    required ({int x0, int y0, int x1, int y1}) bounds,
+    required TextOrientation orientation,
+  }) {
+    final x0 = bounds.x0;
+    final y0 = bounds.y0;
+    final x1 = bounds.x1;
+    final y1 = bounds.y1;
+    final srcW = math.max(1, x1 - x0);
+    final srcH = math.max(1, y1 - y0);
+    final (outW, outH) = BubbleRoiAnalyzer.computeInpaintWorkDims(
+      srcW,
+      srcH,
+      maxDim: maxOcrCropDim,
+      maxPixels: maxOcrCropPixels,
+    );
+    final gray = Uint8List(outW * outH);
+    if (outW == srcW && outH == srcH) {
+      for (var y = 0; y < outH; y++) {
+        final sy = y0 + y;
+        final dstRow = y * outW;
+        for (var x = 0; x < outW; x++) {
+          final sx = x0 + x;
+          final idx = (sy * imgWidth + sx) * 4;
+          final r = rgba[idx];
+          final g = rgba[idx + 1];
+          final b = rgba[idx + 2];
+          gray[dstRow + x] = ((r * 77 + g * 150 + b * 29) >> 8).clamp(0, 255);
+        }
+      }
+    } else {
+      for (var y = 0; y < outH; y++) {
+        final sy = (y0 + ((y + 0.5) * srcH / outH).floor()).clamp(y0, y1 - 1);
+        final dstRow = y * outW;
+        for (var x = 0; x < outW; x++) {
+          final sx = (x0 + ((x + 0.5) * srcW / outW).floor()).clamp(x0, x1 - 1);
+          final idx = (sy * imgWidth + sx) * 4;
+          final r = rgba[idx];
+          final g = rgba[idx + 1];
+          final b = rgba[idx + 2];
+          gray[dstRow + x] = ((r * 77 + g * 150 + b * 29) >> 8).clamp(0, 255);
+        }
+      }
+    }
+    return OcrCrop(bubbleId, gray, outW, outH, orientation);
+  }
+
   /// Crops a bubble ROI to grayscale for MangaOCR with ~4.5% edge padding
   /// (clamped to `[3, 14]` px) so boundary characters (e.g. leading digits like
   /// `1` in `18時から`) are never clipped, while clipping padding at the midpoint
@@ -1079,42 +1319,12 @@ class TranslateScheduler {
       }
     }
 
-    final srcW = math.max(1, x1 - x0);
-    final srcH = math.max(1, y1 - y0);
-    final (outW, outH) = BubbleRoiAnalyzer.computeInpaintWorkDims(
-      srcW,
-      srcH,
-      maxDim: maxOcrCropDim,
-      maxPixels: maxOcrCropPixels,
+    return _cropGrayscaleWithBounds(
+      bubbleId: bubbleId,
+      rgba: rgba,
+      imgWidth: imgWidth,
+      bounds: (x0: x0, y0: y0, x1: x1, y1: y1),
+      orientation: orientation,
     );
-    final gray = Uint8List(outW * outH);
-    if (outW == srcW && outH == srcH) {
-      for (var y = 0; y < outH; y++) {
-        final sy = y0 + y;
-        final dstRow = y * outW;
-        for (var x = 0; x < outW; x++) {
-          final sx = x0 + x;
-          final idx = (sy * imgWidth + sx) * 4;
-          final r = rgba[idx];
-          final g = rgba[idx + 1];
-          final b = rgba[idx + 2];
-          gray[dstRow + x] = ((r * 77 + g * 150 + b * 29) >> 8).clamp(0, 255);
-        }
-      }
-    } else {
-      for (var y = 0; y < outH; y++) {
-        final sy = (y0 + ((y + 0.5) * srcH / outH).floor()).clamp(y0, y1 - 1);
-        final dstRow = y * outW;
-        for (var x = 0; x < outW; x++) {
-          final sx = (x0 + ((x + 0.5) * srcW / outW).floor()).clamp(x0, x1 - 1);
-          final idx = (sy * imgWidth + sx) * 4;
-          final r = rgba[idx];
-          final g = rgba[idx + 1];
-          final b = rgba[idx + 2];
-          gray[dstRow + x] = ((r * 77 + g * 150 + b * 29) >> 8).clamp(0, 255);
-        }
-      }
-    }
-    return OcrCrop(bubbleId, gray, outW, outH, orientation);
   }
 }

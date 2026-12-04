@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -13,10 +14,14 @@ import 'package:eros_fe/translate/layout/chamfer_field.dart';
 import 'package:eros_fe/translate/layout/contour_typesetter.dart';
 import 'package:eros_fe/translate/layout/layout_isolate.dart';
 import 'package:eros_fe/translate/layout/layout_models.dart';
+import 'package:eros_fe/translate/providers/google_provider.dart';
+import 'package:eros_fe/translate/providers/provider_registry.dart';
 import 'package:eros_fe/translate/scheduler/lane_pool.dart';
 import 'package:eros_fe/translate/scheduler/translate_scheduler.dart';
+import 'package:eros_fe/translate/service/reader_translate_controller_impl.dart';
 import 'package:eros_fe/translate/store/layer_repository.dart';
 import 'package:eros_fe/translate/store/patch_store.dart';
+import 'package:eros_fe/translate/store/secret_store.dart';
 import 'package:eros_fe/translate/translate.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -1237,7 +1242,7 @@ void main() {
         ),
       );
 
-      expect(committed.detectionGeneration, equals(2));
+      expect(committed.detectionGeneration, greaterThan(1));
       expect(
         committed.pins.containsKey('b1'),
         isFalse,
@@ -1319,9 +1324,9 @@ void main() {
           updatedAt: DateTime.utc(2026, 12, 4),
         ),
       );
-      expect(gen1.detectionGeneration, equals(1));
+      expect(gen1.detectionGeneration, greaterThan(0));
 
-      // Re-detect advances generation to 2 with completely different b0.
+      // Re-detect advances generation strictly monotonically with completely different b0.
       final gen2 = await repo.commitDetectedLayer(
         gen1.copyWith(
           bubbles: const [
@@ -1337,7 +1342,7 @@ void main() {
           ],
         ),
       );
-      expect(gen2.detectionGeneration, equals(2));
+      expect(gen2.detectionGeneration, greaterThan(gen1.detectionGeneration));
 
       // Stale gen-1 network translation arrives late -> must be discarded!
       final staleUpsert = await repo.upsertSourceVersion(
@@ -1349,12 +1354,12 @@ void main() {
           createdAt: DateTime.utc(2026, 12, 4),
           ocrRevisions: const {'b0': 0},
         ),
-        expectedDetectionGeneration: 1,
+        expectedDetectionGeneration: gen1.detectionGeneration,
       );
       expect(staleUpsert, isNull);
 
       // Stale gen-1 render save arrives late -> must be discarded!
-      await repo.saveLayer(
+      final committedStaleSave = await repo.saveLayer(
         gen1.copyWith(
           bubbles: const [
             TranslationBubble(
@@ -1370,11 +1375,12 @@ void main() {
             ),
           ],
         ),
-        expectedDetectionGeneration: 1,
+        expectedDetectionGeneration: gen1.detectionGeneration,
       );
+      expect(committedStaleSave, isFalse);
 
       final latest = (await repo.getLayer('gen-race-img'))!;
-      expect(latest.detectionGeneration, equals(2));
+      expect(latest.detectionGeneration, equals(gen2.detectionGeneration));
       expect(latest.results, isEmpty);
       expect(latest.bubbles.single.sourceText, equals('新B0框外字'));
       expect(latest.bubbles.single.patchFile, isNull);
@@ -1897,4 +1903,920 @@ void main() {
       );
     });
   });
+
+  group('11. Codex R2 review fixes (all 6 groups)', () {
+    test('R2 #1a: post-clear stale saveLayer/OCR/pin/version rejected and rebuilt generation never reused', () async {
+      final repo = InMemoryLayerRepository();
+      final gen1 = await repo.commitDetectedLayer(
+        TranslationLayer(
+          imageKey: 'r2-clear-img',
+          gid: '250',
+          ser: 1,
+          imageWidth: 800,
+          imageHeight: 1200,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: Rect.fromLTRB(0.1, 0.1, 0.3, 0.3),
+              orientation: TextOrientation.vertical,
+              sourceText: '原文1',
+            ),
+          ],
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+
+      // Clear cache completely.
+      await repo.deleteGallery('250');
+      expect(await repo.getLayer('r2-clear-img'), isNull);
+
+      // Stale guarded writes targeting cleared gen1 must all be rejected and
+      // MUST NOT re-insert the deleted layer.
+      expect(
+        await repo.saveLayer(
+          gen1,
+          expectedDetectionGeneration: gen1.detectionGeneration,
+        ),
+        isFalse,
+      );
+      expect(await repo.getLayer('r2-clear-img'), isNull);
+      expect(
+        await repo.updateBubbleOcr(
+          'r2-clear-img',
+          bubbleId: 'b0',
+          sourceText: '过期OCR',
+          expectedDetectionGeneration: gen1.detectionGeneration,
+        ),
+        isNull,
+      );
+      expect(
+        await repo.pinBubble(
+          'r2-clear-img',
+          const BubblePin(bubbleId: 'b0', editedText: '过期手改'),
+          expectedDetectionGeneration: gen1.detectionGeneration,
+        ),
+        isNull,
+      );
+      expect(
+        await repo.unpinBubble(
+          'r2-clear-img',
+          'b0',
+          expectedDetectionGeneration: gen1.detectionGeneration,
+        ),
+        isNull,
+      );
+      expect(
+        await repo.selectSourceVersion(
+          'r2-clear-img',
+          resultKey: 'google:v1:-:zh-Hans',
+          version: 0,
+          expectedDetectionGeneration: gen1.detectionGeneration,
+        ),
+        isNull,
+      );
+
+      // Immediate rebuild after cache clear must allocate a strictly newer
+      // generation that never collides with in-flight gen1 tasks.
+      final rebuilt = await repo.commitDetectedLayer(
+        gen1.copyWith(
+          detectionGeneration: 0,
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: Rect.fromLTRB(0.5, 0.5, 0.7, 0.7),
+              orientation: TextOrientation.vertical,
+              sourceText: '重建后原文',
+            ),
+          ],
+        ),
+      );
+      expect(
+        rebuilt.detectionGeneration,
+        greaterThan(gen1.detectionGeneration),
+      );
+      // Any late gen1 write arriving AFTER immediate rebuild is still rejected.
+      expect(
+        await repo.updateBubbleOcr(
+          'r2-clear-img',
+          bubbleId: 'b0',
+          sourceText: '过期OCR撞上重建',
+          expectedDetectionGeneration: gen1.detectionGeneration,
+        ),
+        isNull,
+      );
+      expect(
+        (await repo.getLayer('r2-clear-img'))!.bubbles.single.sourceText,
+        equals('重建后原文'),
+      );
+    });
+
+    test('R2 #1b: stale single-bubble source switch aborts via TranslateCancelled and never pins new bubble', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r2_pin_race_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore(tempDir.path);
+      final gen1 = await repo.commitDetectedLayer(
+        TranslationLayer(
+          imageKey: 'r2-switch-img',
+          gid: '250',
+          ser: 1,
+          imageWidth: 320,
+          imageHeight: 420,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: Rect.fromLTRB(0.1, 0.1, 0.3, 0.3),
+              orientation: TextOrientation.vertical,
+              sourceText: '旧句',
+            ),
+          ],
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+
+      final gate = Completer<void>();
+      final registry = ProviderRegistry(
+        nativeBridge: _StubNativeTranslateBridge(),
+        secretStore: InMemorySecretStore(),
+        googleProvider: GoogleProvider(
+          translateFn: (text, {required from, required to}) async {
+            await gate.future;
+            return '旧句谷歌译文';
+          },
+        ),
+        isWindowsOverride: false,
+      );
+      final lanes = TranslateLanePool();
+      addTearDown(lanes.dispose);
+      final scheduler = TranslateScheduler(
+        lanes: lanes,
+        detector: _StaticDetector(const []),
+        ocr: _StaticOcr(const {}),
+        repository: repo,
+        patchStore: patchStore,
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+      final settings = ValueNotifier<ImageTranslateSettings>(
+        const ImageTranslateSettings(
+          sourceOrder: ['system', 'google'],
+          targetLang: 'zh-Hans',
+        ),
+      );
+      addTearDown(settings.dispose);
+      final modelState = ValueNotifier<ModelDownloadState>(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelState.dispose);
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: '250',
+          galleryLanguage: 'japanese',
+          images: _SinglePageImageSource('r2-switch-img', Uint8List(0)),
+        ),
+        settingsListenable: settings,
+        updateSettings: (updater) async {
+          settings.value = updater(settings.value);
+        },
+        modelStateListenable: modelState,
+        registry: registry,
+        scheduler: scheduler,
+        repository: repo,
+        patchStore: patchStore,
+        deviceCondition: _StubDeviceConditionProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+      );
+      addTearDown(controller.dispose);
+
+      // Start single-bubble source switch to `google` while on gen1.
+      final switchFuture = controller.retranslateBubble(
+        1,
+        'b0',
+        sourceId: 'google',
+      );
+      // Wait briefly so network provider is in flight.
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // Concurrent re-detection commits gen2 with a brand-new b0.
+      final gen2 = await repo.commitDetectedLayer(
+        gen1.copyWith(
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: Rect.fromLTRB(0.6, 0.6, 0.9, 0.9),
+              orientation: TextOrientation.vertical,
+              sourceText: '全新气泡',
+            ),
+          ],
+        ),
+      );
+
+      // Release the stale google translation.
+      gate.complete();
+      await switchFuture;
+
+      final persisted = (await repo.getLayer('r2-switch-img'))!;
+      expect(persisted.detectionGeneration, equals(gen2.detectionGeneration));
+      expect(
+        persisted.pins,
+        isEmpty,
+        reason:
+            'Stale single-bubble source switch must NEVER pin new gen2 bubble',
+      );
+      expect(
+        persisted.results,
+        isEmpty,
+        reason: 'Stale google result must be rejected via TranslateCancelled',
+      );
+      expect(
+        controller.page(1).value.bubbles,
+        isEmpty,
+        reason: 'Stale single-bubble switch must NOT publish old UI',
+      );
+      expect(
+        controller.snapshot.value.notice,
+        isNull,
+        reason: 'TranslateCancelled abort must not surface an error notice',
+      );
+    });
+
+    test('R2 #2: stale render never deletes newer g2 patch & corrupt PNG is auto-deleted and self-healed', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r2_patch_race_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore(tempDir.path);
+      final sample = _drawColoredBubble(
+        bg: img.ColorRgba8(255, 255, 255, 255),
+        ink: img.ColorRgba8(24, 24, 24, 255),
+      );
+      final pngBytes = Uint8List.fromList(img.encodePng(sample.image));
+
+      final gen1 = await repo.commitDetectedLayer(
+        TranslationLayer(
+          imageKey: 'r2-patch-img',
+          gid: '250',
+          ser: 1,
+          imageWidth: sample.image.width,
+          imageHeight: sample.image.height,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          bubbles: [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: sample.textBox,
+              bubbleBox: sample.bubbleBox,
+              orientation: TextOrientation.vertical,
+              sourceText: 'テスト',
+            ),
+          ],
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+      final gen1Translated = (await repo.upsertSourceVersion(
+        'r2-patch-img',
+        resultKey: 'google:v1:-:zh-Hans',
+        sourceId: 'google',
+        version: TranslationVersion(
+          texts: const {'b0': '旧代次译文'},
+          createdAt: DateTime.utc(2026, 12, 5),
+          ocrRevisions: const {'b0': 0},
+        ),
+        expectedDetectionGeneration: gen1.detectionGeneration,
+      ))!;
+
+      // Newer gen2 commits and writes its g2 patch BEFORE stale gen1 render runs.
+      final gen2 = await repo.commitDetectedLayer(gen1Translated);
+      final g2Patch = await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'r2-patch-img',
+        bubbleId: 'b0',
+        pngBytes: pngBytes,
+        detectionGeneration: gen2.detectionGeneration,
+      );
+      expect(await patchStore.patchExistsOnDisk(g2Patch), isTrue);
+
+      // Even a direct stale cleanup call with keepGeneration == gen1 MUST NOT
+      // delete newer g2 patches!
+      await patchStore.deleteStalePatchesForImage(
+        gid: '250',
+        imageKey: 'r2-patch-img',
+        keepGeneration: gen1.detectionGeneration,
+      );
+      expect(await patchStore.patchExistsOnDisk(g2Patch), isTrue);
+
+      // Stale gen1 render runs late -> saveLayer rejected -> committed == false
+      // and g2 patch stays intact on disk!
+      final lanes = TranslateLanePool();
+      addTearDown(lanes.dispose);
+      final scheduler = TranslateScheduler(
+        lanes: lanes,
+        detector: _StaticDetector(const []),
+        ocr: _StaticOcr(const {}),
+        repository: repo,
+        patchStore: patchStore,
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+      final staleRender = await scheduler.renderLayer(
+        layer: gen1Translated,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: const ImageTranslateSettings(),
+        priority: 0,
+        tag: 'stale-render',
+        imageBytes: pngBytes,
+      );
+      expect(staleRender.committed, isFalse);
+      expect(staleRender.renders, isEmpty);
+      expect(
+        await patchStore.patchExistsOnDisk(g2Patch),
+        isTrue,
+        reason: 'Rejected stale render must NEVER delete newer g2 patch',
+      );
+
+      // Corrupt non-empty PNG on disk -> PatchImageLruCache deletes it and returns null.
+      final corruptFile = await patchStore.savePatch(
+        gid: '250',
+        imageKey: 'r2-corrupt-img',
+        bubbleId: 'b0',
+        pngBytes: Uint8List.fromList([0x00, 0xFF, 0x13, 0x37, 0xDE, 0xAD]),
+        detectionGeneration: gen2.detectionGeneration,
+      );
+      expect(await patchStore.patchExistsOnDisk(corruptFile), isTrue);
+      final cache = PatchImageLruCache(
+        store: patchStore,
+        decoder: (_) async => throw StateError('Corrupt PNG bytes'),
+      );
+      addTearDown(cache.dispose);
+      final decoded = await cache.getOrLoad(1, corruptFile);
+      expect(decoded, isNull);
+      expect(
+        await patchStore.patchExistsOnDisk(corruptFile),
+        isFalse,
+        reason:
+            'Corrupt PNG must be deleted from disk so next render self-heals',
+      );
+    });
+
+    test('R2 #3: ambiguous/split manual editedText is preserved in unmatchedEdits & revoked pin never resurrects', () async {
+      final repo = InMemoryLayerRepository();
+      const boxOld = Rect.fromLTRB(0.10, 0.10, 0.30, 0.30);
+      const boxRevoked = Rect.fromLTRB(0.55, 0.55, 0.75, 0.75);
+      final gen1 = await repo.commitDetectedLayer(
+        TranslationLayer(
+          imageKey: 'r2-unmatched-img',
+          gid: '250',
+          ser: 1,
+          imageWidth: 800,
+          imageHeight: 1200,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          bubbles: const [
+            TranslationBubble(
+              id: 'old_tie',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: boxOld,
+              orientation: TextOrientation.vertical,
+              sourceText: 'A',
+            ),
+            TranslationBubble(
+              id: 'old_revoked',
+              order: 1,
+              kind: BubbleKind.dialogue,
+              textBox: boxRevoked,
+              orientation: TextOrientation.vertical,
+              sourceText: 'B',
+            ),
+          ],
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+      await repo.pinBubble(
+        'r2-unmatched-img',
+        const BubblePin(bubbleId: 'old_tie', editedText: '珍贵的歧义手改'),
+        expectedDetectionGeneration: gen1.detectionGeneration,
+      );
+      await repo.pinBubble(
+        'r2-unmatched-img',
+        const BubblePin(bubbleId: 'old_revoked', editedText: '已撤销的手改'),
+        expectedDetectionGeneration: gen1.detectionGeneration,
+      );
+      // User revokes old_revoked before re-detection commits.
+      await repo.unpinBubble(
+        'r2-unmatched-img',
+        'old_revoked',
+        expectedDetectionGeneration: gen1.detectionGeneration,
+      );
+
+      // Re-detection produces two identical tied boxes for old_tie (ambiguous)
+      // and drops old_revoked's box.
+      final gen2 = await repo.commitDetectedLayer(
+        gen1.copyWith(
+          bubbles: const [
+            TranslationBubble(
+              id: 'new_0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: boxOld,
+              orientation: TextOrientation.vertical,
+              sourceText: 'A1',
+            ),
+            TranslationBubble(
+              id: 'new_1',
+              order: 1,
+              kind: BubbleKind.dialogue,
+              textBox: boxOld,
+              orientation: TextOrientation.vertical,
+              sourceText: 'A2',
+            ),
+          ],
+        ),
+      );
+
+      expect(gen2.pins, isEmpty, reason: 'Tied IoU must not misassign pin');
+      expect(gen2.unmatchedEdits, hasLength(1));
+      expect(gen2.unmatchedEdits.single.oldBubbleId, equals('old_tie'));
+      expect(gen2.unmatchedEdits.single.editedText, equals('珍贵的歧义手改'));
+      expect(gen2.unmatchedEdits.single.textBox, equals(boxOld));
+
+      // JSON round-trip preserves unmatchedEdits, while legacy JSON defaults to [].
+      final roundTrip = TranslationLayer.fromJson(gen2.toJson());
+      expect(roundTrip.unmatchedEdits, equals(gen2.unmatchedEdits));
+      final legacyJson = Map<String, Object?>.from(gen2.toJson())
+        ..remove('unmatchedEdits');
+      expect(TranslationLayer.fromJson(legacyJson).unmatchedEdits, isEmpty);
+    });
+
+    test('R2 #4: editing bubble B keeps bubble A exact cached cold-contour glyphs & re-typesets B with real pixels', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r2_per_bubble_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore(tempDir.path);
+      // Construct a 2-bubble page (left bubble A, right bubble B).
+      final page = img.Image(width: 640, height: 420, numChannels: 4);
+      img.fill(page, color: img.ColorRgba8(230, 230, 230, 255));
+      final white = img.ColorRgba8(255, 255, 255, 255);
+      final ink = img.ColorRgba8(22, 22, 22, 255);
+      // Bubble A on left, Bubble B on right.
+      for (final cx in [160.0, 480.0]) {
+        for (var y = 0; y < 420; y++) {
+          for (var x = 0; x < 640; x++) {
+            final dx = (x - cx) / 110.0;
+            final dy = (y - 210.0) / 150.0;
+            final d2 = dx * dx + dy * dy;
+            if (d2 <= 0.94) {
+              page.setPixel(x, y, white);
+            } else if (d2 <= 1.0) {
+              page.setPixel(x, y, ink);
+            }
+          }
+        }
+        for (var r = 0; r < 4; r++) {
+          _drawCrossGlyph(page, (cx - 10).round(), 120 + r * 44, 18, ink);
+        }
+      }
+      final pngBytes = Uint8List.fromList(img.encodePng(page));
+      const boxA = Rect.fromLTRB(0.16, 0.24, 0.34, 0.76);
+      const bubbleA = Rect.fromLTRB(0.08, 0.14, 0.42, 0.86);
+      const boxB = Rect.fromLTRB(0.66, 0.24, 0.84, 0.76);
+      const bubbleB = Rect.fromLTRB(0.58, 0.14, 0.92, 0.86);
+
+      final gen1 = await repo.commitDetectedLayer(
+        TranslationLayer(
+          imageKey: 'r2-edit-b-img',
+          gid: '250',
+          ser: 1,
+          imageWidth: 640,
+          imageHeight: 420,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: boxA,
+              bubbleBox: bubbleA,
+              orientation: TextOrientation.vertical,
+              sourceText: '原文A',
+            ),
+            TranslationBubble(
+              id: 'b1',
+              order: 1,
+              kind: BubbleKind.dialogue,
+              textBox: boxB,
+              bubbleBox: bubbleB,
+              orientation: TextOrientation.vertical,
+              sourceText: '原文B',
+            ),
+          ],
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+      final translated = (await repo.upsertSourceVersion(
+        'r2-edit-b-img',
+        resultKey: 'google:v1:-:zh-Hans',
+        sourceId: 'google',
+        version: TranslationVersion(
+          texts: const {'b0': '气泡甲的完整译文', 'b1': '气泡乙旧译文'},
+          createdAt: DateTime.utc(2026, 12, 5),
+          ocrRevisions: const {'b0': 0, 'b1': 0},
+        ),
+        expectedDetectionGeneration: gen1.detectionGeneration,
+      ))!;
+
+      final lanes = TranslateLanePool();
+      addTearDown(lanes.dispose);
+      final scheduler = TranslateScheduler(
+        lanes: lanes,
+        detector: _StaticDetector(const []),
+        ocr: _StaticOcr(const {}),
+        repository: repo,
+        patchStore: patchStore,
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+      const settings = ImageTranslateSettings(
+        fontSize: FontSizePolicy.perBubble,
+      );
+
+      // Cold render caches exact contour layouts for both A and B.
+      final cold = await scheduler.renderLayer(
+        layer: translated,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: settings,
+        priority: 0,
+        tag: 'cold',
+        imageBytes: pngBytes,
+      );
+      expect(cold.committed, isTrue);
+      final coldA = cold.renders.firstWhere((r) => r.bubbleId == 'b0');
+      final coldPatchB = cold.layer.bubbles
+          .firstWhere((b) => b.id == 'b1')
+          .patchFile;
+
+      // Edit ONLY bubble B via pinBubble.
+      final afterEdit = (await repo.pinBubble(
+        'r2-edit-b-img',
+        const BubblePin(bubbleId: 'b1', editedText: '用户精修后的长译文内容'),
+        expectedDetectionGeneration: gen1.detectionGeneration,
+      ))!;
+
+      var loadBytesCalls = 0;
+      final warmAfterEdit = await scheduler.renderLayer(
+        layer: afterEdit,
+        resultKey: 'google:v1:-:zh-Hans',
+        settings: settings,
+        priority: 0,
+        tag: 'warm-edit-b',
+        loadBytesIfNeeded: () async {
+          loadBytesCalls++;
+          return pngBytes;
+        },
+      );
+      expect(warmAfterEdit.committed, isTrue);
+      expect(
+        loadBytesCalls,
+        equals(1),
+        reason: 'Cache-missed bubble B should receive real source pixels for contour layout',
+      );
+
+      final warmA = warmAfterEdit.renders.firstWhere((r) => r.bubbleId == 'b0');
+      final warmB = warmAfterEdit.renders.firstWhere((r) => r.bubbleId == 'b1');
+      expect(warmA.glyphs.length, equals(coldA.glyphs.length));
+      for (var i = 0; i < coldA.glyphs.length; i++) {
+        expect(warmA.glyphs[i].char, equals(coldA.glyphs[i].char));
+        expect(warmA.glyphs[i].center, equals(coldA.glyphs[i].center));
+        expect(warmA.glyphs[i].fontSize, equals(coldA.glyphs[i].fontSize));
+      }
+      expect(warmB.text, equals('用户精修后的长译文内容'));
+      expect(warmB.patchFile, equals(coldPatchB));
+    });
+
+    test('R2 #5: rerecognizeSingleBubble preserves sourceText, isLikelySfx & ocrRevision when OCR returns empty', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r2_empty_ocr_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final repo = InMemoryLayerRepository();
+      final sample = _drawColoredBubble(
+        bg: img.ColorRgba8(255, 255, 255, 255),
+        ink: img.ColorRgba8(20, 20, 20, 255),
+      );
+      final pngBytes = Uint8List.fromList(img.encodePng(sample.image));
+      final gen1 = await repo.commitDetectedLayer(
+        TranslationLayer(
+          imageKey: 'r2-empty-ocr-img',
+          gid: '250',
+          ser: 1,
+          imageWidth: sample.image.width,
+          imageHeight: sample.image.height,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          bubbles: [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.narration,
+              textBox: sample.textBox,
+              orientation: TextOrientation.vertical,
+              sourceText: 'バタバタ',
+              ocrRevision: 3,
+              isFreeText: true,
+              isLikelySfx: true,
+            ),
+          ],
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+
+      final lanes = TranslateLanePool();
+      addTearDown(lanes.dispose);
+      final scheduler = TranslateScheduler(
+        lanes: lanes,
+        detector: _StaticDetector(const []),
+        ocr: _StaticOcr(const {'b0': '   '}),
+        repository: repo,
+        patchStore: PatchStore(tempDir.path),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final res = await scheduler.rerecognizeSingleBubble(
+        layer: gen1,
+        bubbleId: 'b0',
+        imageRef: TranslateImageRef(
+          ser: 1,
+          imageKey: 'r2-empty-ocr-img',
+          loadBytes: () async => pngBytes,
+        ),
+        tag: 'reocr-empty',
+      );
+      expect(res, isNotNull);
+      final persisted = (await repo.getLayer('r2-empty-ocr-img'))!;
+      final b0 = persisted.bubbles.single;
+      expect(b0.sourceText, equals('バタバタ'));
+      expect(b0.isLikelySfx, isTrue);
+      expect(b0.ocrRevision, equals(3));
+    });
+
+    testWidgets(
+      'R2 #6: unrounded PictureCacheKey, chunked OCR crops, and non-overlapping dense fallback grid',
+      (tester) async {
+        // 6a. Exact unrounded Size in _PictureCacheKey (100.001 != 100.004).
+        final host = FakeImageTranslateHost();
+        final controller = FakeReaderTranslateController();
+        final bridge = ReaderTranslateBridge(
+          host: host,
+          controller: controller,
+        );
+        addTearDown(bridge.dispose);
+        const bubble = BubbleRender(
+          bubbleId: 'b0',
+          order: 0,
+          textBox: Rect.fromLTRB(0.1, 0.1, 0.3, 0.3),
+          text: '测试',
+          sourceText: 'テスト',
+          glyphs: [
+            GlyphPlacement('测', Offset(0.2, 0.15), 0.02),
+            GlyphPlacement('试', Offset(0.2, 0.25), 0.02),
+          ],
+          inkArgb: 0xFF1A1A1A,
+          resultKey: 'google:v1:-:zh-Hans',
+          version: 0,
+          versionCount: 1,
+        );
+        var records = 0;
+        ui.Picture makePic() {
+          records++;
+          final rec = ui.PictureRecorder();
+          Canvas(rec).drawRect(const Rect.fromLTWH(0, 0, 10, 10), Paint());
+          return rec.endRecording();
+        }
+
+        bridge.getOrRecordGlyphPicture(
+          ser: 1,
+          bubble: bubble,
+          destSize: const Size(100.001, 200.0),
+          fontFamily: 'hei',
+          record: makePic,
+        );
+        bridge.getOrRecordGlyphPicture(
+          ser: 1,
+          bubble: bubble,
+          destSize: const Size(100.004, 200.0),
+          fontFamily: 'hei',
+          record: makePic,
+        );
+        expect(
+          records,
+          equals(2),
+          reason: 'Unrounded destSize must not collide on 2-decimal rounding',
+        );
+      },
+    );
+
+    test('R2 #6b: chunked OCR crops bound peak memory & ultra-dense fallback grid avoids glyph overlap', () async {
+      // Chunked OCR crops (<= 4 crops per recognize call on 9-bubble page).
+      final tempDir = await Directory.systemTemp.createTemp('r2_chunk_ocr_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final blank = img.Image(width: 400, height: 400, numChannels: 4);
+      img.fill(blank, color: img.ColorRgba8(255, 255, 255, 255));
+      final blankPng = Uint8List.fromList(img.encodePng(blank));
+      final batchSizes = <int>[];
+      final boxes = <DetectedBox>[
+        for (var i = 0; i < 9; i++)
+          DetectedBox(
+            Rect.fromLTWH(
+              0.05 + (i % 3) * 0.30,
+              0.05 + (i ~/ 3) * 0.30,
+              0.20,
+              0.20,
+            ),
+            DetectedClass.textBubble,
+            0.95,
+          ),
+      ];
+      final lanes = TranslateLanePool();
+      addTearDown(lanes.dispose);
+      final scheduler = TranslateScheduler(
+        lanes: lanes,
+        detector: _StaticDetector(boxes),
+        ocr: _BatchRecordingOcr(batchSizes),
+        repository: InMemoryLayerRepository(),
+        patchStore: PatchStore(tempDir.path),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+      await scheduler.ensureDetectedLayer(
+        gid: '250',
+        imageRef: TranslateImageRef(
+          ser: 1,
+          imageKey: 'r2-chunk-img',
+          loadBytes: () async => blankPng,
+        ),
+        sourceLang: 'ja',
+        priority: 0,
+        tag: 'chunk-ocr',
+      );
+      expect(batchSizes, equals([4, 4, 1]));
+
+      // Ultra-dense fallback grid (400 chars in a 0.04x0.05 box -> cell pitch
+      // ~0.0022 < 0.0035) must follow cell pitch instead of clamping upward to
+      // 0.0035 so adjacent glyphs never overlap.
+      const analyzer = BubbleRoiAnalyzer();
+      const typesetter = ContourTypesetter();
+      const tinyBox = Rect.fromLTRB(0.10, 0.10, 0.14, 0.15);
+      final tinyField = analyzer.buildSyntheticContour(
+        textBox: tinyBox,
+        bubbleBox: tinyBox,
+        imageWidth: 1000,
+        imageHeight: 1000,
+      );
+      final denseText = '密' * 400;
+      final denseRes = typesetter.typeset(
+        text: denseText,
+        textBox: tinyBox,
+        bubbleBox: tinyBox,
+        field: tinyField,
+        orientation: TextOrientation.vertical,
+        imageWidth: 1000,
+        imageHeight: 1000,
+      );
+      expect(denseRes.glyphs.length, equals(400));
+      expect(denseRes.overflowFallback, isTrue);
+      expect(
+        denseRes.usedFontSize,
+        lessThan(0.0035),
+        reason: 'Ultra-dense fallback grid must follow cell pitch instead of clamping upward to 0.0035',
+      );
+      // Adjacent glyphs in the same column must stay strictly non-overlapping.
+      final dy = (denseRes.glyphs[1].center.dy - denseRes.glyphs[0].center.dy)
+          .abs();
+      expect(
+        dy,
+        greaterThanOrEqualTo(denseRes.usedFontSize),
+        reason: 'Adjacent cells in fallback grid must stay non-overlapping',
+      );
+    });
+  });
+}
+
+class _StubNativeTranslateBridge implements NativeTranslateBridge {
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Future<TranslateAvailability> availability(String from, String to) async =>
+      const TranslateAvailability(TranslateAvailabilityStatus.ready);
+
+  @override
+  Future<bool> requestLanguagePack(String from, String to) async => true;
+
+  @override
+  Future<List<String>> translateBatch(
+    String from,
+    String to,
+    List<String> texts,
+  ) async => [for (final t in texts) '系统:$t'];
+
+  @override
+  Future<void> deleteLanguagePack(String from, String to) async {}
+}
+
+class _StubDeviceConditionProbe implements DeviceConditionProbe {
+  @override
+  DeviceCondition get current =>
+      const DeviceCondition(DeviceThermal.nominal, false, true, false);
+
+  @override
+  Stream<DeviceCondition> get changes => const Stream.empty();
+
+  @override
+  Future<void> excludeFromBackup(String path) async {}
+}
+
+class _SinglePageImageSource implements ReaderImageSource {
+  _SinglePageImageSource(this.imageKey, this.bytes);
+
+  final ImageKey imageKey;
+  final Uint8List bytes;
+
+  @override
+  int get fileCount => 1;
+
+  @override
+  List<int> groupOf(int ser) => [ser];
+
+  @override
+  Future<TranslateImageRef?> resolve(int ser, {CancelToken? cancel}) async =>
+      TranslateImageRef(
+        ser: ser,
+        imageKey: imageKey,
+        loadBytes: () async => bytes,
+      );
+}
+
+class _BatchRecordingOcr implements MangaOcrEngine {
+  _BatchRecordingOcr(this.batchSizes);
+
+  final List<int> batchSizes;
+
+  @override
+  String get id => 'batch-recording-ocr';
+
+  @override
+  bool get loaded => true;
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  Future<void> unload() async {}
+
+  @override
+  Stream<OcrLine> recognize(List<OcrCrop> crops, {CancelToken? cancel}) async* {
+    batchSizes.add(crops.length);
+    for (final crop in crops) {
+      yield OcrLine(crop.bubbleId, '原文${crop.bubbleId}', 0.95);
+    }
+  }
 }

@@ -25,6 +25,8 @@ class BubbleLayoutInput {
     this.cachedSourceColPitchNorm,
     this.cachedStrokeRatioQ,
     this.cachedSourceColumnCount,
+    this.skipLayout = false,
+    this.needsPatch = true,
   });
 
   factory BubbleLayoutInput.fromMap(Map<String, Object?> map) =>
@@ -60,6 +62,8 @@ class BubbleLayoutInput {
             ?.toDouble(),
         cachedStrokeRatioQ: (map['cachedStrokeRatioQ'] as num?)?.toDouble(),
         cachedSourceColumnCount: map['cachedSourceColumnCount'] as int?,
+        skipLayout: map['skipLayout'] as bool? ?? false,
+        needsPatch: map['needsPatch'] as bool? ?? true,
       );
 
   final String bubbleId;
@@ -79,6 +83,16 @@ class BubbleLayoutInput {
   final double? cachedSourceColPitchNorm;
   final double? cachedStrokeRatioQ;
   final int? cachedSourceColumnCount;
+
+  /// When true, this bubble participates in twin-bubble boundary clipping and
+  /// page-level font-size calibration using its cached metrics, but skips
+  /// contour extraction & typesetting because its `CachedBubbleLayout` is
+  /// already valid.
+  final bool skipLayout;
+
+  /// Whether PNG erasure patch synthesis should run for this bubble when
+  /// `PageLayoutInput.generatePatches` is enabled.
+  final bool needsPatch;
 
   Map<String, Object?> toMap() => {
     'bubbleId': bubbleId,
@@ -109,6 +123,8 @@ class BubbleLayoutInput {
     if (cachedStrokeRatioQ != null) 'cachedStrokeRatioQ': cachedStrokeRatioQ,
     if (cachedSourceColumnCount != null)
       'cachedSourceColumnCount': cachedSourceColumnCount,
+    if (skipLayout) 'skipLayout': skipLayout,
+    if (!needsPatch) 'needsPatch': needsPatch,
   };
 }
 
@@ -158,6 +174,8 @@ class BubbleLayoutOutput {
     this.overflowFallback = false,
     this.falsePositive = false,
     this.hasAnalyzedInk = true,
+    this.unifiedFontSizeNorm,
+    this.skippedLayout = false,
   });
 
   factory BubbleLayoutOutput.fromMap(
@@ -195,6 +213,8 @@ class BubbleLayoutOutput {
       overflowFallback: map['overflowFallback'] as bool? ?? false,
       falsePositive: map['falsePositive'] as bool? ?? false,
       hasAnalyzedInk: map['hasAnalyzedInk'] as bool? ?? true,
+      unifiedFontSizeNorm: (map['unifiedFontSizeNorm'] as num?)?.toDouble(),
+      skippedLayout: map['skippedLayout'] as bool? ?? false,
     );
   }
 
@@ -218,6 +238,12 @@ class BubbleLayoutOutput {
   /// `true` when [inkArgb] & typography metrics were sampled from real source
   /// pixels; `false` when computed on a synthetic contour without image pixels.
   final bool hasAnalyzedInk;
+
+  /// Unified page font size when `FontSizePolicy.unifyPage` was active.
+  final double? unifiedFontSizeNorm;
+
+  /// `true` when this bubble reused its cached layout and skipped contour/typeset.
+  final bool skippedLayout;
 
   Map<String, Object?> toMetaMap() => {
     'bubbleId': bubbleId,
@@ -253,6 +279,8 @@ class BubbleLayoutOutput {
     'overflowFallback': overflowFallback,
     'falsePositive': falsePositive,
     'hasAnalyzedInk': hasAnalyzedInk,
+    if (unifiedFontSizeNorm != null) 'unifiedFontSizeNorm': unifiedFontSizeNorm,
+    if (skippedLayout) 'skippedLayout': skippedLayout,
   };
 
   static GlyphPlacement _glyphFromList(List<Object?> raw) => GlyphPlacement(

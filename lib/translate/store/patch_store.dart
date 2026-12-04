@@ -71,8 +71,23 @@ class PatchStore {
     }
   }
 
-  /// Removes stale patches belonging to [imageKey] under [gid] whose filename
-  /// does not match [keepGeneration] (best-effort cleanup after re-detection).
+  static final RegExp _generationFilePattern = RegExp(r'_g(\d+)_v\d+\.png$');
+
+  /// Extracts the numeric detection generation from a patch filename (e.g.
+  /// `img_b0_g42_v3.png` -> `42`), or returns `null` for legacy unversioned
+  /// filenames without `_g<N>`.
+  static int? parseGenerationFromFileName(String fileName) {
+    final m = _generationFilePattern.firstMatch(fileName);
+    if (m == null) {
+      return null;
+    }
+    return int.tryParse(m.group(1)!);
+  }
+
+  /// Removes stale patches belonging to [imageKey] under [gid] whose generation
+  /// is strictly older than [keepGeneration] (`fileGen < keepGeneration`), or
+  /// legacy unversioned `.png` files when `keepGeneration > 0`. Never deletes
+  /// patches with `fileGen >= keepGeneration` or in-flight `.tmp` files.
   Future<void> deleteStalePatchesForImage({
     required String gid,
     required String imageKey,
@@ -83,14 +98,20 @@ class PatchStore {
       return;
     }
     final prefix = '${_sanitize(imageKey)}_';
-    final keepSuffix = generationSuffix(keepGeneration);
     try {
       await for (final entity in dir.list(followLinks: false)) {
         if (entity is! File) {
           continue;
         }
         final name = p.basename(entity.path);
-        if (name.startsWith(prefix) && !name.endsWith(keepSuffix)) {
+        if (!name.startsWith(prefix) || !name.endsWith('.png')) {
+          continue;
+        }
+        final fileGen = parseGenerationFromFileName(name);
+        final shouldDelete = fileGen != null
+            ? fileGen < keepGeneration
+            : keepGeneration > 0;
+        if (shouldDelete) {
           try {
             await entity.delete();
           } catch (_) {}
@@ -99,6 +120,19 @@ class PatchStore {
     } catch (_) {
       // Directory may have been concurrently removed by cache clear / teardown.
     }
+  }
+
+  /// Best-effort deletion of a single corrupt/stale patch file on disk.
+  Future<void> deletePatchFile(String patchFile) async {
+    if (patchFile.isEmpty) {
+      return;
+    }
+    try {
+      final file = File(resolvePath(patchFile));
+      if (file.existsSync()) {
+        await file.delete();
+      }
+    } catch (_) {}
   }
 
   String resolvePath(String patchFile) {
@@ -208,8 +242,20 @@ class PatchImageLruCache {
     if (_isStaleLoad(ser, patchFile, gen, keyGen)) {
       return null;
     }
-    final image = await _decoder(bytes);
+    ui.Image? image;
+    var decodeFailed = false;
+    try {
+      image = await _decoder(bytes);
+    } catch (_) {
+      decodeFailed = true;
+      image = null;
+    }
     if (image == null) {
+      // Non-empty file failed to decode (corrupt/truncated PNG): remove it
+      // from disk so the next render self-heals by regenerating the patch.
+      if (decodeFailed || bytes.isNotEmpty) {
+        await store.deletePatchFile(patchFile);
+      }
       invalidate(patchFile);
       return null;
     }
@@ -282,12 +328,16 @@ class PatchImageLruCache {
   }
 
   static Future<ui.Image?> _defaultDecode(Uint8List bytes) async {
-    final codec = await ui.instantiateImageCodec(bytes);
     try {
-      final frame = await codec.getNextFrame();
-      return frame.image;
-    } finally {
-      codec.dispose();
+      final codec = await ui.instantiateImageCodec(bytes);
+      try {
+        final frame = await codec.getNextFrame();
+        return frame.image;
+      } finally {
+        codec.dispose();
+      }
+    } catch (_) {
+      return null;
     }
   }
 }
