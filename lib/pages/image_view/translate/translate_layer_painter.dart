@@ -251,7 +251,6 @@ abstract final class TranslateLayerPainter {
           under: item.under,
           patch: item.patch,
           progress: item.progress,
-          fontFamily: fontFamily,
         );
       }
     }
@@ -281,6 +280,7 @@ abstract final class TranslateLayerPainter {
           canvas: canvas,
           destinationRect: destinationRect,
           bubble: item.bubble,
+          under: item.under,
           progress: item.progress,
           fontFamily: fontFamily,
           accentCool: item.accentCool,
@@ -375,7 +375,6 @@ abstract final class TranslateLayerPainter {
     required BubbleRender? under,
     required ui.Image? patch,
     required double progress,
-    required String? fontFamily,
   }) {
     final boxRect = _denormalize(bubble.textBox, destinationRect);
     final tightRect = boxRect.inflate(2);
@@ -387,8 +386,10 @@ abstract final class TranslateLayerPainter {
     final fp = _easeInOutCubic(((progress - 0.18) / 0.54).clamp(0.0, 1.0));
     final fy = ui.lerpDouble(tightRect.top, tightRect.bottom, fp)!;
 
-    // Below wipe frontier: tightly clipped soft-rounded blur + subtle veil
-    // inside `textBox` so animation never blurs across black bubble outlines.
+    // Below wipe frontier: tightly clipped soft-rounded patch/blur background.
+    // Note: when `under != null` (source switch), only the erasure patch is
+    // drawn in Pass 1; `under` glyphs + blur veil are drawn in Pass 2 so no
+    // adjacent bubble's Pass-1 patch can ever cover outgoing glyphs.
     if (fy < tightRect.bottom) {
       final belowRect = Rect.fromLTRB(
         tightRect.left,
@@ -401,7 +402,9 @@ abstract final class TranslateLayerPainter {
       canvas.clipRect(belowRect);
 
       final wipeProgram = TranslateShaders.wipeProgram;
-      if (under == null && wipeProgram != null && blurP > 0.01) {
+      if (under != null) {
+        _drawPatch(canvas, destinationRect, under, patch, opacity: 1.0);
+      } else if (wipeProgram != null && blurP > 0.01) {
         final shader = wipeProgram.fragmentShader()
           ..setFloat(0, destinationRect.width)
           ..setFloat(1, destinationRect.height)
@@ -423,31 +426,7 @@ abstract final class TranslateLayerPainter {
         );
         canvas.restore();
       } else {
-        if (under != null) {
-          _drawPatch(canvas, destinationRect, under, patch, opacity: 1.0);
-          final sigma = blurP * 3.2;
-          if (sigma > 0.2) {
-            canvas.saveLayer(
-              belowRect,
-              Paint()
-                ..imageFilter = ui.ImageFilter.blur(
-                  sigmaX: sigma,
-                  sigmaY: sigma,
-                ),
-            );
-          }
-          _paintGlyphs(
-            canvas,
-            destinationRect,
-            under,
-            fontFamily: fontFamily,
-            colorOverride: null,
-            opacity: 1.0,
-          );
-          if (sigma > 0.2) {
-            canvas.restore();
-          }
-        } else if (blurP > 0.01) {
+        if (blurP > 0.01) {
           final sigma = blurP * 3.8;
           canvas.saveLayer(
             belowRect,
@@ -466,8 +445,6 @@ abstract final class TranslateLayerPainter {
             Paint(),
           );
           canvas.restore();
-        }
-        if (blurP > 0.01) {
           final inkColor = Color(bubble.inkArgb);
           final isLightInk = inkColor.computeLuminance() > 0.5;
           final veilColor = isLightInk ? Colors.black : Colors.white;
@@ -503,13 +480,64 @@ abstract final class TranslateLayerPainter {
     required Canvas canvas,
     required Rect destinationRect,
     required BubbleRender bubble,
+    required BubbleRender? under,
     required double progress,
     required String? fontFamily,
     required double accentCool,
   }) {
     final boxRect = _denormalize(bubble.textBox, destinationRect);
     final tightRect = boxRect.inflate(2);
+    final blurP = (progress / 0.22).clamp(0.0, 1.0);
     final fp = _easeInOutCubic(((progress - 0.18) / 0.54).clamp(0.0, 1.0));
+    final fy = ui.lerpDouble(tightRect.top, tightRect.bottom, fp)!;
+
+    // Draw outgoing (`under`) glyphs strictly in Pass 2 below the wipe frontier
+    // so they always sit above every bubble's Pass-1 erasure patch.
+    if (under != null && fy < tightRect.bottom) {
+      final softRadius = Radius.circular(
+        (math.min(tightRect.width, tightRect.height) * 0.24).clamp(4.0, 18.0),
+      );
+      final softClip = RRect.fromRectAndRadius(tightRect, softRadius);
+      final belowRect = Rect.fromLTRB(
+        tightRect.left,
+        fy,
+        tightRect.right,
+        tightRect.bottom,
+      );
+      canvas.save();
+      canvas.clipRRect(softClip);
+      canvas.clipRect(belowRect);
+      final sigma = blurP * 3.2;
+      if (sigma > 0.2) {
+        canvas.saveLayer(
+          belowRect,
+          Paint()
+            ..imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        );
+      }
+      _paintGlyphs(
+        canvas,
+        destinationRect,
+        under,
+        fontFamily: fontFamily,
+        colorOverride: null,
+        opacity: 1.0,
+      );
+      if (sigma > 0.2) {
+        canvas.restore();
+      }
+      if (blurP > 0.01) {
+        final inkColor = Color(bubble.inkArgb);
+        final isLightInk = inkColor.computeLuminance() > 0.5;
+        final veilColor = isLightInk ? Colors.black : Colors.white;
+        canvas.drawRect(
+          boxRect,
+          Paint()..color = veilColor.withValues(alpha: 0.14 * blurP),
+        );
+      }
+      canvas.restore();
+    }
+
     if (fp <= 0) {
       return;
     }

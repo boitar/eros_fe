@@ -156,6 +156,7 @@ class LayoutIsolateRunner {
             inkArgb: field.inkArgb,
             usedFontSize: 0,
             falsePositive: true,
+            hasAnalyzedInk: field.hasAnalyzedInk,
           ),
         );
         continue;
@@ -185,6 +186,7 @@ class LayoutIsolateRunner {
           patchPngBytes: patchPngBytes,
           patchRect: patchRect,
           overflowFallback: layout.overflowFallback,
+          hasAnalyzedInk: field.hasAnalyzedInk,
         ),
       );
     }

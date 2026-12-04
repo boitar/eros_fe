@@ -108,6 +108,7 @@ class BubbleLayoutOutput {
     this.patchRect,
     this.overflowFallback = false,
     this.falsePositive = false,
+    this.hasAnalyzedInk = true,
   });
 
   factory BubbleLayoutOutput.fromMap(
@@ -134,6 +135,7 @@ class BubbleLayoutOutput {
             ),
       overflowFallback: map['overflowFallback'] as bool? ?? false,
       falsePositive: map['falsePositive'] as bool? ?? false,
+      hasAnalyzedInk: map['hasAnalyzedInk'] as bool? ?? true,
     );
   }
 
@@ -145,6 +147,10 @@ class BubbleLayoutOutput {
   final Rect? patchRect;
   final bool overflowFallback;
   final bool falsePositive;
+
+  /// `true` when [inkArgb] was sampled from real source pixels; `false` when
+  /// computed on a synthetic contour without image pixels (warm cache).
+  final bool hasAnalyzedInk;
 
   Map<String, Object?> toMetaMap() => {
     'bubbleId': bubbleId,
@@ -170,6 +176,7 @@ class BubbleLayoutOutput {
     },
     'overflowFallback': overflowFallback,
     'falsePositive': falsePositive,
+    'hasAnalyzedInk': hasAnalyzedInk,
   };
 
   static GlyphPlacement _glyphFromList(List<Object?> raw) => GlyphPlacement(

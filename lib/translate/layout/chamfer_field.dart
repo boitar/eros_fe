@@ -23,6 +23,7 @@ class BubbleContourField {
     required this.inkArgb,
     required this.usedEllipseFallback,
     required this.falsePositive,
+    this.hasAnalyzedInk = true,
     this.sourceEmNorm,
     this.sourceColPitchNorm,
     this.strokeRatioQ,
@@ -46,6 +47,11 @@ class BubbleContourField {
   final int inkArgb;
   final bool usedEllipseFallback;
   final bool falsePositive;
+
+  /// Whether [inkArgb] was sampled from real source image pixels (`true`) or
+  /// defaulted on a synthetic contour (`false`). Warm cache re-layouts without
+  /// source pixels must preserve persisted `bubble.inkArgb` when `false`.
+  final bool hasAnalyzedInk;
 
   /// Measured original source text em-size normalized to full-image height,
   /// or `null` when unavailable (e.g. synthetic contour without source pixels).
@@ -271,8 +277,18 @@ class BubbleRoiAnalyzer {
   const BubbleRoiAnalyzer({
     this.expandRatio = 0.25,
     this.maxHalfResDim = 320,
+    this.maxInpaintDim = defaultMaxInpaintDim,
+    this.maxInpaintPixels = defaultMaxInpaintPixels,
     this.inpaintIterations = 56,
   });
+
+  /// Maximum single-side pixel dimension for ink analysis & inpainting scratch
+  /// buffers so giant images (e.g. 4096x4096) never spike memory or OOM.
+  static const int defaultMaxInpaintDim = 768;
+
+  /// Maximum total pixel count (`workW * workH`) for ink analysis & inpainting
+  /// scratch buffers (512*512 -> 3 MiB across 3 Float32 channels).
+  static const int defaultMaxInpaintPixels = 512 * 512;
 
   /// Expands ROI when building synthetic fallback contours.
   final double expandRatio;
@@ -281,7 +297,13 @@ class BubbleRoiAnalyzer {
   /// while keeping thin 1.5px outlines intact via extremal downsampling.
   final int maxHalfResDim;
 
-  /// Gauss-Seidel Laplacian diffusion iterations on ink-mask pixels only.
+  /// Caps single-side dimension of the text-region ink-analysis/inpaint grid.
+  final int maxInpaintDim;
+
+  /// Caps total pixel count (`workW * workH`) of the ink-analysis/inpaint grid.
+  final int maxInpaintPixels;
+
+  /// Gauss-Seidel/SOR Laplacian diffusion iterations on ink-mask pixels only.
   final int inpaintIterations;
 
   /// Computes normalized contour ROI by expanding [textBox] (and unioning with
@@ -336,6 +358,7 @@ class BubbleRoiAnalyzer {
       inkArgb: 0xFF1A1A1A,
       usedEllipseFallback: true,
       falsePositive: false,
+      hasAnalyzedInk: false,
     );
   }
 
@@ -368,34 +391,48 @@ class BubbleRoiAnalyzer {
       py1 / imgH,
     );
 
+    // Enforce bounded working dimensions BEFORE allocating any luma, component,
+    // or 3-channel float diffusion buffers so high-res pages (e.g. 4096x4096)
+    // stay strictly within a few MiB and map back via original `patchRectNorm`.
+    final (workW, workH) = computeInpaintWorkDims(
+      bw,
+      bh,
+      maxDim: maxInpaintDim,
+      maxPixels: maxInpaintPixels,
+    );
+    final workScaleY = bh / workH;
+
     // 2. Analyze textBox luminance, ink connected components, column metrics,
-    //    and stroke thickness (app.js:32-80).
+    //    and stroke thickness on the bounded working grid (app.js:32-80).
     final analysis = _analyzeTextRegion(
       sourceImage: sourceImage,
       x0: px0,
       y0: py0,
       bw: bw,
       bh: bh,
-      imgW: imgW,
-      imgH: imgH,
+      workW: workW,
+      workH: workH,
       hasBubbleBox: bubbleBox != null,
     );
 
-    // 3. Build dilated ink mask & Gauss-Seidel inpainted transparent PNG patch
+    // 3. Build dilated ink mask & SOR inpainted transparent PNG patch
     //    (app.js:81-97).
-    final dilateR = (math.max(imgW, imgH) > 1200 && math.min(bw, bh) >= 32)
+    final dilateR =
+        (math.max(imgW, imgH) > 1200 &&
+            workScaleY <= 1.25 &&
+            math.min(workW, workH) >= 32)
         ? 3
         : 2;
-    final textEraseMask = _dilateMask(analysis.tm, bw, bh, dilateR);
+    final textEraseMask = _dilateMask(analysis.tm, workW, workH, dilateR);
 
     Uint8List? patchPngBytes;
     if (generatePatch && !analysis.falsePositive) {
       patchPngBytes = _inpaintInkOnlyPatchPng(
-        sourceImage: sourceImage,
-        x0: px0,
-        y0: py0,
-        bw: bw,
-        bh: bh,
+        rBuf: analysis.rBuf,
+        gBuf: analysis.gBuf,
+        bBuf: analysis.bBuf,
+        bw: workW,
+        bh: workH,
         mask: textEraseMask,
         fgCand: analysis.fgCand,
         bgR: analysis.bgR,
@@ -414,12 +451,19 @@ class BubbleRoiAnalyzer {
       py0: py0,
       bw: bw,
       bh: bh,
+      workW: workW,
+      workH: workH,
       textBox: textBox,
       bubbleBox: bubbleBox,
       analysis: analysis,
       textEraseMask: textEraseMask,
       safeBoundsClip: safeBoundsClip,
     );
+
+    final scaledEmPx = analysis.emPx > 0 ? analysis.emPx * workScaleY : 0.0;
+    final scaledColPitchPx = analysis.colPitchPx > 0
+        ? analysis.colPitchPx * workScaleY
+        : 0.0;
 
     final field = BubbleContourField(
       roiNorm: contour.roiNorm,
@@ -432,10 +476,9 @@ class BubbleRoiAnalyzer {
       inkArgb: analysis.inkArgb,
       usedEllipseFallback: contour.usedEllipseFallback,
       falsePositive: analysis.falsePositive,
-      sourceEmNorm: analysis.emPx > 0 ? analysis.emPx / imgH : null,
-      sourceColPitchNorm: analysis.colPitchPx > 0
-          ? analysis.colPitchPx / imgH
-          : null,
+      hasAnalyzedInk: true,
+      sourceEmNorm: scaledEmPx > 0 ? scaledEmPx / imgH : null,
+      sourceColPitchNorm: scaledColPitchPx > 0 ? scaledColPitchPx / imgH : null,
       strokeRatioQ: analysis.strokeRatioQ > 0 ? analysis.strokeRatioQ : null,
       sourceColumnCount: analysis.columnCount,
     );
@@ -445,6 +488,32 @@ class BubbleRoiAnalyzer {
       patchPngBytes: patchPngBytes,
       patchRect: patchPngBytes != null ? patchRectNorm : null,
     );
+  }
+
+  /// Computes bounded working grid dimensions `(workW, workH)` honoring both
+  /// [maxDim] per side and [maxPixels] total pixel count while preserving aspect
+  /// ratio.
+  static (int, int) computeInpaintWorkDims(
+    int bw,
+    int bh, {
+    int maxDim = defaultMaxInpaintDim,
+    int maxPixels = defaultMaxInpaintPixels,
+  }) {
+    var w = math.max(1, bw);
+    var h = math.max(1, bh);
+    final maxSide = math.max(w, h);
+    if (maxSide > maxDim) {
+      final scale = maxDim / maxSide;
+      w = math.max(1, (w * scale).round());
+      h = math.max(1, (h * scale).round());
+    }
+    final pixels = w * h;
+    if (pixels > maxPixels) {
+      final scale = math.sqrt(maxPixels / pixels);
+      w = math.max(1, (w * scale).floor());
+      h = math.max(1, (h * scale).floor());
+    }
+    return (w, h);
   }
 
   /// Pure 1-byte `Uint8List` 3-4 chamfer distance transform (0 outside, >0 inside).
@@ -541,33 +610,67 @@ class BubbleRoiAnalyzer {
     required int y0,
     required int bw,
     required int bh,
-    required int imgW,
-    required int imgH,
+    required int workW,
+    required int workH,
     required bool hasBubbleBox,
   }) {
-    final n = bw * bh;
+    final n = workW * workH;
     final luma = Float32List(n);
     final rBuf = Uint8List(n);
     final gBuf = Uint8List(n);
     final bBuf = Uint8List(n);
     var chromaSum = 0;
 
-    for (var y = 0; y < bh; y++) {
-      final sy = y0 + y;
-      final rowOff = y * bw;
-      for (var x = 0; x < bw; x++) {
-        final p = sourceImage.getPixel(x0 + x, sy);
-        final r = p.r.toInt().clamp(0, 255);
-        final g = p.g.toInt().clamp(0, 255);
-        final b = p.b.toInt().clamp(0, 255);
-        final k = rowOff + x;
-        rBuf[k] = r;
-        gBuf[k] = g;
-        bBuf[k] = b;
-        luma[k] = 0.299 * r + 0.587 * g + 0.114 * b;
-        final maxC = math.max(r, math.max(g, b));
-        final minC = math.min(r, math.min(g, b));
-        chromaSum += maxC - minC;
+    final downscaled = workW != bw || workH != bh;
+    for (var y = 0; y < workH; y++) {
+      final rowOff = y * workW;
+      if (!downscaled) {
+        final sy = y0 + y;
+        for (var x = 0; x < workW; x++) {
+          final p = sourceImage.getPixel(x0 + x, sy);
+          final r = p.r.toInt().clamp(0, 255);
+          final g = p.g.toInt().clamp(0, 255);
+          final b = p.b.toInt().clamp(0, 255);
+          final k = rowOff + x;
+          rBuf[k] = r;
+          gBuf[k] = g;
+          bBuf[k] = b;
+          luma[k] = 0.299 * r + 0.587 * g + 0.114 * b;
+          final maxC = math.max(r, math.max(g, b));
+          final minC = math.min(r, math.min(g, b));
+          chromaSum += maxC - minC;
+        }
+      } else {
+        final sy0 = y0 + (y * bh) ~/ workH;
+        final sy1 = math.max(sy0 + 1, y0 + ((y + 1) * bh) ~/ workH);
+        for (var x = 0; x < workW; x++) {
+          final sx0 = x0 + (x * bw) ~/ workW;
+          final sx1 = math.max(sx0 + 1, x0 + ((x + 1) * bw) ~/ workW);
+          var sumR = 0;
+          var sumG = 0;
+          var sumB = 0;
+          var cnt = 0;
+          for (var sy = sy0; sy < sy1; sy++) {
+            for (var sx = sx0; sx < sx1; sx++) {
+              final p = sourceImage.getPixel(sx, sy);
+              sumR += p.r.toInt().clamp(0, 255);
+              sumG += p.g.toInt().clamp(0, 255);
+              sumB += p.b.toInt().clamp(0, 255);
+              cnt++;
+            }
+          }
+          final r = sumR ~/ cnt;
+          final g = sumG ~/ cnt;
+          final b = sumB ~/ cnt;
+          final k = rowOff + x;
+          rBuf[k] = r;
+          gBuf[k] = g;
+          bBuf[k] = b;
+          luma[k] = 0.299 * r + 0.587 * g + 0.114 * b;
+          final maxC = math.max(r, math.max(g, b));
+          final minC = math.min(r, math.min(g, b));
+          chromaSum += maxC - minC;
+        }
       }
     }
 
@@ -645,9 +748,9 @@ class BubbleRoiAnalyzer {
         continue;
       }
       final id = comps.length;
-      var minX = bw;
+      var minX = workW;
       var maxX = 0;
-      var minY = bh;
+      var minY = workH;
       var maxY = 0;
       var cnt = 0;
       var sp = 0;
@@ -656,8 +759,8 @@ class BubbleRoiAnalyzer {
 
       while (sp > 0) {
         final q = stack[--sp];
-        final qx = q % bw;
-        final qy = q ~/ bw;
+        final qx = q % workW;
+        final qy = q ~/ workW;
         cnt++;
         if (qx < minX) {
           minX = qx;
@@ -673,11 +776,11 @@ class BubbleRoiAnalyzer {
         }
 
         final yStart = qy > 0 ? qy - 1 : 0;
-        final yEnd = qy + 1 < bh ? qy + 1 : bh - 1;
+        final yEnd = qy + 1 < workH ? qy + 1 : workH - 1;
         final xStart = qx > 0 ? qx - 1 : 0;
-        final xEnd = qx + 1 < bw ? qx + 1 : bw - 1;
+        final xEnd = qx + 1 < workW ? qx + 1 : workW - 1;
         for (var ny = yStart; ny <= yEnd; ny++) {
-          final nRow = ny * bw;
+          final nRow = ny * workW;
           for (var nx = xStart; nx <= xEnd; nx++) {
             final m = nRow + nx;
             if (fgCand[m] != 0 && lab[m] < 0) {
@@ -698,8 +801,8 @@ class BubbleRoiAnalyzer {
       );
     }
 
-    final thinLineW = math.max(5, (bw * 0.06).round());
-    final thinLineH = math.max(5, (bh * 0.06).round());
+    final thinLineW = math.max(5, (workW * 0.06).round());
+    final thinLineH = math.max(5, (workH * 0.06).round());
     final keep = List<bool>.filled(comps.length, false);
     var keptPixels = 0;
     for (var i = 0; i < comps.length; i++) {
@@ -707,10 +810,13 @@ class BubbleRoiAnalyzer {
       final cw = c.maxX - c.minX + 1;
       final ch = c.maxY - c.minY + 1;
       final touch =
-          c.minX == 0 || c.minY == 0 || c.maxX == bw - 1 || c.maxY == bh - 1;
-      final isBorderBlock = touch && (cw > 0.35 * bw || ch > 0.35 * bh);
-      final isWideSpan = cw > 0.70 * bw && (touch || ch < thinLineH);
-      final isTallThinLine = ch > 0.70 * bh && cw < thinLineW;
+          c.minX == 0 ||
+          c.minY == 0 ||
+          c.maxX == workW - 1 ||
+          c.maxY == workH - 1;
+      final isBorderBlock = touch && (cw > 0.35 * workW || ch > 0.35 * workH);
+      final isWideSpan = cw > 0.70 * workW && (touch || ch < thinLineH);
+      final isTallThinLine = ch > 0.70 * workH && cw < thinLineW;
       final ok = !isBorderBlock && !isWideSpan && !isTallThinLine;
       keep[i] = ok;
       if (ok) {
@@ -738,12 +844,12 @@ class BubbleRoiAnalyzer {
         final cw = c.maxX - c.minX + 1;
         final ch = c.maxY - c.minY + 1;
         final isThinBorder =
-            (cw > 0.80 * bw && ch < thinLineH) ||
-            (ch > 0.80 * bh && cw < thinLineW);
+            (cw > 0.80 * workW && ch < thinLineH) ||
+            (ch > 0.80 * workH && cw < thinLineW);
         if (!isThinBorder) {
-          final x = k % bw;
-          final y = k ~/ bw;
-          if (x >= 2 && x < bw - 2 && y >= 2 && y < bh - 2) {
+          final x = k % workW;
+          final y = k ~/ workW;
+          if (x >= 2 && x < workW - 2 && y >= 2 && y < workH - 2) {
             tm[k] = 1;
           }
         }
@@ -791,8 +897,8 @@ class BubbleRoiAnalyzer {
     final metrics = _measureSourceTypography(
       tm: tm,
       luma: luma,
-      bw: bw,
-      bh: bh,
+      bw: workW,
+      bh: workH,
       bgLum: bgLum,
       rng: rng,
       isDarkBubble: isDarkBubble,
@@ -801,6 +907,9 @@ class BubbleRoiAnalyzer {
     return _TextRegionAnalysis(
       tm: tm,
       fgCand: fgCand,
+      rBuf: rBuf,
+      gBuf: gBuf,
+      bBuf: bBuf,
       bgR: bgR,
       bgG: bgG,
       bgB: bgB,
@@ -1039,9 +1148,9 @@ class BubbleRoiAnalyzer {
   /// dilated ink-mask pixels, encoded as RGBA PNG with `alpha == 0` everywhere
   /// outside [mask] (app.js:81-97).
   Uint8List _inpaintInkOnlyPatchPng({
-    required img.Image sourceImage,
-    required int x0,
-    required int y0,
+    required Uint8List rBuf,
+    required Uint8List gBuf,
+    required Uint8List bBuf,
     required int bw,
     required int bh,
     required Uint8List mask,
@@ -1055,24 +1164,18 @@ class BubbleRoiAnalyzer {
     final chG = Float32List(n);
     final chB = Float32List(n);
 
-    for (var y = 0; y < bh; y++) {
-      final sy = y0 + y;
-      final row = y * bw;
-      for (var x = 0; x < bw; x++) {
-        final k = row + x;
-        // Prevent excluded dark/border strokes outside `mask` from bleeding
-        // dark color inward during Laplacian diffusion (output PNG still has
-        // alpha == 0 on all pixels outside `mask`).
-        if (mask[k] == 0 && fgCand[k] != 0) {
-          chR[k] = bgR.toDouble();
-          chG[k] = bgG.toDouble();
-          chB[k] = bgB.toDouble();
-        } else {
-          final p = sourceImage.getPixel(x0 + x, sy);
-          chR[k] = p.r.toDouble().clamp(0.0, 255.0);
-          chG[k] = p.g.toDouble().clamp(0.0, 255.0);
-          chB[k] = p.b.toDouble().clamp(0.0, 255.0);
-        }
+    for (var k = 0; k < n; k++) {
+      // Prevent excluded dark/border strokes outside `mask` from bleeding
+      // dark color inward during Laplacian diffusion (output PNG still has
+      // alpha == 0 on all pixels outside `mask`).
+      if (mask[k] == 0 && fgCand[k] != 0) {
+        chR[k] = bgR.toDouble();
+        chG[k] = bgG.toDouble();
+        chB[k] = bgB.toDouble();
+      } else {
+        chR[k] = rBuf[k].toDouble();
+        chG[k] = gBuf[k].toDouble();
+        chB[k] = bBuf[k].toDouble();
       }
     }
 
@@ -1187,6 +1290,8 @@ class BubbleRoiAnalyzer {
     required int py0,
     required int bw,
     required int bh,
+    required int workW,
+    required int workH,
     required Rect textBox,
     required Rect? bubbleBox,
     required _TextRegionAnalysis analysis,
@@ -1262,16 +1367,19 @@ class BubbleRoiAnalyzer {
     }
 
     // Mark textEraseMask pixels as passable and collect seeds from `tm`
-    // (app.js:109-110).
+    // (app.js:109-110), mapping bounded `(workW, workH)` coordinates cleanly
+    // into full-image `(px0..px0+bw, py0..py0+bh)` and contour `(gw, gh)`.
     final seeds = <int>[];
-    for (var y = 0; y < bh; y++) {
-      final gy = (((py0 + y - ry0) * gh) ~/ roiH).clamp(0, gh - 1);
-      final rowT = y * bw;
+    for (var y = 0; y < workH; y++) {
+      final srcY = py0 + (y * bh) ~/ workH;
+      final gy = (((srcY - ry0) * gh) ~/ roiH).clamp(0, gh - 1);
+      final rowT = y * workW;
       final rowG = gy * gw;
-      for (var x = 0; x < bw; x++) {
+      for (var x = 0; x < workW; x++) {
         final tk = rowT + x;
         if (textEraseMask[tk] != 0) {
-          final gx = (((px0 + x - rx0) * gw) ~/ roiW).clamp(0, gw - 1);
+          final srcX = px0 + (x * bw) ~/ workW;
+          final gx = (((srcX - rx0) * gw) ~/ roiW).clamp(0, gw - 1);
           final q = rowG + gx;
           pass[q] = 1;
           if (analysis.tm[tk] != 0) {
@@ -1559,6 +1667,9 @@ class _TextRegionAnalysis {
   const _TextRegionAnalysis({
     required this.tm,
     required this.fgCand,
+    required this.rBuf,
+    required this.gBuf,
+    required this.bBuf,
     required this.bgR,
     required this.bgG,
     required this.bgB,
@@ -1576,6 +1687,9 @@ class _TextRegionAnalysis {
 
   final Uint8List tm;
   final Uint8List fgCand;
+  final Uint8List rBuf;
+  final Uint8List gBuf;
+  final Uint8List bBuf;
   final int bgR;
   final int bgG;
   final int bgB;

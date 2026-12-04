@@ -628,7 +628,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     settingsListenable.removeListener(_onSettingsChanged);
     modelStateListenable.removeListener(_onModelStateChanged);
     await _conditionSub?.cancel();
-    _patchCache.clear();
+    _patchCache.dispose();
     for (final notifier in _pages.values) {
       notifier.dispose();
     }

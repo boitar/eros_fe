@@ -55,6 +55,7 @@ class ImageTranslateService implements ImageTranslateHost {
 
   final ValueNotifier<ImageTranslateSettings> _settings;
   final Map<String, SimpleCancelToken> _activePrewarms = {};
+  SimpleCancelToken? _activeModelDownloadCancel;
   int _customIdSeq = 1;
 
   /// Loads persisted settings and prunes expired cache entries on startup.
@@ -384,9 +385,65 @@ class ImageTranslateService implements ImageTranslateHost {
   @override
   ValueListenable<ModelDownloadState> get modelState => modelAssets.state;
 
+  /// Whether an active model download owned by this service can be cancelled
+  /// (even after navigating away from and back to the settings page).
+  bool get canCancelModelDownload =>
+      _activeModelDownloadCancel != null &&
+      !_activeModelDownloadCancel!.isCancelled;
+
+  /// Cancels the active model download owned by this service, if any.
+  void cancelModelDownload() {
+    final active = _activeModelDownloadCancel;
+    if (active != null && !active.isCancelled) {
+      active.cancel();
+    }
+  }
+
   @override
-  Future<void> downloadModels({CancelToken? cancel}) =>
-      modelAssets.downloadAll(cancel: cancel);
+  Future<void> downloadModels({CancelToken? cancel}) async {
+    final existing = _activeModelDownloadCancel;
+    final shared = (existing != null && !existing.isCancelled)
+        ? existing
+        : SimpleCancelToken();
+    final ownsShared = !identical(existing, shared);
+    if (ownsShared) {
+      _activeModelDownloadCancel = shared;
+    }
+
+    Timer? pollTimer;
+    void forwardCancel() {
+      if (!shared.isCancelled) {
+        shared.cancel();
+      }
+    }
+
+    if (cancel != null) {
+      if (cancel.isCancelled) {
+        forwardCancel();
+      } else if (cancel is SimpleCancelToken) {
+        cancel.addListener(forwardCancel);
+      } else {
+        pollTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
+          if (cancel.isCancelled) {
+            forwardCancel();
+            pollTimer?.cancel();
+          }
+        });
+      }
+    }
+
+    try {
+      await modelAssets.downloadAll(cancel: shared);
+    } finally {
+      pollTimer?.cancel();
+      if (cancel is SimpleCancelToken) {
+        cancel.removeListener(forwardCancel);
+      }
+      if (ownsShared && identical(_activeModelDownloadCancel, shared)) {
+        _activeModelDownloadCancel = null;
+      }
+    }
+  }
 
   @override
   Future<void> deleteModels() => modelAssets.deleteAll();

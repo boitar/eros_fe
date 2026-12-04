@@ -268,6 +268,7 @@ class _FlutterOrtSession implements OrtSession {
   bool usedHardwareEp;
   final Future<fort.OrtSession> Function()? reopenCpuSession;
   Future<fort.OrtSession>? _reopenFuture;
+  Future<void>? _closeFuture;
   bool _hasSucceededOnce = false;
   bool _closed = false;
 
@@ -408,21 +409,30 @@ class _FlutterOrtSession implements OrtSession {
   }
 
   @override
-  Future<void> close() async {
-    if (_closed) {
-      return;
+  Future<void> close() {
+    final existingClose = _closeFuture;
+    if (existingClose != null) {
+      return existingClose;
     }
     _closed = true;
-    final inFlightReopen = _reopenFuture;
-    try {
-      await _inner.close();
-    } catch (_) {}
-    if (inFlightReopen != null) {
+    final future = () async {
+      final inFlightReopen = _reopenFuture;
+      if (inFlightReopen != null) {
+        // `_recreateCpuSession` exclusively owns closing the previous `_inner`
+        // handle and closing any newly opened CPU session once `_closed` is
+        // observed. Waiting for it avoids double-closing the old native handle
+        // while still guaranteeing cleanup completes before `close()` returns.
+        try {
+          await inFlightReopen;
+        } catch (_) {}
+        return;
+      }
       try {
-        final created = await inFlightReopen;
-        await created.close();
+        await _inner.close();
       } catch (_) {}
-    }
+    }();
+    _closeFuture = future;
+    return future;
   }
 
   static Future<fort.OrtValue> _toOrtValue(OrtTensor tensor) async {

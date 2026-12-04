@@ -126,19 +126,35 @@ class PatchImageLruCache {
   final int maxEntries;
   final Future<ui.Image?> Function(Uint8List bytes) _decoder;
   final LinkedHashMap<String, _CachedPatch> _entries = LinkedHashMap();
+  final Map<String, int> _keyInvalidations = <String, int>{};
+  int _generation = 0;
+  bool _disposed = false;
+  Set<int>? _retainedSers;
 
   Future<ui.Image?> getOrLoad(int ser, String patchFile) async {
+    if (_disposed) {
+      return null;
+    }
     final existing = _entries.remove(patchFile);
     if (existing != null) {
       _entries[patchFile] = existing;
       return existing.image;
     }
+    final gen = _generation;
+    final keyGen = _keyInvalidations[patchFile] ?? 0;
     final bytes = await store.readPatchBytes(patchFile);
     if (bytes == null || bytes.isEmpty) {
       return null;
     }
+    if (_isStaleLoad(ser, patchFile, gen, keyGen)) {
+      return null;
+    }
     final image = await _decoder(bytes);
     if (image == null) {
+      return null;
+    }
+    if (_isStaleLoad(ser, patchFile, gen, keyGen)) {
+      image.dispose();
       return null;
     }
     final stale = _entries.remove(patchFile);
@@ -150,6 +166,7 @@ class PatchImageLruCache {
 
   /// Retains only pages inside [retainedSers] (current group ± 1 group).
   void retainPages(Set<int> retainedSers) {
+    _retainedSers = Set<int>.of(retainedSers);
     final toRemove = <String>[];
     for (final entry in _entries.entries) {
       if (!retainedSers.contains(entry.value.ser)) {
@@ -162,16 +179,39 @@ class PatchImageLruCache {
   }
 
   void invalidate(String patchFile) {
+    _keyInvalidations[patchFile] = (_keyInvalidations[patchFile] ?? 0) + 1;
     _entries.remove(patchFile)?.image.dispose();
   }
 
   int get length => _entries.length;
 
   void clear() {
+    _generation++;
+    _retainedSers = null;
+    _keyInvalidations.clear();
     for (final entry in _entries.values) {
       entry.image.dispose();
     }
     _entries.clear();
+  }
+
+  void dispose() {
+    _disposed = true;
+    clear();
+  }
+
+  bool _isStaleLoad(int ser, String patchFile, int gen, int keyGen) {
+    if (_disposed || _generation != gen) {
+      return true;
+    }
+    if ((_keyInvalidations[patchFile] ?? 0) != keyGen) {
+      return true;
+    }
+    final retained = _retainedSers;
+    if (retained != null && !retained.contains(ser)) {
+      return true;
+    }
+    return false;
   }
 
   void _evictOverflow() {

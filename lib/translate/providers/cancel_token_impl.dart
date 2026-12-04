@@ -16,6 +16,10 @@ class SimpleCancelToken implements CancelToken {
     _listeners.add(listener);
   }
 
+  void removeListener(void Function() listener) {
+    _listeners.remove(listener);
+  }
+
   @override
   void cancel() {
     if (_cancelled) {

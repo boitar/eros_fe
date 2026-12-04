@@ -8,6 +8,7 @@ import 'package:eros_fe/pages/setting/setting_items/selector_Item.dart';
 import 'package:eros_fe/route/routes.dart';
 import 'package:eros_fe/translate/engine/model_assets.dart';
 import 'package:eros_fe/translate/providers/cancel_token_impl.dart';
+import 'package:eros_fe/translate/service/image_translate_service.dart';
 import 'package:eros_fe/translate/translate.dart';
 import 'package:eros_fe/widget/cupertino/list_tile.dart';
 import 'package:eros_fe/widget/cupertino/sliver_list_section.dart';
@@ -166,19 +167,45 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
     await _reloadAsyncData();
   }
 
+  bool _canCancelModelDownload(ImageTranslateHost host) {
+    final local = _modelDownloadCancel;
+    if (local != null && !local.isCancelled) {
+      return true;
+    }
+    return host is ImageTranslateService && host.canCancelModelDownload;
+  }
+
   void _startModelDownload(ImageTranslateHost host) {
     final cancel = SimpleCancelToken();
-    _modelDownloadCancel = cancel;
+    setState(() {
+      _modelDownloadCancel = cancel;
+    });
     unawaited(
-      host.downloadModels(cancel: cancel).catchError((Object _) {
-        // ModelDownloadState already reflects ModelPhase.failed with error.
-      }),
+      host
+          .downloadModels(cancel: cancel)
+          .catchError((Object _) {
+            // ModelDownloadState already reflects ModelPhase.failed with error.
+          })
+          .whenComplete(() {
+            if (mounted && identical(_modelDownloadCancel, cancel)) {
+              setState(() {
+                _modelDownloadCancel = null;
+              });
+            }
+          }),
     );
   }
 
-  void _cancelModelDownload() {
+  void _cancelModelDownload(ImageTranslateHost host) {
     _modelDownloadCancel?.cancel();
-    _modelDownloadCancel = null;
+    if (host is ImageTranslateService) {
+      host.cancelModelDownload();
+    }
+    if (mounted) {
+      setState(() {
+        _modelDownloadCancel = null;
+      });
+    }
   }
 
   Widget _buildModelsTopSection(
@@ -302,24 +329,30 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                   ],
                 ),
           trailing: isBusy
-              ? CupertinoButton(
-                  key: const ValueKey<String>(
-                    'img-tr-inline-cancel-models-btn',
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  minimumSize: const Size(44, 28),
-                  onPressed: _cancelModelDownload,
-                  child: Text(
-                    l10n.cancel,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: CupertinoColors.systemRed,
-                    ),
-                  ),
-                )
+              ? (_canCancelModelDownload(host)
+                    ? CupertinoButton(
+                        key: const ValueKey<String>(
+                          'img-tr-inline-cancel-models-btn',
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        minimumSize: const Size(44, 28),
+                        onPressed: () => _cancelModelDownload(host),
+                        child: Text(
+                          l10n.cancel,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: CupertinoColors.systemRed,
+                          ),
+                        ),
+                      )
+                    : const CupertinoActivityIndicator(
+                        key: ValueKey<String>(
+                          'img-tr-inline-downloading-indicator',
+                        ),
+                      ))
               : !isReady
               ? CupertinoButton.filled(
                   key: const ValueKey<String>(

@@ -129,7 +129,17 @@ class GoogleProvider implements TranslateProvider {
           throw const TranslateCancelled();
         }
         final parts = splitBatchedResponse(raw);
-        if (parts.length == req.segments.length) {
+        var batchValid = parts.length == req.segments.length;
+        if (batchValid) {
+          for (var i = 0; i < req.segments.length; i++) {
+            if (req.segments[i].text.trim().isNotEmpty &&
+                parts[i].trim().isEmpty) {
+              batchValid = false;
+              break;
+            }
+          }
+        }
+        if (batchValid) {
           for (var i = 0; i < req.segments.length; i++) {
             yield TranslateChunk(req.segments[i].bubbleId, parts[i].trim());
           }
@@ -162,7 +172,13 @@ class GoogleProvider implements TranslateProvider {
         if (cancel?.isCancelled == true) {
           throw const TranslateCancelled();
         }
-        yield TranslateChunk(segment.bubbleId, text.trim());
+        final trimmed = text.trim();
+        if (segment.text.trim().isNotEmpty && trimmed.isEmpty) {
+          throw const SourceUnavailable(
+            'Google Translate returned empty translation',
+          );
+        }
+        yield TranslateChunk(segment.bubbleId, trimmed);
       } catch (e) {
         throw _mapFailure(e);
       }
@@ -193,7 +209,13 @@ class GoogleProvider implements TranslateProvider {
         buffer.write(item.first as String);
       }
     }
-    return buffer.toString();
+    final parsed = buffer.toString();
+    if (parsed.trim().isEmpty) {
+      throw const SourceUnavailable(
+        'Google Translate returned empty translation',
+      );
+    }
+    return parsed;
   }
 
   static Future<String> _defaultGoogleTranslate(

@@ -252,13 +252,33 @@ class TranslateScheduler {
           ocrRevisions[b.id] = b.ocrRevision;
         }
 
+        final sourceById = {for (final b in targetBubbles) b.id: b.sourceText};
+        final updatedThisRun = <String, String>{};
         final costCny = await provider.estimateCostCny(req);
         var received = 0;
         await for (final chunk in provider.translatePage(req, cancel: cancel)) {
+          final src = sourceById[chunk.bubbleId];
+          if (src != null &&
+              src.trim().isNotEmpty &&
+              chunk.text.trim().isEmpty) {
+            continue;
+          }
           translatedTexts[chunk.bubbleId] = chunk.text;
+          updatedThisRun[chunk.bubbleId] = chunk.text;
           received++;
           final progress = 0.60 + (received / targetBubbles.length) * 0.25;
           onChunk?.call(chunk.bubbleId, chunk.text, progress);
+        }
+
+        for (final b in targetBubbles) {
+          if (b.sourceText.trim().isNotEmpty) {
+            final translated = updatedThisRun[b.id];
+            if (translated == null || translated.trim().isEmpty) {
+              throw const SourceUnavailable(
+                'Translation provider returned empty translation',
+              );
+            }
+          }
         }
 
         final version = TranslationVersion(
@@ -402,8 +422,8 @@ class TranslateScheduler {
                 patchRect = out.patchRect;
                 layerModified = true;
               }
-              final nextInk = out.inkArgb;
-              if (bubble.inkArgb != nextInk) {
+              final nextInk = out.hasAnalyzedInk ? out.inkArgb : bubble.inkArgb;
+              if (out.hasAnalyzedInk && bubble.inkArgb != nextInk) {
                 layerModified = true;
               }
               updatedBubbles.add(
@@ -611,24 +631,27 @@ class TranslateScheduler {
 
     try {
       final codec = await ui.instantiateImageCodec(bytes);
-      final frame = await codec.getNextFrame();
-      final uiImage = frame.image;
       try {
-        final byteData = await uiImage.toByteData(
-          format: ui.ImageByteFormat.rawRgba,
-        );
-        if (byteData != null && uiImage.width > 0 && uiImage.height > 0) {
-          return (
-            rgba: byteData.buffer.asUint8List(
-              byteData.offsetInBytes,
-              byteData.lengthInBytes,
-            ),
-            width: uiImage.width,
-            height: uiImage.height,
+        final frame = await codec.getNextFrame();
+        final uiImage = frame.image;
+        try {
+          final byteData = await uiImage.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
           );
+          if (byteData != null && uiImage.width > 0 && uiImage.height > 0) {
+            return (
+              rgba: byteData.buffer.asUint8List(
+                byteData.offsetInBytes,
+                byteData.lengthInBytes,
+              ),
+              width: uiImage.width,
+              height: uiImage.height,
+            );
+          }
+        } finally {
+          uiImage.dispose();
         }
       } finally {
-        uiImage.dispose();
         codec.dispose();
       }
     } catch (e) {
