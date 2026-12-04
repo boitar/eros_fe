@@ -430,7 +430,7 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
                 }
                 let responses = try await session.translations(from: requests)
                 let translated = Self.orderResponses(responses, expectedCount: texts.count, fallback: texts)
-                guardBox.finish(translated)
+                guardBox.finishFromDirect(translated)
             } catch {
                 guardBox.triggerFallback(priorError: Self.formatError(error))
             }
@@ -486,7 +486,7 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
                 }
                 let responses = try await session.translations(from: requests)
                 let translated = Self.orderResponses(responses, expectedCount: texts.count, fallback: texts)
-                guardBox.finish(translated)
+                guardBox.finishFromDirect(translated)
             } catch {
                 let hostErr = Self.formatError(error)
                 let fullMsg: String
@@ -566,7 +566,7 @@ final class ErosTranslateNativePlugin: NSObject, FlutterPlugin, FlutterStreamHan
 #if canImport(Translation)
 private final class ErosMacMainThreadResultGuard: @unchecked Sendable {
     private let id: UUID
-    private let result: FlutterResult
+    private var result: FlutterResult?
     private var onFinish: (@MainActor (UUID) -> Void)?
     private var completed = false
     private var didFallback = false
@@ -670,6 +670,15 @@ private final class ErosMacMainThreadResultGuard: @unchecked Sendable {
         hostView = view
     }
 
+    func finishFromDirect(_ value: Any?) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                guard !self.completed, !self.didFallback else { return }
+                self.finishOnMain(value)
+            }
+        }
+    }
+
     func finish(_ value: Any?) {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
@@ -696,8 +705,10 @@ private final class ErosMacMainThreadResultGuard: @unchecked Sendable {
         hostView = nil
         let completion = onFinish
         onFinish = nil
+        let callback = result
+        result = nil
         completion?(id)
-        result(value)
+        callback?(value)
     }
 }
 
