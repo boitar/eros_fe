@@ -80,7 +80,14 @@ class GalleryPageState {
   // 第一页的缩略图对象数组
   List<GalleryImage>? _firstPageImage;
   List<GalleryImage> get firstPageImage => _firstPageImage ?? [];
-  set firstPageImage(List<GalleryImage>? val) => _firstPageImage = val;
+  set firstPageImage(List<GalleryImage>? val) {
+    _firstPageImage = val;
+    lastShownThumbnailSer = 0;
+  }
+
+  /// Last thumbnail serial rendered in the detail page's vertical preview grid.
+  /// Zero when the vertical preview grid is hidden, horizontal, or empty.
+  int lastShownThumbnailSer = 0;
 
   String get showKey => galleryProvider?.showKey ?? '';
 

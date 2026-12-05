@@ -3,20 +3,66 @@ import 'package:eros_fe/common/service/controller_tag_service.dart';
 import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/index.dart';
 import 'package:eros_fe/network/request.dart';
-import 'package:eros_fe/pages/gallery/view/const.dart';
 import 'package:eros_fe/widget/jump_sheets.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/rendering.dart';
 import 'package:get/get.dart';
 
 import 'gallery_page_controller.dart';
 import 'gallery_page_state.dart';
 
+/// Optional navigation arguments when opening [AllThumbnailsPage].
+class AllThumbnailsRouteArgs {
+  const AllThumbnailsRouteArgs({this.continueAfterSer = 0});
+
+  /// Last preview thumbnail serial already shown on the gallery detail page
+  /// when opening via bottom pull-up. Zero or negative starts from the top.
+  final int continueAfterSer;
+}
+
+/// Computes the scroll offset that places the row containing the first
+/// thumbnail after [continueAfterSer] right at the top of the grid viewport.
+///
+/// Uses integer floor division so column-count differences between the detail
+/// preview grid and the all-thumbnails grid never skip unseen thumbnails.
+double computeContinueThumbnailsOffset({
+  required List<GalleryImage> images,
+  required int continueAfterSer,
+  required int crossAxisCount,
+  required double mainAxisStride,
+  required double maxScrollExtent,
+}) {
+  if (continueAfterSer <= 0 ||
+      images.isEmpty ||
+      crossAxisCount <= 0 ||
+      !mainAxisStride.isFinite ||
+      mainAxisStride <= 0 ||
+      !maxScrollExtent.isFinite ||
+      maxScrollExtent <= 0) {
+    return 0.0;
+  }
+
+  final firstUnshownIndex = images.indexWhere(
+    (GalleryImage img) => img.ser > continueAfterSer,
+  );
+  if (firstUnshownIndex <= 0) {
+    return 0.0;
+  }
+
+  final targetRow = firstUnshownIndex ~/ crossAxisCount;
+  final rawOffset = targetRow * mainAxisStride;
+  return rawOffset.clamp(0.0, maxScrollExtent).toDouble();
+}
+
 class AllThumbnailsPageController extends GetxController
     with StateMixin<(List<GalleryImage>, List<GalleryImage>)> {
-  AllThumbnailsPageController({String? galleryTag})
-      : galleryTag = galleryTag ?? pageCtrlTag;
+  AllThumbnailsPageController({
+    String? galleryTag,
+    this.continueAfterSer = 0,
+  }) : galleryTag = galleryTag ?? pageCtrlTag;
 
   final String galleryTag;
+  final int continueAfterSer;
   late GalleryPageController _pageController;
   GalleryPageState get _pageState => _pageController.gState;
 
@@ -57,59 +103,65 @@ class AllThumbnailsPageController extends GetxController
 
     change(([], _images), status: RxStatus.success());
 
-    WidgetsBinding.instance.addPostFrameCallback((Duration callback) {
-      logger.t('addPostFrameCallback be invoke');
-      _autoJumpTo();
-    });
+    if (continueAfterSer > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((Duration callback) {
+        logger.t('addPostFrameCallback be invoke');
+        _autoJumpTo();
+      });
+    }
   }
 
   Future<void> _autoJumpTo() async {
-    if (_ehSettingService.horizontalThumbnails ||
+    if (isClosed ||
+        continueAfterSer <= 0 ||
+        _ehSettingService.horizontalThumbnails ||
         _ehSettingService.hideGalleryThumbnails) {
-      // scrollController.jumpTo(0);
       return;
     }
 
-    //获取position
-    final RenderBox? box =
-        globalKey.currentContext!.findRenderObject() as RenderBox?;
+    if (scrollController.positions.length != 1) {
+      return;
+    }
+    final position = scrollController.position;
+    if (!position.hasContentDimensions || position.maxScrollExtent <= 0) {
+      return;
+    }
 
-    //获取size
-    final Size size = box!.size;
+    if (state?.$1.isNotEmpty ?? false) {
+      return;
+    }
+    final images = state?.$2 ?? _images;
 
-    final MediaQueryData _mq = MediaQuery.of(Get.context!);
-    final Size _screenSize = _mq.size;
-    final double _paddingLeft = _mq.padding.left;
-    final double _paddingRight = _mq.padding.right;
-    final double _paddingTop = _mq.padding.top;
+    final itemContext = globalKey.currentContext;
+    if (itemContext == null || !itemContext.mounted) {
+      return;
+    }
+    final renderGrid =
+        itemContext.findAncestorRenderObjectOfType<RenderSliverGrid>();
+    if (renderGrid == null || renderGrid.geometry == null) {
+      return;
+    }
+    final layout = renderGrid.gridDelegate.getLayout(renderGrid.constraints);
+    if (layout is! SliverGridRegularTileLayout) {
+      return;
+    }
 
-    // 每行数量
-    final int itemCountCross = (_screenSize.width -
-            kCrossAxisSpacing -
-            _paddingRight -
-            _paddingLeft) ~/
-        size.width;
+    final offset = computeContinueThumbnailsOffset(
+      images: images,
+      continueAfterSer: continueAfterSer,
+      crossAxisCount: layout.crossAxisCount,
+      mainAxisStride: layout.mainAxisStride,
+      maxScrollExtent: position.maxScrollExtent,
+    );
+    if (offset > 0) {
+      scrollController.jumpTo(offset);
+    }
 
-    // 单屏幕列数
-    final int itemCountCrossMain = (_screenSize.height -
-            _paddingTop -
-            kMinInteractiveDimensionCupertino) ~/
-        size.height;
-
-    final int _toLine = _pageState.firstPageImage.length ~/ itemCountCross + 1;
-
-    // 计算滚动距离
-    final double _offset = (_toLine - itemCountCrossMain) * size.height;
-
-    // 滚动
-    // _scrollController.animateTo(
-    //   _offset,
-    //   duration: Duration(milliseconds: _offset ~/ 6),
-    //   curve: Curves.ease,
-    // );
-    scrollController.jumpTo(_offset);
-
-    logger.d('toLine:$_toLine  _offset:$_offset');
+    logger.d(
+      'continueAfterSer:$continueAfterSer '
+      'crossAxisCount:${layout.crossAxisCount} '
+      'stride:${layout.mainAxisStride} offset:$offset',
+    );
   }
 
   void scrollToTop() {

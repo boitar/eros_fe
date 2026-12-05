@@ -12,7 +12,9 @@ import 'const.dart';
 const double _kThumbnailGridTopPadding = 4;
 
 class AllThumbnailsPage extends StatefulWidget {
-  const AllThumbnailsPage({super.key});
+  const AllThumbnailsPage({super.key, this.args});
+
+  final AllThumbnailsRouteArgs? args;
 
   @override
   State<AllThumbnailsPage> createState() => _AllThumbnailsPageState();
@@ -22,23 +24,42 @@ class _AllThumbnailsPageState extends State<AllThumbnailsPage> {
   final Map<String, bool> _loadCompletes = {};
 
   GlobalKey centerKey = GlobalKey();
+  bool _initialized = false;
   late final String _tag;
   late final AllThumbnailsPageController controller;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) {
+      return;
+    }
+    _initialized = true;
     _tag = pageCtrlTagOf(context);
-    controller =
-        Get.put(AllThumbnailsPageController(galleryTag: _tag), tag: _tag);
+    final routeArgs = ModalRoute.settingsOf(context)?.arguments;
+    final resolvedArgs =
+        widget.args ??
+        (routeArgs is AllThumbnailsRouteArgs ? routeArgs : null);
+    controller = Get.put(
+      AllThumbnailsPageController(
+        galleryTag: _tag,
+        continueAfterSer: resolvedArgs?.continueAfterSer ?? 0,
+      ),
+      tag: _tag,
+    );
   }
 
   @override
   void dispose() {
-    super.dispose();
-    if (Get.isRegistered<AllThumbnailsPageController>(tag: _tag)) {
+    if (_initialized &&
+        Get.isRegistered<AllThumbnailsPageController>(tag: _tag) &&
+        identical(
+          Get.find<AllThumbnailsPageController>(tag: _tag),
+          controller,
+        )) {
       Get.delete<AllThumbnailsPageController>(tag: _tag);
     }
+    super.dispose();
   }
 
   Future<void> _jump(BuildContext context) async {
