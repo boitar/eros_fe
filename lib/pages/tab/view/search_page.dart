@@ -326,23 +326,27 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
                         'native=$native;'
                         'split=${BrowsePaneScope.isSplit(context)};tag=$_tag;'
                         'draft=${controller.searchTextController.text}',
-                    child: CupertinoPageScaffold(
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: <Widget>[
-                          _buildFloatingBody(
-                            context,
-                            nativeBar: native,
-                            keyboardVisible: softwareKeyboardVisible,
-                            unfoldedDetail: unfoldedDetail,
-                          ),
-                          if (isFavSearch && !native)
-                            FavoriteBatchActionBar(
-                              selection: _selection,
-                              onMove: _onBatchMove,
-                              onRemove: _onBatchRemove,
+                    child: PrimaryScrollController(
+                      controller: _resultsScrollController,
+                      automaticallyInheritForPlatforms: const <TargetPlatform>{},
+                      child: CupertinoPageScaffold(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: <Widget>[
+                            _buildFloatingBody(
+                              context,
+                              nativeBar: native,
+                              keyboardVisible: softwareKeyboardVisible,
+                              unfoldedDetail: unfoldedDetail,
                             ),
-                        ],
+                            if (isFavSearch && !native)
+                              FavoriteBatchActionBar(
+                                selection: _selection,
+                                onMove: _onBatchMove,
+                                onRemove: _onBatchRemove,
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),

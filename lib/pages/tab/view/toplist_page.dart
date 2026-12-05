@@ -242,7 +242,11 @@ class _ToplistTabState extends State<ToplistTab>
       () => NativeNavigationPage(
         tabId: EHRoutes.toplist,
         chrome: _nativeChrome(context),
-        child: _buildPage(context),
+        child: PrimaryScrollController(
+          controller: _headerScrollController,
+          automaticallyInheritForPlatforms: const <TargetPlatform>{},
+          child: _buildPage(context),
+        ),
       ),
     ),
   );

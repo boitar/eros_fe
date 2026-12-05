@@ -319,7 +319,11 @@ class _AllThumbnailsPageState extends State<AllThumbnailsPage> {
           title: L10n.of(context).all_thumbnails,
           actions: _nativeActions(context),
         ),
-        child: page,
+        child: PrimaryScrollController(
+          controller: controller.scrollController,
+          automaticallyInheritForPlatforms: const <TargetPlatform>{},
+          child: page,
+        ),
       ),
     );
   }
