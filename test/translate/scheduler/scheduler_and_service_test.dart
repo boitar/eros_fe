@@ -215,18 +215,12 @@ void main() {
     expect(order, ['start-1', 'end-1', 'run-5']);
   });
 
-  test('ReadingPace adapts window K (1-5) and degrades on thermal/lowPower/wifiOnly', () {
+  test('ReadingPace adapts auto window (1-2) and degrades on fair/serious/critical thermal, lowPower, and wifiOnly', () {
     var now = DateTime.utc(2026, 12, 3, 12, 0, 0);
     final pace = ReadingPace(clock: () => now);
-
-    // Fast turns (~1.5s) -> K=5
-    pace.recordTurn(fromSer: 1, toSer: 2);
-    now = now.add(const Duration(milliseconds: 1500));
-    pace.recordTurn(fromSer: 2, toSer: 3);
-    now = now.add(const Duration(milliseconds: 1500));
-    pace.recordTurn(fromSer: 3, toSer: 4);
-
     const nominal = DeviceCondition(DeviceThermal.nominal, false, true, false);
+
+    // Initial auto window is 1 (thermal-conscious default).
     expect(
       pace.effectiveWindow(
         policy: PrefetchPolicy.auto,
@@ -235,10 +229,58 @@ void main() {
         wifiOnly: false,
         isOfflineSource: false,
       ),
-      5,
+      1,
     );
 
-    // Serious thermal clamps to 1; critical pauses to 0.
+    // Fast turns (~1.5s, >= 2 intervals) -> auto expands cautiously to K=2.
+    pace.recordTurn(fromSer: 1, toSer: 2);
+    now = now.add(const Duration(milliseconds: 1500));
+    pace.recordTurn(fromSer: 2, toSer: 3);
+    now = now.add(const Duration(milliseconds: 1500));
+    pace.recordTurn(fromSer: 3, toSer: 4);
+
+    expect(
+      pace.effectiveWindow(
+        policy: PrefetchPolicy.auto,
+        condition: nominal,
+        pauseOnLowPower: true,
+        wifiOnly: false,
+        isOfflineSource: false,
+      ),
+      2,
+    );
+
+    // Fair thermal clamps to 1; serious and critical pause prefetch (0).
+    expect(
+      pace.effectiveWindow(
+        policy: PrefetchPolicy.auto,
+        condition: const DeviceCondition(
+          DeviceThermal.fair,
+          false,
+          true,
+          false,
+        ),
+        pauseOnLowPower: true,
+        wifiOnly: false,
+        isOfflineSource: false,
+      ),
+      1,
+    );
+    expect(
+      pace.effectiveWindow(
+        policy: PrefetchPolicy.p3,
+        condition: const DeviceCondition(
+          DeviceThermal.fair,
+          false,
+          true,
+          false,
+        ),
+        pauseOnLowPower: true,
+        wifiOnly: false,
+        isOfflineSource: false,
+      ),
+      1,
+    );
     expect(
       pace.effectiveWindow(
         policy: PrefetchPolicy.auto,
@@ -252,7 +294,22 @@ void main() {
         wifiOnly: false,
         isOfflineSource: false,
       ),
-      1,
+      0,
+    );
+    expect(
+      pace.effectiveWindow(
+        policy: PrefetchPolicy.p3,
+        condition: const DeviceCondition(
+          DeviceThermal.serious,
+          false,
+          true,
+          false,
+        ),
+        pauseOnLowPower: true,
+        wifiOnly: false,
+        isOfflineSource: false,
+      ),
+      0,
     );
     expect(
       pace.effectiveWindow(

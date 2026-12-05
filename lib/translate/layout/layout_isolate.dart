@@ -41,6 +41,7 @@ class LayoutIsolateRunner {
       'fontSizePolicy': input.fontSizePolicy.index,
       'horizontalPolicy': input.horizontalPolicy.index,
       'generatePatches': input.generatePatches,
+      'abortOnDecodeFailure': input.abortOnDecodeFailure,
       'bubbles': [for (final b in input.bubbles) b.toMap()],
       'imageData': encodedTransfer,
       'rgbaData': rgbaTransfer,
@@ -79,6 +80,9 @@ class LayoutIsolateRunner {
         decoded = img.decodeImage(input.encodedImageBytes!);
       } catch (_) {
         decoded = null;
+      }
+      if (decoded == null && input.abortOnDecodeFailure) {
+        return const [];
       }
     }
 
@@ -298,6 +302,7 @@ class LayoutIsolateRunner {
       horizontalPolicy:
           HorizontalTextPolicy.values[payload['horizontalPolicy'] as int],
       generatePatches: payload['generatePatches'] as bool,
+      abortOnDecodeFailure: payload['abortOnDecodeFailure'] as bool? ?? false,
     );
 
     final outputs = computePageLayoutSync(input);

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' show Rect;
 import 'dart:ui' as ui show ImageByteFormat, instantiateImageCodec;
 
+import 'package:flutter/foundation.dart' show debugPrint, immutable, kDebugMode;
 import 'package:image/image.dart' as img;
 
 import '../contract/engine_ports.dart';
@@ -31,6 +32,67 @@ typedef PageStageCallback = void Function(
   String? revealedBubbleId,
 });
 
+/// Lightweight performance & candidate-count snapshot emitted only in debug
+/// builds or when an explicit [TranslateScheduler.onMetrics] listener is
+/// attached (zero overhead / zero log noise in release builds).
+@immutable
+class PageTranslateMetrics {
+  const PageTranslateMetrics({
+    required this.gid,
+    required this.ser,
+    required this.imageKey,
+    required this.stage,
+    this.isPrefetch = false,
+    this.upgradedFromVersion,
+    this.bubbleCount = 0,
+    this.textBubbleCount = 0,
+    this.textFreeRawCount = 0,
+    this.textFreeKeptCount = 0,
+    this.sfxFilteredCount = 0,
+    this.ocrCropCount = 0,
+    this.ocrDecoderSteps = 0,
+    this.detectMs = 0,
+    this.ocrMs = 0,
+    this.layoutMs = 0,
+    this.patchWriteCount = 0,
+    this.unifyPageSecondPass = false,
+    this.usedNativeDecodeFallback = false,
+  });
+
+  final String gid;
+  final int ser;
+  final String imageKey;
+  final String stage;
+  final bool isPrefetch;
+  final int? upgradedFromVersion;
+  final int bubbleCount;
+  final int textBubbleCount;
+  final int textFreeRawCount;
+  final int textFreeKeptCount;
+  final int sfxFilteredCount;
+  final int ocrCropCount;
+  final int ocrDecoderSteps;
+  final int detectMs;
+  final int ocrMs;
+  final int layoutMs;
+  final int patchWriteCount;
+  final bool unifyPageSecondPass;
+  final bool usedNativeDecodeFallback;
+
+  String toLogLine() {
+    if (stage == 'detect_ocr') {
+      return '[TranslatePerf] stage=$stage ser=$ser prefetch=$isPrefetch '
+          'upgradeFrom=${upgradedFromVersion ?? "-"} '
+          'boxes(b=$bubbleCount,tb=$textBubbleCount,tf=$textFreeRawCount->$textFreeKeptCount) '
+          'sfx=$sfxFilteredCount ocr(crops=$ocrCropCount,steps=$ocrDecoderSteps) '
+          'detectMs=$detectMs ocrMs=$ocrMs';
+    }
+    return '[TranslatePerf] stage=$stage ser=$ser prefetch=$isPrefetch '
+        'layoutMs=$layoutMs patches=$patchWriteCount '
+        'unify2nd=$unifyPageSecondPass nativeFallback=$usedNativeDecodeFallback';
+  }
+}
+
 /// Coordinates the 3-lane translation pipeline:
 /// 1. `model` lane (concurrency 1): detect bubbles + OCR crops.
 /// 2. `network` lane (concurrency 3): stream translations from provider.
@@ -43,6 +105,7 @@ class TranslateScheduler {
     required this.detector,
     required this.ocr,
     LayoutIsolateRunner? layoutRunner,
+    this.onMetrics,
   }) : _layoutRunner = layoutRunner ?? const LayoutIsolateRunner();
 
   static const int priorityVisible = 0;
@@ -50,12 +113,27 @@ class TranslateScheduler {
   static const int priorityPrefetchBase = 10;
   static const int priorityPrewarm = 50;
 
+  /// Opt-in console logging switch for [PageTranslateMetrics] in debug builds.
+  /// Always a no-op in release builds (`kDebugMode == false`).
+  static bool debugLogMetrics = false;
+
   final TranslateLanePool lanes;
   final LayerRepository repository;
   final PatchStore patchStore;
   final BubbleDetector detector;
   final MangaOcrEngine ocr;
   final LayoutIsolateRunner _layoutRunner;
+  final void Function(PageTranslateMetrics metrics)? onMetrics;
+
+  bool get _shouldCollectMetrics =>
+      onMetrics != null || (kDebugMode && debugLogMetrics);
+
+  void _emitMetrics(PageTranslateMetrics metrics) {
+    onMetrics?.call(metrics);
+    if (kDebugMode && debugLogMetrics) {
+      debugPrint(metrics.toLogLine());
+    }
+  }
 
   /// Returns true when [cached] is missing, came from an older pipeline
   /// version (< [TranslationLayer.currentPipelineVersion]), or was detected
@@ -111,6 +189,7 @@ class TranslateScheduler {
     required int priority,
     required String tag,
     FreeTextPolicy freeTextPolicy = FreeTextPolicy.dialogueOnly,
+    bool isPrefetch = false,
     CancelToken? cancel,
     PageStageCallback? onStage,
   }) async {
@@ -121,18 +200,20 @@ class TranslateScheduler {
 
     final handle = lanes.model
         .enqueue<
-          ({TranslationLayer layer, Uint8List bytes, Uint8List? decodedRgba})
+          ({TranslationLayer layer, Uint8List? bytes, Uint8List? decodedRgba})
         >(
           priority: priority,
           tag: tag,
           action: () async {
-            // Re-check cache in case an in-flight task just completed this image.
+            // Re-check cache BEFORE reading image bytes from disk/network in
+            // case an in-flight task just completed this image.
             final rechecked = await repository.getLayer(imageRef.imageKey);
-            final bytes = await imageRef.loadBytes();
             if (rechecked != null &&
                 !needsDetectionUpgrade(rechecked, freeTextPolicy)) {
-              return (layer: rechecked, bytes: bytes, decodedRgba: null);
+              return (layer: rechecked, bytes: null, decodedRgba: null);
             }
+            final upgradedFromVersion = rechecked?.pipelineVersion;
+            final bytes = await imageRef.loadBytes();
             onStage?.call(PageTranslatePhase.detecting, progress: 0.15);
 
             final decoded = await decodeImageToRgba(bytes);
@@ -140,13 +221,17 @@ class TranslateScheduler {
             final height = decoded.height;
             final rgba = decoded.rgba;
 
+            final detectSw = Stopwatch()..start();
             final detection = await detector.detect(
               DetectorInput(rgba, width, height),
             );
             final selected = DetectorOgkalu.selectBubbles(
               detection.boxes,
               freeTextPolicy: freeTextPolicy,
+              imageWidth: width,
+              imageHeight: height,
             );
+            detectSw.stop();
             onStage?.call(
               PageTranslatePhase.recognizing,
               progress: 0.35,
@@ -172,6 +257,8 @@ class TranslateScheduler {
             final recognized = <String, String>{};
             final confidences = <String, double>{};
             var doneCount = 0;
+            var ocrDecoderSteps = 0;
+            final ocrSw = Stopwatch()..start();
             const ocrChunkSize = 4;
             for (
               var start = 0;
@@ -195,6 +282,7 @@ class TranslateScheduler {
               await for (final line in ocr.recognize(batch, cancel: cancel)) {
                 recognized[line.bubbleId] = _sanitizeOcrText(line.text);
                 confidences[line.bubbleId] = line.confidence;
+                ocrDecoderSteps += line.decoderSteps;
                 doneCount++;
                 if (selected.isNotEmpty) {
                   onStage?.call(
@@ -204,8 +292,10 @@ class TranslateScheduler {
                 }
               }
             }
+            ocrSw.stop();
 
             final bubbles = <TranslationBubble>[];
+            var sfxFilteredCount = 0;
             for (var i = 0; i < selected.length; i++) {
               final b = selected[i];
               final id = 'b$i';
@@ -217,6 +307,9 @@ class TranslateScheduler {
               final likelySfx =
                   isFree &&
                   isLikelySfxText(text, confidence: confidences[id] ?? 1.0);
+              if (likelySfx) {
+                sfxFilteredCount++;
+              }
               bubbles.add(
                 TranslationBubble(
                   id: id,
@@ -259,6 +352,46 @@ class TranslateScheduler {
             // `editedText` pins are migrated against the latest persisted pins
             // via strict 1-to-1 mutual-best IoU matching.
             final committed = await repository.commitDetectedLayer(draftLayer);
+            if (_shouldCollectMetrics) {
+              var bubbleCount = 0;
+              var textBubbleCount = 0;
+              var textFreeRawCount = 0;
+              for (final box in detection.boxes) {
+                switch (box.cls) {
+                  case DetectedClass.bubble:
+                    bubbleCount++;
+                  case DetectedClass.textBubble:
+                    textBubbleCount++;
+                  case DetectedClass.textFree:
+                    textFreeRawCount++;
+                }
+              }
+              var textFreeKeptCount = 0;
+              for (final b in selected) {
+                if (b.isFreeText) {
+                  textFreeKeptCount++;
+                }
+              }
+              _emitMetrics(
+                PageTranslateMetrics(
+                  gid: gid,
+                  ser: imageRef.ser,
+                  imageKey: imageRef.imageKey,
+                  stage: 'detect_ocr',
+                  isPrefetch: isPrefetch,
+                  upgradedFromVersion: upgradedFromVersion,
+                  bubbleCount: bubbleCount,
+                  textBubbleCount: textBubbleCount,
+                  textFreeRawCount: textFreeRawCount,
+                  textFreeKeptCount: textFreeKeptCount,
+                  sfxFilteredCount: sfxFilteredCount,
+                  ocrCropCount: selected.length,
+                  ocrDecoderSteps: ocrDecoderSteps,
+                  detectMs: detectSw.elapsedMilliseconds,
+                  ocrMs: ocrSw.elapsedMilliseconds,
+                ),
+              );
+            }
             return (layer: committed, bytes: bytes, decodedRgba: rgba);
           },
         );
@@ -418,6 +551,7 @@ class TranslateScheduler {
     required ImageTranslateSettings settings,
     required int priority,
     required String tag,
+    bool isPrefetch = false,
     Uint8List? imageBytes,
     Uint8List? decodedRgba,
     Future<Uint8List> Function()? loadBytesIfNeeded,
@@ -636,28 +770,28 @@ class TranslateScheduler {
             Uint8List? rgba = decodedRgba;
             var resolvedWidth = layer.imageWidth;
             var resolvedHeight = layer.imageHeight;
+            var usedNativeDecodeFallback = false;
             if (rgba == null && bytes == null && loadBytesIfNeeded != null) {
               bytes = await loadBytesIfNeeded();
             }
-            if (rgba == null && bytes != null && bytes.isNotEmpty) {
-              // Ensure formats not supported by pure-Dart `package:image`
-              // (such as AVIF/HEIC/extended WebP) still get real contours &
-              // v3 patches via Flutter's native codec fallback.
-              img.Image? pureDecoded;
+            if (rgba == null &&
+                bytes != null &&
+                bytes.isNotEmpty &&
+                isLikelyNativeOnlyImageFormat(bytes)) {
+              // O(1) header check detected AVIF/HEIC/JXL: go straight to
+              // Flutter's native codec without a redundant pure-Dart decode.
               try {
-                pureDecoded = img.decodeImage(bytes);
+                final nativeDecoded = await decodeImageToRgba(
+                  bytes,
+                  skipPureDart: true,
+                );
+                rgba = nativeDecoded.rgba;
+                resolvedWidth = nativeDecoded.width;
+                resolvedHeight = nativeDecoded.height;
+                usedNativeDecodeFallback = true;
               } catch (_) {
-                pureDecoded = null;
-              }
-              if (pureDecoded == null) {
-                try {
-                  final nativeDecoded = await decodeImageToRgba(bytes);
-                  rgba = nativeDecoded.rgba;
-                  resolvedWidth = nativeDecoded.width;
-                  resolvedHeight = nativeDecoded.height;
-                } catch (_) {
-                  // Fall back to synthetic contour if native decode fails.
-                }
+                // Fall back to synthetic contour if native decode fails.
+                bytes = null;
               }
             }
 
@@ -702,8 +836,12 @@ class TranslateScheduler {
               );
             }
 
-            final hasSourcePixels = rgba != null || bytes != null;
-            final outputs = await _layoutRunner.runPageLayout(
+            final layoutSw = Stopwatch()..start();
+            final shouldAttemptEncodedDecode =
+                rgba == null && bytes != null && bytes.isNotEmpty;
+            var hasSourcePixels =
+                rgba != null || (bytes != null && bytes.isNotEmpty);
+            var outputs = await _layoutRunner.runPageLayout(
               PageLayoutInput(
                 imageWidth: resolvedWidth,
                 imageHeight: resolvedHeight,
@@ -713,12 +851,46 @@ class TranslateScheduler {
                 fontSizePolicy: settings.fontSize,
                 horizontalPolicy: settings.horizontal,
                 generatePatches: needsPatches && hasSourcePixels,
+                abortOnDecodeFailure: shouldAttemptEncodedDecode,
               ),
             );
+            if (shouldAttemptEncodedDecode && outputs.isEmpty) {
+              // Pure-Dart `package:image` could not decode this format (e.g.
+              // extended WebP). Decode once via Flutter's native codec on
+              // demand and re-run layout with real RGBA pixels.
+              try {
+                final nativeDecoded = await decodeImageToRgba(
+                  bytes,
+                  skipPureDart: true,
+                );
+                rgba = nativeDecoded.rgba;
+                resolvedWidth = nativeDecoded.width;
+                resolvedHeight = nativeDecoded.height;
+                usedNativeDecodeFallback = true;
+              } catch (_) {
+                // Native decode also failed: fall back to synthetic geometry.
+                bytes = null;
+              }
+              hasSourcePixels = rgba != null;
+              outputs = await _layoutRunner.runPageLayout(
+                PageLayoutInput(
+                  imageWidth: resolvedWidth,
+                  imageHeight: resolvedHeight,
+                  bubbles: inputs,
+                  encodedImageBytes: null,
+                  decodedRgba: rgba,
+                  fontSizePolicy: settings.fontSize,
+                  horizontalPolicy: settings.horizontal,
+                  generatePatches: needsPatches && hasSourcePixels,
+                  abortOnDecodeFailure: false,
+                ),
+              );
+            }
 
             final outputById = <String, BubbleLayoutOutput>{
               for (final o in outputs) o.bubbleId: o,
             };
+            var unifyPageSecondPass = false;
 
             // Under `unifyPage`, if re-analyzing/re-laying out missed bubbles
             // shifted `unifiedFontSizeNorm` by > 1e-6 relative to any reused
@@ -742,6 +914,7 @@ class TranslateScheduler {
                   }
                 }
                 if (divergedIds.isNotEmpty) {
+                  unifyPageSecondPass = true;
                   final allDivergedAnalyzed = divergedIds.every((id) {
                     for (final b in visibleBubbles) {
                       if (b.id == id) {
@@ -858,6 +1031,7 @@ class TranslateScheduler {
                 }
               }
             }
+            layoutSw.stop();
 
             // Compute post-analysis page layout signature using each bubble's
             // final `sourceEmNorm` and resolved image dimensions so the very
@@ -1148,6 +1322,22 @@ class TranslateScheduler {
               );
             }
 
+            if (_shouldCollectMetrics) {
+              _emitMetrics(
+                PageTranslateMetrics(
+                  gid: finalLayer.gid,
+                  ser: finalLayer.ser,
+                  imageKey: finalLayer.imageKey,
+                  stage: 'render',
+                  isPrefetch: isPrefetch,
+                  layoutMs: layoutSw.elapsedMilliseconds,
+                  patchWriteCount: writtenPatchFiles.length,
+                  unifyPageSecondPass: unifyPageSecondPass,
+                  usedNativeDecodeFallback: usedNativeDecodeFallback,
+                ),
+              );
+            }
+
             return (layer: finalLayer, renders: renders, committed: true);
           },
         );
@@ -1173,6 +1363,7 @@ class TranslateScheduler {
       priority: priorityPrewarm,
       tag: tag,
       freeTextPolicy: freeTextPolicy,
+      isPrefetch: true,
       cancel: cancel,
     );
     if (cancel.isCancelled) {
@@ -1286,27 +1477,107 @@ class TranslateScheduler {
   static String normalizeGalleryLanguage(String? galleryLanguage) =>
       normalizeTranslateLanguageTag(galleryLanguage) ?? 'ja';
 
-  /// Decodes image bytes to RGBA pixels. Tries pure-Dart `package:image` first,
-  /// then falls back to Flutter's native codec (which supports WebP / AVIF /
-  /// HEIC / JPG / PNG). Throws [LocalRecognitionFailed] on empty or corrupt
-  /// bytes instead of synthesizing a blank image.
+  /// O(1) magic-header sniffer for formats that pure-Dart `package:image`
+  /// cannot decode natively (AVIF, HEIC/HEIF, JPEG XL), allowing [renderLayer]
+  /// to bypass an unnecessary isolate decode attempt and go straight to
+  /// Flutter's native codec.
+  static bool isLikelyNativeOnlyImageFormat(Uint8List bytes) {
+    final len = bytes.length;
+    if (len < 2) {
+      return false;
+    }
+    // JPEG XL bare codestream: FF 0A
+    if (bytes[0] == 0xFF && bytes[1] == 0x0A) {
+      return true;
+    }
+    // JPEG XL ISOBMFF container: 00 00 00 0C 4A 58 4C 20 0D 0A 87 0A
+    if (len >= 12 &&
+        bytes[0] == 0x00 &&
+        bytes[1] == 0x00 &&
+        bytes[2] == 0x00 &&
+        bytes[3] == 0x0C &&
+        bytes[4] == 0x4A &&
+        bytes[5] == 0x58 &&
+        bytes[6] == 0x4C &&
+        bytes[7] == 0x20 &&
+        bytes[8] == 0x0D &&
+        bytes[9] == 0x0A &&
+        bytes[10] == 0x87 &&
+        bytes[11] == 0x0A) {
+      return true;
+    }
+    // ISO-BMFF `ftyp` box (AVIF / HEIC / HEIF): bytes[4..8] == "ftyp"
+    if (len >= 12 &&
+        bytes[4] == 0x66 &&
+        bytes[5] == 0x74 &&
+        bytes[6] == 0x79 &&
+        bytes[7] == 0x70) {
+      if (_isNativeOnlyIsoBrand(bytes, 8)) {
+        return true;
+      }
+      // Scan compatible brands inside the `ftyp` box (capped at 64 bytes).
+      final rawBoxSize =
+          (bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3];
+      final limit = math.min(
+        len,
+        rawBoxSize >= 16 ? math.min(rawBoxSize, 64) : 64,
+      );
+      for (var off = 16; off + 4 <= limit; off += 4) {
+        if (_isNativeOnlyIsoBrand(bytes, off)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static bool _isNativeOnlyIsoBrand(Uint8List bytes, int offset) {
+    final b0 = bytes[offset];
+    final b1 = bytes[offset + 1];
+    final b2 = bytes[offset + 2];
+    final b3 = bytes[offset + 3];
+    // 'avif' / 'avis'
+    if (b0 == 0x61 && b1 == 0x76 && b2 == 0x69 && (b3 == 0x66 || b3 == 0x73)) {
+      return true;
+    }
+    // 'heic' / 'heix' / 'hevc' / 'hevx'
+    if (b0 == 0x68 &&
+        b1 == 0x65 &&
+        ((b2 == 0x69 || b2 == 0x76) && (b3 == 0x63 || b3 == 0x78))) {
+      return true;
+    }
+    // 'mif1' / 'msf1'
+    if (b0 == 0x6D && (b1 == 0x69 || b1 == 0x73) && b2 == 0x66 && b3 == 0x31) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Decodes image bytes to RGBA pixels. Tries pure-Dart `package:image` first
+  /// unless [skipPureDart] is set, then falls back to Flutter's native codec
+  /// (which supports WebP / AVIF / HEIC / JPG / PNG). Throws
+  /// [LocalRecognitionFailed] on empty or corrupt bytes instead of synthesizing
+  /// a blank image.
   static Future<({Uint8List rgba, int width, int height})> decodeImageToRgba(
-    Uint8List bytes,
-  ) async {
+    Uint8List bytes, {
+    bool skipPureDart = false,
+  }) async {
     if (bytes.isEmpty) {
       throw const LocalRecognitionFailed('Empty image bytes');
     }
-    try {
-      final decoded = img.decodeImage(bytes);
-      if (decoded != null && decoded.width > 0 && decoded.height > 0) {
-        return (
-          rgba: _extractRgba(decoded),
-          width: decoded.width,
-          height: decoded.height,
-        );
+    if (!skipPureDart) {
+      try {
+        final decoded = img.decodeImage(bytes);
+        if (decoded != null && decoded.width > 0 && decoded.height > 0) {
+          return (
+            rgba: _extractRgba(decoded),
+            width: decoded.width,
+            height: decoded.height,
+          );
+        }
+      } catch (_) {
+        // Fall through to Flutter's native image codec.
       }
-    } catch (_) {
-      // Fall through to Flutter's native image codec.
     }
 
     try {

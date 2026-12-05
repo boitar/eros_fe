@@ -130,11 +130,13 @@ class OcrMangaOcr implements MangaOcrEngine {
     final tokenIds = <int>[bosTokenId];
     var confidenceSum = 0.0;
     var emittedCount = 0;
+    var decoderSteps = 0;
 
     for (var step = 0; step < maxTokens; step++) {
       if (cancel?.isCancelled == true) {
         throw const TranslateCancelled();
       }
+      decoderSteps++;
       final decOut = await decoder.run({
         'input_ids': OrtTensor.int64(Int64List.fromList(tokenIds), [
           1,
@@ -192,7 +194,12 @@ class OcrMangaOcr implements MangaOcrEngine {
     }
 
     final confidence = emittedCount > 0 ? confidenceSum / emittedCount : 0.0;
-    return OcrLine(crop.bubbleId, buffer.toString().trim(), confidence);
+    return OcrLine(
+      crop.bubbleId,
+      buffer.toString().trim(),
+      confidence,
+      decoderSteps: decoderSteps,
+    );
   }
 
   /// Resizes grayscale crop to `size x size` and replicates to 3 normalized

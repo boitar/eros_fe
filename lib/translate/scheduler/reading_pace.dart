@@ -4,8 +4,14 @@ import 'dart:math' as math;
 import '../contract/engine_ports.dart';
 import '../contract/settings.dart';
 
-/// Tracks reader page-turn pace and computes adaptive prefetch window `K` (1–5),
+/// Tracks reader page-turn pace and computes adaptive prefetch window `K`,
 /// accounting for thermal throttling, low-power mode, and Wi-Fi-only policy.
+///
+/// Phase 1 thermal/heat tightening:
+/// - `PrefetchPolicy.auto`: initial `1`, normal `1`, sustained fast turns `2`.
+/// - `DeviceThermal.nominal`: normal policy (`auto` = 1–2, manual preserved).
+/// - `DeviceThermal.fair`: conservative cap `1`.
+/// - `DeviceThermal.serious` / `critical`: `0` (pause prefetch, visible only).
 class ReadingPace {
   ReadingPace({DateTime Function()? clock, this.windowSize = 5})
     : _clock = clock ?? DateTime.now;
@@ -61,7 +67,8 @@ class ReadingPace {
     if (!foreground) {
       return 0;
     }
-    if (condition.thermal == DeviceThermal.critical) {
+    if (condition.thermal == DeviceThermal.serious ||
+        condition.thermal == DeviceThermal.critical) {
       return 0;
     }
     if (condition.lowPower && pauseOnLowPower) {
@@ -71,25 +78,19 @@ class ReadingPace {
       return 0;
     }
     final baseK = adaptiveWindow(policy);
-    if (condition.thermal == DeviceThermal.serious) {
+    if (condition.thermal == DeviceThermal.fair) {
       return math.min(baseK, 1);
     }
     return baseK.clamp(1, 5);
   }
 
   int _computeAutoK() {
-    if (_intervals.isEmpty) {
-      return 2;
+    if (_intervals.length < 2) {
+      return 1;
     }
     final totalMs = _intervals.fold<int>(0, (sum, d) => sum + d.inMilliseconds);
     final avgMs = totalMs / _intervals.length;
-    if (avgMs < 2200) {
-      return 5;
-    }
-    if (avgMs < 4000) {
-      return 3;
-    }
-    if (avgMs < 8000) {
+    if (avgMs < 2500) {
       return 2;
     }
     return 1;

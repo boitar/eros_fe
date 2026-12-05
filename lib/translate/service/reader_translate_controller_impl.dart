@@ -847,6 +847,17 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         cachedLayer,
         _settings.freeText,
       );
+      // Visible-page-first upgrade: when prefetching a neighbor page that
+      // already has a usable legacy (v1/v2) cached layer, skip background
+      // re-detection/OCR/patch rebuild to avoid thermal spikes. The page will
+      // seamlessly upgrade to v3 on demand once it becomes visible.
+      if (isPrefetch &&
+          !forceRetranslate &&
+          cachedLayer != null &&
+          needsDetectionUpgrade &&
+          (cachedLayer.results.isNotEmpty || cachedLayer.bubbles.isNotEmpty)) {
+        return;
+      }
       final canUseCachedLayer =
           cachedLayer != null &&
           (!needsDetectionUpgrade || _needsOnDeviceModels);
@@ -873,6 +884,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             settings: _settings,
             priority: priority,
             tag: tag,
+            isPrefetch: isPrefetch,
             loadBytesIfNeeded: imageRef.loadBytes,
           );
           if (!isStillCurrent() || !rendered.committed) {
@@ -918,6 +930,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
               settings: _settings,
               priority: priority,
               tag: tag,
+              isPrefetch: isPrefetch,
               loadBytesIfNeeded: imageRef.loadBytes,
             );
             if (isStillCurrent() &&
@@ -983,6 +996,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
               priority: priority,
               tag: tag,
               freeTextPolicy: _settings.freeText,
+              isPrefetch: isPrefetch,
               cancel: cancel,
               onStage:
                   (
@@ -1070,6 +1084,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         settings: _settings,
         priority: priority,
         tag: tag,
+        isPrefetch: isPrefetch,
         imageBytes: detected.imageBytes,
         decodedRgba: detected.decodedRgba,
         loadBytesIfNeeded: imageRef.loadBytes,

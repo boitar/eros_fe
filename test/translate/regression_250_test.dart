@@ -9,6 +9,7 @@ import 'package:eros_fe/pages/image_view/translate/reader_translate_bridge.dart'
 import 'package:eros_fe/pages/image_view/translate/translate_layer_painter.dart';
 import 'package:eros_fe/pages/setting/image_translate/image_translate_setting_page.dart';
 import 'package:eros_fe/translate/engine/detector_ogkalu.dart';
+import 'package:eros_fe/translate/engine/model_assets.dart';
 import 'package:eros_fe/translate/engine/sfx_filter.dart';
 import 'package:eros_fe/translate/layout/chamfer_field.dart';
 import 'package:eros_fe/translate/layout/contour_typesetter.dart';
@@ -18,10 +19,12 @@ import 'package:eros_fe/translate/providers/google_provider.dart';
 import 'package:eros_fe/translate/providers/provider_registry.dart';
 import 'package:eros_fe/translate/scheduler/lane_pool.dart';
 import 'package:eros_fe/translate/scheduler/translate_scheduler.dart';
+import 'package:eros_fe/translate/service/image_translate_service.dart';
 import 'package:eros_fe/translate/service/reader_translate_controller_impl.dart';
 import 'package:eros_fe/translate/store/layer_repository.dart';
 import 'package:eros_fe/translate/store/patch_store.dart';
 import 'package:eros_fe/translate/store/secret_store.dart';
+import 'package:eros_fe/translate/store/settings_store.dart';
 import 'package:eros_fe/translate/translate.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -793,15 +796,18 @@ void main() {
           boxes,
           freeTextPolicy: FreeTextPolicy.dialogueOnly,
         );
-        expect(dialogue, hasLength(2));
+        // Phase 1 dialogueOnly pre-filter uses 0.36 floor: keeps 0.42, prunes 0.35 & 0.25.
+        expect(dialogue, hasLength(1));
         expect(dialogue.every((b) => b.isFreeText), isTrue);
-        expect(dialogue.first.textBox.left, closeTo(0.60, 0.001));
+        expect(dialogue.first.textBox.left, closeTo(0.10, 0.001));
 
         final all = DetectorOgkalu.selectBubbles(
           boxes,
           freeTextPolicy: FreeTextPolicy.all,
         );
+        // FreeTextPolicy.all retains the 0.30 floor: keeps 0.42 & 0.35 (sorted right-to-left).
         expect(all, hasLength(2));
+        expect(all.first.textBox.left, closeTo(0.60, 0.001));
       },
     );
 
@@ -3932,6 +3938,603 @@ void main() {
       );
     });
   });
+
+  group('14. Phase 1 thermal & CPU optimizations', () {
+    test('text_free pre-filter keeps 100% real dialogue boxes, prunes low-score noise/extreme geometry, and enforces caps', () {
+      // Real detector-v4-s_int8 scores from mha_left & mha_right (1399x2008):
+      const realSampleBoxes = <DetectedBox>[
+        // mha_left real dialogues: 0.827, 0.702, 0.573, 0.559, 0.509
+        DetectedBox(
+          Rect.fromLTRB(0.10, 0.10, 0.22, 0.28),
+          DetectedClass.textFree,
+          0.827,
+        ),
+        DetectedBox(
+          Rect.fromLTRB(0.30, 0.12, 0.42, 0.24),
+          DetectedClass.textFree,
+          0.702,
+        ),
+        // mha_right lowest real dialogue (`行くよ!`): 0.371 -> MUST be kept!
+        DetectedBox(
+          Rect.fromLTRB(0.55, 0.40, 0.63, 0.50),
+          DetectedClass.textFree,
+          0.371,
+        ),
+        // mha_left speckle (`...`) & SFX (`ソッ`): 0.356 & 0.325 -> pruned in dialogueOnly
+        DetectedBox(
+          Rect.fromLTRB(0.70, 0.60, 0.76, 0.66),
+          DetectedClass.textFree,
+          0.356,
+        ),
+        DetectedBox(
+          Rect.fromLTRB(0.80, 0.70, 0.86, 0.78),
+          DetectedClass.textFree,
+          0.325,
+        ),
+        // Tiny speckle (area < 0.00030) -> pruned even with high score
+        DetectedBox(
+          Rect.fromLTRB(0.02, 0.02, 0.03, 0.03),
+          DetectedClass.textFree,
+          0.90,
+        ),
+        // Extreme pixel aspect (> 14:1 on 1400x2000 image: 14px x 400px = 1:28.5) -> pruned
+        DetectedBox(
+          Rect.fromLTRB(0.50, 0.10, 0.51, 0.30),
+          DetectedClass.textFree,
+          0.85,
+        ),
+      ];
+
+      final dialogueKept = DetectorOgkalu.selectBubbles(
+        realSampleBoxes,
+        freeTextPolicy: FreeTextPolicy.dialogueOnly,
+        imageWidth: 1399,
+        imageHeight: 2008,
+      );
+      expect(dialogueKept, hasLength(3));
+      expect(
+        dialogueKept.map((b) => b.textBox.left).toSet(),
+        equals({0.10, 0.30, 0.55}),
+      );
+
+      final allKept = DetectorOgkalu.selectBubbles(
+        realSampleBoxes,
+        freeTextPolicy: FreeTextPolicy.all,
+        imageWidth: 1399,
+        imageHeight: 2008,
+      );
+      // `all` keeps 0.356 and 0.325 as well, while still pruning tiny speckle & extreme sliver.
+      expect(allKept, hasLength(5));
+
+      // Top-N cap: generate 45 valid non-overlapping textFree boxes with scores 0.40..0.84.
+      final manyBoxes = <DetectedBox>[];
+      for (var i = 0; i < 45; i++) {
+        final col = i % 9;
+        final row = i ~/ 9;
+        final left = 0.02 + col * 0.105;
+        final top = 0.02 + row * 0.19;
+        manyBoxes.add(
+          DetectedBox(
+            Rect.fromLTRB(left, top, left + 0.08, top + 0.14),
+            DetectedClass.textFree,
+            0.40 + i * 0.01,
+          ),
+        );
+      }
+      final cappedDialogue = DetectorOgkalu.selectBubbles(
+        manyBoxes,
+        freeTextPolicy: FreeTextPolicy.dialogueOnly,
+        imageWidth: 1200,
+        imageHeight: 1600,
+      );
+      expect(
+        cappedDialogue,
+        hasLength(DetectorOgkalu.freeTextDialogueMaxCount),
+      );
+      final cappedAll = DetectorOgkalu.selectBubbles(
+        manyBoxes,
+        freeTextPolicy: FreeTextPolicy.all,
+        imageWidth: 1200,
+        imageHeight: 1600,
+      );
+      expect(cappedAll, hasLength(DetectorOgkalu.freeTextAllMaxCount));
+    });
+
+    test('Visible-page-first v2->v3 upgrade skips prefetch on usable legacy cache, prefetches fresh pages, and upgrades on visible', () async {
+      final tempDir = await Directory.systemTemp.createTemp('phase1_v2_upg');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final sample = _drawColoredBubble(
+        bg: img.ColorRgba8(250, 250, 250, 255),
+        ink: img.ColorRgba8(20, 20, 20, 255),
+      );
+      final pngBytes = Uint8List.fromList(img.encodePng(sample.image));
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+      final detector = _CountingBoxDetector([
+        DetectedBox(sample.textBox, DetectedClass.textBubble, 0.92),
+        DetectedBox(sample.bubbleBox, DetectedClass.bubble, 0.90),
+      ]);
+      final ocr = _StepReportingOcr(stepsPerCrop: 7);
+      final recordedMetrics = <PageTranslateMetrics>[];
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: detector,
+        ocr: ocr,
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+        onMetrics: recordedMetrics.add,
+      );
+
+      // Page 1: already up-to-date v3 cached.
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:p1',
+          gid: '251',
+          ser: 1,
+          imageWidth: 320,
+          imageHeight: 420,
+          detectorId: detector.id,
+          ocrId: ocr.id,
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          detectionGeneration: 1,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          bubbles: [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: sample.textBox,
+              bubbleBox: sample.bubbleBox,
+              orientation: TextOrientation.vertical,
+              sourceText: '第一页',
+            ),
+          ],
+          results: {
+            'system:v1:-:zh-Hans': TranslationSourceResult(
+              resultKey: 'system:v1:-:zh-Hans',
+              sourceId: 'system',
+              versions: [
+                TranslationVersion(
+                  texts: const {'b0': '第一页译文'},
+                  createdAt: DateTime.utc(2026, 12, 5),
+                  ocrRevisions: const {'b0': 0},
+                ),
+              ],
+              current: 0,
+            ),
+          },
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+
+      // Page 2: usable legacy v2 cache with a user manual edit pin.
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:p2',
+          gid: '251',
+          ser: 2,
+          imageWidth: 320,
+          imageHeight: 420,
+          detectorId: detector.id,
+          ocrId: ocr.id,
+          sourceLang: 'ja',
+          pipelineVersion: 2,
+          detectionGeneration: 1,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          bubbles: [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: sample.textBox,
+              bubbleBox: sample.bubbleBox,
+              orientation: TextOrientation.vertical,
+              sourceText: '第二页旧',
+            ),
+          ],
+          results: {
+            'system:v1:-:zh-Hans': TranslationSourceResult(
+              resultKey: 'system:v1:-:zh-Hans',
+              sourceId: 'system',
+              versions: [
+                TranslationVersion(
+                  texts: const {'b0': '旧版译文'},
+                  createdAt: DateTime.utc(2026, 12, 4),
+                  ocrRevisions: const {'b0': 0},
+                ),
+              ],
+              current: 0,
+            ),
+          },
+          pins: const {'b0': BubblePin(bubbleId: 'b0', editedText: '用户精修台词')},
+          updatedAt: DateTime.utc(2026, 12, 4),
+        ),
+      );
+
+      // Page 3: fresh uncached page (should still be prefetched when page 2 is visible).
+      final registry = ProviderRegistry(
+        nativeBridge: _StubNativeTranslateBridge(),
+        secretStore: InMemorySecretStore(),
+        isWindowsOverride: false,
+      );
+      final settingsNotifier = ValueNotifier(
+        const ImageTranslateSettings(prefetch: PrefetchPolicy.p1),
+      );
+      addTearDown(settingsNotifier.dispose);
+      final modelNotifier = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelNotifier.dispose);
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: '251',
+          galleryLanguage: 'japanese',
+          images: _MultiPageImageSource({
+            1: ('eh:p1', pngBytes),
+            2: ('eh:p2', pngBytes),
+            3: ('eh:p3', pngBytes),
+          }),
+        ),
+        settingsListenable: settingsNotifier,
+        updateSettings: (fn) async {
+          settingsNotifier.value = fn(settingsNotifier.value);
+        },
+        repository: repo,
+        patchStore: patchStore,
+        registry: registry,
+        scheduler: scheduler,
+        deviceCondition: _StubDeviceConditionProbe(),
+        modelStateListenable: modelNotifier,
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller.dispose);
+
+      // Enable on page 1 -> page 2 is prefetched (prefetch=p1), MUST skip v2->v3 upgrade!
+      await controller.setEnabled(true);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+
+      expect(
+        detector.detectCount,
+        equals(0),
+        reason: 'Prefetch must NOT trigger v2->v3 detection upgrade on usable legacy cache',
+      );
+      expect((await repo.getLayer('eh:p2'))!.pipelineVersion, equals(2));
+
+      // Now flip to page 2 (visible): page 2 upgrades v2->v3 preserving manual pin,
+      // AND page 3 (fresh uncached) is prefetched normally.
+      controller.onVisibleGroupChanged(const [2], jump: false);
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while ((controller.page(2).value.phase != PageTranslatePhase.ready ||
+              (await repo.getLayer('eh:p3')) == null) &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      final upgradedP2 = (await repo.getLayer('eh:p2'))!;
+      expect(
+        upgradedP2.pipelineVersion,
+        equals(TranslationLayer.currentPipelineVersion),
+      );
+      expect(upgradedP2.pins['b0']?.editedText, equals('用户精修台词'));
+      expect(controller.page(2).value.bubbles.first.text, equals('用户精修台词'));
+
+      final prefetchedP3 = await repo.getLayer('eh:p3');
+      expect(
+        prefetchedP3,
+        isNotNull,
+        reason: 'Fresh uncached neighbor page must still prefetch normally',
+      );
+      expect(
+        prefetchedP3!.pipelineVersion,
+        equals(TranslationLayer.currentPipelineVersion),
+      );
+
+      // Metrics verify upgrade source version & prefetch flags.
+      final p2DetectMetric = recordedMetrics.firstWhere(
+        (m) => m.stage == 'detect_ocr' && m.ser == 2,
+      );
+      expect(p2DetectMetric.isPrefetch, isFalse);
+      expect(p2DetectMetric.upgradedFromVersion, equals(2));
+      expect(p2DetectMetric.ocrDecoderSteps, equals(7));
+
+      final p3DetectMetric = recordedMetrics.firstWhere(
+        (m) => m.stage == 'detect_ocr' && m.ser == 3,
+      );
+      expect(p3DetectMetric.isPrefetch, isTrue);
+      expect(p3DetectMetric.upgradedFromVersion, isNull);
+    });
+
+    test('renderLayer avoids main-isolate double decode, sniffs AVIF/HEIC/JXL headers in O(1), falls back on abortOnDecodeFailure, and rechecked hit skips loadBytes', () async {
+      // 1. O(1) native-only format magic-header detection.
+      expect(
+        TranslateScheduler.isLikelyNativeOnlyImageFormat(
+          Uint8List.fromList([
+            0x00,
+            0x00,
+            0x00,
+            0x1C,
+            0x66,
+            0x74,
+            0x79,
+            0x70,
+            0x61,
+            0x76,
+            0x69,
+            0x66, // ftyp avif
+          ]),
+        ),
+        isTrue,
+      );
+      expect(
+        TranslateScheduler.isLikelyNativeOnlyImageFormat(
+          Uint8List.fromList([
+            0x00,
+            0x00,
+            0x00,
+            0x18,
+            0x66,
+            0x74,
+            0x79,
+            0x70,
+            0x68,
+            0x65,
+            0x69,
+            0x63, // ftyp heic
+          ]),
+        ),
+        isTrue,
+      );
+      expect(
+        TranslateScheduler.isLikelyNativeOnlyImageFormat(
+          Uint8List.fromList([0xFF, 0x0A, 0x00, 0x00]), // JXL bare codestream
+        ),
+        isTrue,
+      );
+      expect(
+        TranslateScheduler.isLikelyNativeOnlyImageFormat(
+          Uint8List.fromList([
+            0x89,
+            0x50,
+            0x4E,
+            0x47,
+            0x0D,
+            0x0A,
+            0x1A,
+            0x0A, // PNG
+          ]),
+        ),
+        isFalse,
+      );
+      expect(
+        TranslateScheduler.isLikelyNativeOnlyImageFormat(
+          Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]), // JPEG
+        ),
+        isFalse,
+      );
+
+      // 2. Warm-cache miss with PNG forwards encodedImageBytes directly to LayoutIsolateRunner
+      //    with decodedRgba == null and abortOnDecodeFailure == true (no main-isolate decode).
+      final tempDir = await Directory.systemTemp.createTemp('phase1_decode');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final sample = _drawColoredBubble(
+        bg: img.ColorRgba8(248, 248, 248, 255),
+        ink: img.ColorRgba8(20, 20, 20, 255),
+      );
+      final pngBytes = Uint8List.fromList(img.encodePng(sample.image));
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+      final inspectingRunner = _InspectingLayoutRunner();
+      final metrics = <PageTranslateMetrics>[];
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _CountingBoxDetector(const []),
+        ocr: _StepReportingOcr(stepsPerCrop: 5),
+        layoutRunner: inspectingRunner,
+        onMetrics: metrics.add,
+      );
+
+      final layer = TranslationLayer(
+        imageKey: 'eh:nodbl',
+        gid: '251',
+        ser: 1,
+        imageWidth: 320,
+        imageHeight: 420,
+        detectorId: 'det',
+        ocrId: 'ocr',
+        sourceLang: 'ja',
+        pipelineVersion: TranslationLayer.currentPipelineVersion,
+        detectionGeneration: 1,
+        freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+        bubbles: [
+          TranslationBubble(
+            id: 'b0',
+            order: 0,
+            kind: BubbleKind.dialogue,
+            textBox: sample.textBox,
+            bubbleBox: sample.bubbleBox,
+            orientation: TextOrientation.vertical,
+            sourceText: '测试',
+          ),
+        ],
+        results: {
+          'system:v1:-:zh-Hans': TranslationSourceResult(
+            resultKey: 'system:v1:-:zh-Hans',
+            sourceId: 'system',
+            versions: [
+              TranslationVersion(
+                texts: const {'b0': '测试译文'},
+                createdAt: DateTime.utc(2026, 12, 5),
+                ocrRevisions: const {'b0': 0},
+              ),
+            ],
+            current: 0,
+          ),
+        },
+        updatedAt: DateTime.utc(2026, 12, 5),
+      );
+      await repo.saveLayer(layer);
+
+      final res = await scheduler.renderLayer(
+        layer: layer,
+        resultKey: 'system:v1:-:zh-Hans',
+        settings: const ImageTranslateSettings(),
+        priority: TranslateScheduler.priorityVisible,
+        tag: 'visible:1',
+        loadBytesIfNeeded: () async => pngBytes,
+      );
+      expect(res.committed, isTrue);
+      expect(res.renders, hasLength(1));
+      expect(inspectingRunner.inputs, hasLength(1));
+      expect(inspectingRunner.inputs.first.encodedImageBytes, isNotNull);
+      expect(inspectingRunner.inputs.first.decodedRgba, isNull);
+      expect(inspectingRunner.inputs.first.abortOnDecodeFailure, isTrue);
+      expect(metrics.last.usedNativeDecodeFallback, isFalse);
+      expect(metrics.last.patchWriteCount, equals(1));
+      expect(metrics.last.toLogLine(), contains('[TranslatePerf]'));
+
+      // 3. abortOnDecodeFailure returning empty triggers native fallback + second layout call.
+      final fallbackRunner = _InspectingLayoutRunner(
+        simulateDecodeFailureOnFirstCall: true,
+      );
+      final fallbackMetrics = <PageTranslateMetrics>[];
+      final fallbackScheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _CountingBoxDetector(const []),
+        ocr: _StepReportingOcr(stepsPerCrop: 5),
+        layoutRunner: fallbackRunner,
+        onMetrics: fallbackMetrics.add,
+      );
+      final fallbackRes = await fallbackScheduler.renderLayer(
+        layer: layer,
+        resultKey: 'system:v1:-:zh-Hans',
+        settings: const ImageTranslateSettings(),
+        priority: TranslateScheduler.priorityVisible,
+        tag: 'visible:1',
+        loadBytesIfNeeded: () async => pngBytes,
+      );
+      expect(fallbackRes.committed, isTrue);
+      expect(fallbackRunner.inputs, hasLength(2));
+      expect(fallbackRunner.inputs[0].abortOnDecodeFailure, isTrue);
+      expect(fallbackRunner.inputs[1].abortOnDecodeFailure, isFalse);
+      expect(fallbackRunner.inputs[1].encodedImageBytes, isNull);
+      expect(fallbackRunner.inputs[1].decodedRgba, isNotNull);
+      expect(fallbackMetrics.last.usedNativeDecodeFallback, isTrue);
+
+      // 4. ensureDetectedLayer rechecked cache hit inside model lane skips loadBytes().
+      final blocker = Completer<void>();
+      final lanes = TranslateLanePool();
+      final blockingHandle = lanes.model.enqueue<void>(
+        priority: 0,
+        tag: 'block',
+        action: () => blocker.future,
+      );
+      var loadBytesCalls = 0;
+      final recheckScheduler = TranslateScheduler(
+        lanes: lanes,
+        repository: repo,
+        patchStore: patchStore,
+        detector: _CountingBoxDetector(const []),
+        ocr: _StepReportingOcr(stepsPerCrop: 5),
+      );
+      final pending = recheckScheduler.ensureDetectedLayer(
+        gid: '251',
+        imageRef: TranslateImageRef(
+          ser: 9,
+          imageKey: 'eh:recheck-hit',
+          loadBytes: () async {
+            loadBytesCalls++;
+            return pngBytes;
+          },
+        ),
+        sourceLang: 'ja',
+        priority: 10,
+        tag: 'prefetch:9',
+      );
+      // Simulate another worker committing the up-to-date v3 layer while queued.
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await repo.saveLayer(layer.copyWith(imageKey: 'eh:recheck-hit', ser: 9));
+      blocker.complete();
+      await blockingHandle.future;
+      final recheckOut = await pending;
+      expect(recheckOut.layer.imageKey, equals('eh:recheck-hit'));
+      expect(
+        loadBytesCalls,
+        equals(0),
+        reason: 'rechecked cache hit must skip imageRef.loadBytes()',
+      );
+    });
+
+    test('ImageTranslateService.prewarmGallery skips prewarm when thermal is serious', () async {
+      final tempDir = await Directory.systemTemp.createTemp('phase1_thermal');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final detector = _CountingBoxDetector(const []);
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+      final secrets = InMemorySecretStore();
+      final settingsStore = InMemorySettingsStore(
+        const ImageTranslateSettings(),
+      );
+      final seriousProbe = _FixedDeviceConditionProbe(
+        const DeviceCondition(DeviceThermal.serious, false, true, false),
+      );
+      final service = ImageTranslateService(
+        settingsStore: settingsStore,
+        secretStore: secrets,
+        repository: repo,
+        patchStore: patchStore,
+        modelAssets: ModelAssetsManager(
+          modelsDir: '${tempDir.path}/models',
+          specs: const [],
+        ),
+        nativeBridge: _StubNativeTranslateBridge(),
+        deviceCondition: seriousProbe,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeTranslateBridge(),
+          secretStore: secrets,
+          isWindowsOverride: false,
+        ),
+        scheduler: TranslateScheduler(
+          lanes: TranslateLanePool(),
+          repository: repo,
+          patchStore: patchStore,
+          detector: detector,
+          ocr: _StepReportingOcr(stepsPerCrop: 3),
+        ),
+        initialSettings: const ImageTranslateSettings(),
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(service.dispose);
+
+      var loadedBytes = false;
+      await service.prewarmGallery(
+        GalleryPrewarmRequest(
+          gid: '999',
+          galleryLanguage: 'japanese',
+          firstImage: TranslateImageRef(
+            ser: 1,
+            imageKey: 'eh:prewarm-serious',
+            loadBytes: () async {
+              loadedBytes = true;
+              return Uint8List(0);
+            },
+          ),
+        ),
+      );
+      expect(loadedBytes, isFalse);
+      expect(detector.detectCount, equals(0));
+    });
+  });
 }
 
 class _CountingLayoutRunner extends LayoutIsolateRunner {
@@ -4076,4 +4679,119 @@ class _BatchRecordingOcr implements MangaOcrEngine {
       yield OcrLine(crop.bubbleId, '原文${crop.bubbleId}', 0.95);
     }
   }
+}
+
+class _CountingBoxDetector implements BubbleDetector {
+  _CountingBoxDetector(this.boxes);
+
+  final List<DetectedBox> boxes;
+  int detectCount = 0;
+
+  @override
+  String get id => 'counting-box-detector';
+
+  @override
+  int get inputSize => 640;
+
+  @override
+  bool get loaded => true;
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  Future<void> unload() async {}
+
+  @override
+  Future<DetectionResult> detect(DetectorInput input) async {
+    detectCount++;
+    return DetectionResult(boxes, const Duration(milliseconds: 5));
+  }
+}
+
+class _StepReportingOcr implements MangaOcrEngine {
+  _StepReportingOcr({required this.stepsPerCrop});
+
+  final int stepsPerCrop;
+
+  @override
+  String get id => 'step-reporting-ocr';
+
+  @override
+  bool get loaded => true;
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  Future<void> unload() async {}
+
+  @override
+  Stream<OcrLine> recognize(List<OcrCrop> crops, {CancelToken? cancel}) async* {
+    for (final crop in crops) {
+      yield OcrLine(
+        crop.bubbleId,
+        '原文${crop.bubbleId}',
+        0.95,
+        decoderSteps: stepsPerCrop,
+      );
+    }
+  }
+}
+
+class _MultiPageImageSource implements ReaderImageSource {
+  _MultiPageImageSource(this.pages);
+
+  final Map<int, (ImageKey, Uint8List)> pages;
+
+  @override
+  int get fileCount => pages.length;
+
+  @override
+  List<int> groupOf(int ser) => [ser];
+
+  @override
+  Future<TranslateImageRef?> resolve(int ser, {CancelToken? cancel}) async {
+    final entry = pages[ser];
+    if (entry == null) {
+      return null;
+    }
+    return TranslateImageRef(
+      ser: ser,
+      imageKey: entry.$1,
+      loadBytes: () async => entry.$2,
+    );
+  }
+}
+
+class _InspectingLayoutRunner extends LayoutIsolateRunner {
+  _InspectingLayoutRunner({this.simulateDecodeFailureOnFirstCall = false})
+    : super(useIsolate: false);
+
+  final bool simulateDecodeFailureOnFirstCall;
+  final List<PageLayoutInput> inputs = <PageLayoutInput>[];
+
+  @override
+  Future<List<BubbleLayoutOutput>> runPageLayout(PageLayoutInput input) async {
+    inputs.add(input);
+    if (simulateDecodeFailureOnFirstCall &&
+        inputs.length == 1 &&
+        input.abortOnDecodeFailure) {
+      return const <BubbleLayoutOutput>[];
+    }
+    return LayoutIsolateRunner.computePageLayoutSync(input);
+  }
+}
+
+class _FixedDeviceConditionProbe implements DeviceConditionProbe {
+  _FixedDeviceConditionProbe(this.current);
+
+  @override
+  final DeviceCondition current;
+
+  @override
+  Stream<DeviceCondition> get changes => const Stream.empty();
+
+  @override
+  Future<void> excludeFromBackup(String path) async {}
 }

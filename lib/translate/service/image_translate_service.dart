@@ -150,9 +150,11 @@ class ImageTranslateService implements ImageTranslateHost {
       return;
     }
 
-    // Respect Wi-Fi-only & low-power policies for prewarm.
+    // Respect Wi-Fi-only, thermal throttling (serious/critical), & low-power
+    // policies for background prewarm.
     final cond = deviceCondition.current;
-    if (cond.thermal == DeviceThermal.critical ||
+    if (cond.thermal == DeviceThermal.serious ||
+        cond.thermal == DeviceThermal.critical ||
         (cond.lowPower && currentSettings.pauseOnLowPower)) {
       return;
     }

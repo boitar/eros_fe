@@ -54,9 +54,15 @@ class OcrCrop {
 
 @immutable
 class OcrLine {
-  const OcrLine(this.bubbleId, this.text, this.confidence);
+  const OcrLine(
+    this.bubbleId,
+    this.text,
+    this.confidence, {
+    this.decoderSteps = 0,
+  });
   final String bubbleId, text;
   final double confidence;
+  final int decoderSteps;
 }
 
 abstract interface class MangaOcrEngine {

@@ -139,6 +139,7 @@ class PageLayoutInput {
     this.fontSizePolicy = FontSizePolicy.perBubble,
     this.horizontalPolicy = HorizontalTextPolicy.followSource,
     this.generatePatches = true,
+    this.abortOnDecodeFailure = false,
   });
 
   final int imageWidth;
@@ -152,6 +153,12 @@ class PageLayoutInput {
   final FontSizePolicy fontSizePolicy;
   final HorizontalTextPolicy horizontalPolicy;
   final bool generatePatches;
+
+  /// When true and [encodedImageBytes] is provided (with [decodedRgba] null),
+  /// aborts immediately with an empty list if `img.decodeImage` fails so the
+  /// caller can fall back to Flutter's native codec without burning CPU on a
+  /// throwaway synthetic layout pass.
+  final bool abortOnDecodeFailure;
 }
 
 @immutable

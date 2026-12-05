@@ -296,19 +296,40 @@ class DetectorOgkalu implements BubbleDetector {
     ];
   }
 
+  /// Conservative OCR pre-filter thresholds for standalone `text_free`
+  /// detections (verified against real `mha_crop`, `mha_left`, `mha_right`, and
+  /// `p024` samples so real hand-written dialogue like `麗日さん！`,
+  /// `…とファンの人かな`, `きをつけてね〜`, `いや…！？`, `行くよ!` (0.371+) is
+  /// 100% preserved while low-score SFX/noise like `ソッ` (0.325) and `...`
+  /// (0.356) is pruned before 128-step autoregressive OCR).
+  static const double freeTextDialogueMinScore = 0.36;
+  static const double freeTextAllMinScore = 0.30;
+  static const int freeTextDialogueMaxCount = 18;
+  static const int freeTextAllMaxCount = 36;
+  static const double _freeTextDialogueMinSide = 0.012;
+  static const double _freeTextAllMinSide = 0.010;
+  static const double _freeTextDialogueMinArea = 0.00025;
+  static const double _freeTextAllMinArea = 0.00018;
+  static const double _freeTextDialogueMaxArea = 0.55;
+  static const double _freeTextAllMaxArea = 0.60;
+  static const double _freeTextDialogueMaxPixelAspect = 14.0;
+  static const double _freeTextAllMaxPixelAspect = 16.0;
+
   /// Filters and matches detections according to [freeTextPolicy]:
   /// - `off`: dialogue bubbles & `text_bubble` boxes only.
-  /// - `dialogueOnly` / `all`: also includes standalone `text_free` boxes
-  ///   (score >= [freeTextMinScore], independent NMS, non-overlapping with
-  ///   already-matched `text_bubble`s) tagged `isFreeText: true` so OCR + SFX
-  ///   filtering can run cleanly even on bubble-free galleries.
+  /// - `dialogueOnly`: includes standalone `text_free` boxes passing
+  ///   conservative score (`>= 0.36`), area/side, pixel-aspect (`[1/14, 14]`),
+  ///   and per-page top-18 score cap so low-score SFX/speckles skip OCR.
+  /// - `all`: keeps low `0.30` recall with micro-noise & top-36 safety cap.
   static List<
     ({Rect textBox, Rect? bubbleBox, BubbleKind kind, bool isFreeText})
   >
   selectBubbles(
     List<DetectedBox> boxes, {
     required FreeTextPolicy freeTextPolicy,
-    double freeTextMinScore = 0.32,
+    double? freeTextMinScore,
+    int? imageWidth,
+    int? imageHeight,
   }) {
     final bubbleBoxes = boxes
         .where((b) => b.cls == DetectedClass.bubble)
@@ -372,16 +393,64 @@ class DetectorOgkalu implements BubbleDetector {
     }
 
     if (freeTextPolicy != FreeTextPolicy.off) {
-      final rawFree = boxes
-          .where(
-            (b) =>
-                b.cls == DetectedClass.textFree && b.score >= freeTextMinScore,
-          )
-          .toList();
+      final isDialogueOnly = freeTextPolicy == FreeTextPolicy.dialogueOnly;
+      final minScore =
+          freeTextMinScore ??
+          (isDialogueOnly ? freeTextDialogueMinScore : freeTextAllMinScore);
+      final minSide = isDialogueOnly
+          ? _freeTextDialogueMinSide
+          : _freeTextAllMinSide;
+      final minArea = isDialogueOnly
+          ? _freeTextDialogueMinArea
+          : _freeTextAllMinArea;
+      final maxArea = isDialogueOnly
+          ? _freeTextDialogueMaxArea
+          : _freeTextAllMaxArea;
+      final maxAspect = isDialogueOnly
+          ? _freeTextDialogueMaxPixelAspect
+          : _freeTextAllMaxPixelAspect;
+      final maxCount = isDialogueOnly
+          ? freeTextDialogueMaxCount
+          : freeTextAllMaxCount;
+      final hasPixelDims =
+          imageWidth != null &&
+          imageWidth > 0 &&
+          imageHeight != null &&
+          imageHeight > 0;
+
+      final rawFree = <DetectedBox>[];
+      for (final b in boxes) {
+        if (b.cls != DetectedClass.textFree || b.score < minScore) {
+          continue;
+        }
+        final w = b.rect.width;
+        final h = b.rect.height;
+        if (w < minSide || h < minSide) {
+          continue;
+        }
+        final area = w * h;
+        if (area < minArea || area > maxArea) {
+          continue;
+        }
+        final pixelAspect = hasPixelDims
+            ? (w * imageWidth) / math.max(1e-6, h * imageHeight)
+            : w / math.max(1e-6, h);
+        if (pixelAspect > maxAspect || pixelAspect < (1.0 / maxAspect)) {
+          continue;
+        }
+        rawFree.add(b);
+      }
+
+      // `applyNms` sorts candidates by score descending, so capping after
+      // overlap filtering keeps the highest-confidence free-text candidates.
       final dedupedFree = applyNms(rawFree, iouThreshold: 0.45);
       final existingTextRects = <Rect>[for (final m in matched) m.textBox];
 
+      var keptFreeCount = 0;
       for (final tf in dedupedFree) {
+        if (keptFreeCount >= maxCount) {
+          break;
+        }
         var overlapsExisting = false;
         for (final existing in existingTextRects) {
           if (_iou(tf.rect, existing) >= 0.35 ||
@@ -400,6 +469,7 @@ class DetectorOgkalu implements BubbleDetector {
           kind: BubbleKind.narration,
           isFreeText: true,
         ));
+        keptFreeCount++;
       }
 
       // Re-sort combined bubbles + free text in Japanese manga reading order.
