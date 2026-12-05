@@ -181,6 +181,7 @@ class ImageTranslateService implements ImageTranslateHost {
         provider: provider,
         targetLang: currentSettings.targetLang,
         freeTextPolicy: currentSettings.freeText,
+        requestTimeoutSeconds: currentSettings.requestTimeoutSeconds,
         cancel: cancel,
       );
     } on TranslateCancelled {
@@ -309,6 +310,7 @@ class ImageTranslateService implements ImageTranslateHost {
       priceCnyPer1kTokens: draft.priceCnyPer1kTokens,
     );
     final targetLang = _settings.value.targetLang;
+    final requestTimeoutSeconds = _settings.value.requestTimeoutSeconds;
 
     switch (draft.kind) {
       case TranslateSourceKind.openAiCompatible:
@@ -319,7 +321,10 @@ class ImageTranslateService implements ImageTranslateHost {
           httpClient: httpClient,
           ephemeralApiKey: apiKey,
         );
-        return provider.testConnection(to: targetLang);
+        return provider.testConnection(
+          to: targetLang,
+          requestTimeoutSeconds: requestTimeoutSeconds,
+        );
       case TranslateSourceKind.deepl:
         final provider = DeepLProvider(
           config: tempConfig,
@@ -327,7 +332,10 @@ class ImageTranslateService implements ImageTranslateHost {
           httpClient: httpClient,
           ephemeralApiKey: apiKey,
         );
-        return provider.testConnection(to: targetLang);
+        return provider.testConnection(
+          to: targetLang,
+          requestTimeoutSeconds: requestTimeoutSeconds,
+        );
       case TranslateSourceKind.biliIndex:
         return const SourceTestResult(
           ok: false,
@@ -355,6 +363,7 @@ class ImageTranslateService implements ImageTranslateHost {
                   segments: const [
                     SourceSegment('s0', sample, BubbleKind.dialogue),
                   ],
+                  requestTimeoutSeconds: requestTimeoutSeconds,
                 ),
               )
               .toList();

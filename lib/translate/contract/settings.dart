@@ -32,6 +32,8 @@ class ImageTranslateSettings {
     this.targetLang = 'zh-Hans',
     this.onOpen = OpenGalleryBehavior.rememberPerGallery,
     this.onSourceError = SourceErrorPolicy.askToSwitch,
+    this.requestTimeoutSeconds = defaultRequestTimeoutSeconds,
+    this.fallbackOnTimeout = false,
     this.sourceOrder = const ['system', 'google'],
     this.customSources = const [],
     this.fontFamily = 'system',
@@ -55,6 +57,10 @@ class ImageTranslateSettings {
         onOpen: OpenGalleryBehavior.values.asNameMap()[json['onOpen']],
         onSourceError: SourceErrorPolicy.values
             .asNameMap()[json['onSourceError']],
+        requestTimeoutSeconds: json.containsKey('requestTimeoutSeconds')
+            ? normalizeRequestTimeoutSeconds(json['requestTimeoutSeconds'])
+            : defaultRequestTimeoutSeconds,
+        fallbackOnTimeout: json['fallbackOnTimeout'] as bool?,
         sourceOrder: (json['sourceOrder'] as List<Object?>?)
             ?.cast<String>()
             .toList(),
@@ -76,11 +82,48 @@ class ImageTranslateSettings {
       );
 
   static const String hiveKey = 'image_translate_settings_v1';
+  static const int defaultRequestTimeoutSeconds = 60;
+  static const int maxRequestTimeoutSeconds = 3600;
+  static const List<int> requestTimeoutOptions = <int>[
+    30,
+    45,
+    60,
+    120,
+    180,
+    300,
+    0,
+  ];
+
+  /// Validates a serialized timeout value in seconds (`0` = unlimited,
+  /// negatives/non-numeric fall back to [defaultRequestTimeoutSeconds],
+  /// oversized values clamp to [maxRequestTimeoutSeconds]).
+  static int normalizeRequestTimeoutSeconds(Object? raw) {
+    if (raw is! num) {
+      return defaultRequestTimeoutSeconds;
+    }
+    final value = raw.toInt();
+    if (value < 0) {
+      return defaultRequestTimeoutSeconds;
+    }
+    if (value > maxRequestTimeoutSeconds) {
+      return maxRequestTimeoutSeconds;
+    }
+    return value;
+  }
+
   final int schemaVersion;
   final bool showButton;
   final String targetLang;
   final OpenGalleryBehavior onOpen;
   final SourceErrorPolicy onSourceError;
+
+  /// Per-request HTTP timeout in seconds (`0` = unlimited wait).
+  final int requestTimeoutSeconds;
+
+  /// Whether a [RequestTimedOut] failure automatically switches to a free
+  /// fallback source. Defaults to `false` so slow high-quality sources stay
+  /// selected unless the user explicitly opts in.
+  final bool fallbackOnTimeout;
   final List<String> sourceOrder;
   final List<TranslateSourceConfig> customSources;
   final String fontFamily;
@@ -101,6 +144,8 @@ class ImageTranslateSettings {
     String? targetLang,
     OpenGalleryBehavior? onOpen,
     SourceErrorPolicy? onSourceError,
+    int? requestTimeoutSeconds,
+    bool? fallbackOnTimeout,
     List<String>? sourceOrder,
     List<TranslateSourceConfig>? customSources,
     String? fontFamily,
@@ -120,6 +165,10 @@ class ImageTranslateSettings {
     targetLang: targetLang ?? this.targetLang,
     onOpen: onOpen ?? this.onOpen,
     onSourceError: onSourceError ?? this.onSourceError,
+    requestTimeoutSeconds: requestTimeoutSeconds == null
+        ? this.requestTimeoutSeconds
+        : normalizeRequestTimeoutSeconds(requestTimeoutSeconds),
+    fallbackOnTimeout: fallbackOnTimeout ?? this.fallbackOnTimeout,
     sourceOrder: sourceOrder ?? this.sourceOrder,
     customSources: customSources ?? this.customSources,
     fontFamily: fontFamily ?? this.fontFamily,
@@ -141,6 +190,8 @@ class ImageTranslateSettings {
     'targetLang': targetLang,
     'onOpen': onOpen.name,
     'onSourceError': onSourceError.name,
+    'requestTimeoutSeconds': requestTimeoutSeconds,
+    'fallbackOnTimeout': fallbackOnTimeout,
     'sourceOrder': sourceOrder,
     'customSources': customSources.map((source) => source.toJson()).toList(),
     'fontFamily': fontFamily,
@@ -155,4 +206,56 @@ class ImageTranslateSettings {
     'retention': retention.name,
     'longPressDiscovered': longPressDiscovered,
   };
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    return other is ImageTranslateSettings &&
+        other.schemaVersion == schemaVersion &&
+        other.showButton == showButton &&
+        other.targetLang == targetLang &&
+        other.onOpen == onOpen &&
+        other.onSourceError == onSourceError &&
+        other.requestTimeoutSeconds == requestTimeoutSeconds &&
+        other.fallbackOnTimeout == fallbackOnTimeout &&
+        listEquals(other.sourceOrder, sourceOrder) &&
+        listEquals(other.customSources, customSources) &&
+        other.fontFamily == fontFamily &&
+        other.fontSize == fontSize &&
+        other.sfx == sfx &&
+        other.freeText == freeText &&
+        other.horizontal == horizontal &&
+        other.prefetch == prefetch &&
+        other.wifiOnly == wifiOnly &&
+        other.pauseOnLowPower == pauseOnLowPower &&
+        other.recognition == recognition &&
+        other.retention == retention &&
+        other.longPressDiscovered == longPressDiscovered;
+  }
+
+  @override
+  int get hashCode => Object.hashAll(<Object?>[
+    schemaVersion,
+    showButton,
+    targetLang,
+    onOpen,
+    onSourceError,
+    requestTimeoutSeconds,
+    fallbackOnTimeout,
+    Object.hashAll(sourceOrder),
+    Object.hashAll(customSources),
+    fontFamily,
+    fontSize,
+    sfx,
+    freeText,
+    horizontal,
+    prefetch,
+    wifiOnly,
+    pauseOnLowPower,
+    recognition,
+    retention,
+    longPressDiscovered,
+  ]);
 }

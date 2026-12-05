@@ -432,6 +432,8 @@ class TranslateScheduler {
     required int priority,
     required String tag,
     FreeTextPolicy freeTextPolicy = FreeTextPolicy.dialogueOnly,
+    int requestTimeoutSeconds =
+        ImageTranslateSettings.defaultRequestTimeoutSeconds,
     bool forceRetranslate = false,
     List<String> context = const [],
     List<String>? onlyBubbleIds,
@@ -482,6 +484,7 @@ class TranslateScheduler {
               SourceSegment(b.id, b.sourceText, b.kind),
           ],
           context: context,
+          requestTimeoutSeconds: requestTimeoutSeconds,
         );
 
         final existingTexts =
@@ -1389,6 +1392,8 @@ class TranslateScheduler {
     required String targetLang,
     required CancelToken cancel,
     FreeTextPolicy freeTextPolicy = FreeTextPolicy.dialogueOnly,
+    int requestTimeoutSeconds =
+        ImageTranslateSettings.defaultRequestTimeoutSeconds,
   }) async {
     final tag = 'prewarm:${request.gid}';
     final sourceLang = normalizeGalleryLanguage(request.galleryLanguage);
@@ -1412,6 +1417,7 @@ class TranslateScheduler {
       priority: priorityPrewarm,
       tag: tag,
       freeTextPolicy: freeTextPolicy,
+      requestTimeoutSeconds: requestTimeoutSeconds,
       cancel: cancel,
     );
   }

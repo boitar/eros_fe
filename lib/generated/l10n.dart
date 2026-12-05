@@ -10409,6 +10409,66 @@ class L10n {
     );
   }
 
+  /// `Request timeout`
+  String get img_tr_set_timeout {
+    return Intl.message(
+      'Request timeout',
+      name: 'img_tr_set_timeout',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{seconds}s`
+  String img_tr_set_timeout_seconds(Object seconds) {
+    return Intl.message(
+      '${seconds}s',
+      name: 'img_tr_set_timeout_seconds',
+      desc: '',
+      args: [seconds],
+    );
+  }
+
+  /// `Unlimited (wait forever)`
+  String get img_tr_set_timeout_unlimited {
+    return Intl.message(
+      'Unlimited (wait forever)',
+      name: 'img_tr_set_timeout_unlimited',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Auto-switch fallback on timeout`
+  String get img_tr_set_fallback_on_timeout {
+    return Intl.message(
+      'Auto-switch fallback on timeout',
+      name: 'img_tr_set_fallback_on_timeout',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Increase the timeout or choose Unlimited for slower high-quality APIs. When auto-switch on timeout is off, timeouts only prompt to retry without leaving your chosen source.`
+  String get img_tr_set_timeout_footer {
+    return Intl.message(
+      'Increase the timeout or choose Unlimited for slower high-quality APIs. When auto-switch on timeout is off, timeouts only prompt to retry without leaving your chosen source.',
+      name: 'img_tr_set_timeout_footer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Timeout is set to Unlimited; requests wait until the server responds and timeout fallback is disabled.`
+  String get img_tr_set_timeout_unlimited_footer {
+    return Intl.message(
+      'Timeout is set to Unlimited; requests wait until the server responds and timeout fallback is disabled.',
+      name: 'img_tr_set_timeout_unlimited_footer',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Typesetting`
   String get img_tr_set_typeset_header {
     return Intl.message(

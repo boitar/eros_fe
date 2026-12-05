@@ -1,5 +1,6 @@
 import 'package:eros_fe/adaptive/native_navigation.dart';
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
+import 'package:eros_fe/component/setting/setting_menu.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/pages/setting/image_translate/add_translate_api_page.dart';
 import 'package:eros_fe/pages/setting/image_translate/image_translate_preview.dart';
@@ -166,13 +167,13 @@ void main() {
         expect(host.settings.value.customSources, isEmpty);
 
         // Preview card calls host.renderPreview and peeks original on hold.
-        await tester.scrollUntilVisible(
-          find.byType(ImageTranslatePreviewCard),
-          250,
-        );
+        final previewCard = find.byType(ImageTranslatePreviewCard);
+        await tester.scrollUntilVisible(previewCard, 200);
+        await tester.ensureVisible(previewCard);
+        await tester.pumpAndSettle();
         expect(host.calls.any((c) => c.$1 == 'renderPreview'), isTrue);
         final gesture = await tester.startGesture(
-          tester.getCenter(find.byType(ImageTranslatePreviewCard)),
+          tester.getCenter(previewCard),
         );
         await tester.pump();
         expect(find.text('原文'), findsOneWidget);
@@ -409,6 +410,76 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.textContaining('save-boom-keychain'), findsOneWidget);
         expect(find.byType(AddTranslateApiPage), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'ImageTranslateSettingPage renders request timeout selector and hides timeout fallback switch when set to unlimited (0)',
+      (tester) async {
+        PlatformCapabilities.debugHostPlatformOverride = TargetPlatform.iOS;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(412, 1200);
+        addTearDown(tester.view.reset);
+
+        final host = FakeImageTranslateHost();
+        addTearDown(host.dispose);
+
+        await tester.pumpWidget(
+          app(ImageTranslateSettingPage(hostOverride: host)),
+        );
+        await tester.pumpAndSettle();
+
+        final timeoutSelector = find.byKey(
+          const ValueKey('img-tr-timeout-selector'),
+        );
+        await tester.scrollUntilVisible(
+          timeoutSelector,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, -160));
+        await tester.pumpAndSettle();
+        expect(timeoutSelector, findsOneWidget);
+        expect(find.textContaining('60 秒', findRichText: true), findsOneWidget);
+
+        // Fallback-on-timeout switch is visible and defaults to false.
+        final fallbackTile = find.byKey(
+          const ValueKey('img-tr-fallback-on-timeout-switch'),
+        );
+        expect(fallbackTile, findsOneWidget);
+        expect(host.settings.value.fallbackOnTimeout, isFalse);
+
+        // Toggle fallback-on-timeout switch on.
+        await tester.tap(
+          find.descendant(
+            of: fallbackTile,
+            matching: find.byType(CupertinoSwitch),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(host.settings.value.fallbackOnTimeout, isTrue);
+
+        // Switch timeout to Unlimited (0) via SettingMenuButton<int> -> fallback switch hides & unlimited footer shows.
+        final menuButton = tester.widget<SettingMenuButton<int>>(
+          find.descendant(
+            of: timeoutSelector,
+            matching: find.byType(SettingMenuButton<int>),
+          ),
+        );
+        expect(
+          menuButton.options.map((o) => o.value).toList(),
+          equals(ImageTranslateSettings.requestTimeoutOptions),
+        );
+        expect(
+          menuButton.options.singleWhere((o) => o.value == 0).label,
+          equals('不限制（一直等待）'),
+        );
+        menuButton.onSelected(0);
+        await tester.pumpAndSettle();
+
+        expect(host.settings.value.requestTimeoutSeconds, equals(0));
+        expect(fallbackTile, findsNothing);
+        expect(find.textContaining('已设为不限制超时'), findsOneWidget);
       },
     );
   });

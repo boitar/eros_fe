@@ -576,8 +576,11 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                           ],
                         ),
 
-                        // Source error policy.
+                        // Source error & timeout policy.
                         _section(
+                          footer: settings.requestTimeoutSeconds == 0
+                              ? l10n.img_tr_set_timeout_unlimited_footer
+                              : l10n.img_tr_set_timeout_footer,
                           children: <Widget>[
                             SelectorCupertinoListTile<SourceErrorPolicy>(
                               title: l10n.img_tr_set_on_error,
@@ -594,6 +597,47 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                                 ),
                               ),
                             ),
+                            SelectorCupertinoListTile<int>(
+                              key: const ValueKey<String>(
+                                'img-tr-timeout-selector',
+                              ),
+                              title: l10n.img_tr_set_timeout,
+                              actionMap: <int, String>{
+                                for (final sec
+                                    in ImageTranslateSettings
+                                        .requestTimeoutOptions)
+                                  sec: sec == 0
+                                      ? l10n.img_tr_set_timeout_unlimited
+                                      : l10n.img_tr_set_timeout_seconds(sec),
+                                if (!ImageTranslateSettings
+                                    .requestTimeoutOptions
+                                    .contains(settings.requestTimeoutSeconds))
+                                  settings.requestTimeoutSeconds: l10n
+                                      .img_tr_set_timeout_seconds(
+                                        settings.requestTimeoutSeconds,
+                                      ),
+                              },
+                              initVal: settings.requestTimeoutSeconds,
+                              onValueChanged: (v) => unawaited(
+                                _update(
+                                  (old) =>
+                                      old.copyWith(requestTimeoutSeconds: v),
+                                ),
+                              ),
+                            ),
+                            if (settings.requestTimeoutSeconds > 0)
+                              _switchTile(
+                                key: const ValueKey<String>(
+                                  'img-tr-fallback-on-timeout-switch',
+                                ),
+                                title: l10n.img_tr_set_fallback_on_timeout,
+                                value: settings.fallbackOnTimeout,
+                                onChanged: (v) => unawaited(
+                                  _update(
+                                    (old) => old.copyWith(fallbackOnTimeout: v),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
 

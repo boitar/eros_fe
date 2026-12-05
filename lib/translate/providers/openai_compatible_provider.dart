@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart' as dio;
 
 import '../contract/host.dart';
 import '../contract/models.dart';
+import '../contract/settings.dart';
 import '../contract/source.dart';
 import '../store/secret_store.dart';
 
@@ -113,6 +115,7 @@ class OpenAiCompatibleProvider implements TranslateProvider {
       context: req.context,
     );
 
+    final timeouts = resolveTimeouts(req.requestTimeoutSeconds);
     final dioCancel = dio.CancelToken();
     try {
       final response = await _http.postUri<Object?>(
@@ -126,6 +129,8 @@ class OpenAiCompatibleProvider implements TranslateProvider {
           ],
         },
         options: dio.Options(
+          receiveTimeout: timeouts.receiveTimeout,
+          sendTimeout: timeouts.sendTimeout,
           headers: <String, String>{
             'Authorization': 'Bearer $apiKey',
             'Content-Type': 'application/json',
@@ -150,7 +155,11 @@ class OpenAiCompatibleProvider implements TranslateProvider {
         }
       }
     } on dio.DioException catch (e) {
-      throw _mapDioError(e, apiKey: apiKey);
+      throw _mapDioError(
+        e,
+        apiKey: apiKey,
+        requestTimeoutSeconds: req.requestTimeoutSeconds,
+      );
     } on TranslateFailure {
       rethrow;
     } catch (e) {
@@ -163,6 +172,8 @@ class OpenAiCompatibleProvider implements TranslateProvider {
     String sample = 'こんにちは',
     String from = 'ja',
     String to = 'zh-Hans',
+    int requestTimeoutSeconds =
+        ImageTranslateSettings.defaultRequestTimeoutSeconds,
   }) async {
     final sw = Stopwatch()..start();
     try {
@@ -172,6 +183,7 @@ class OpenAiCompatibleProvider implements TranslateProvider {
         from: from,
         to: to,
         segments: [SourceSegment('sample', sample, BubbleKind.dialogue)],
+        requestTimeoutSeconds: requestTimeoutSeconds,
       );
       final chunks = await translatePage(req).toList();
       sw.stop();
@@ -285,9 +297,25 @@ class OpenAiCompatibleProvider implements TranslateProvider {
     throw const SourceUnavailable('Could not parse JSON translations');
   }
 
+  /// Resolves per-request `dio.Options` timeouts from [requestTimeoutSeconds].
+  /// In dio 5.9.0, `Duration.zero` disables receive/send timeouts while
+  /// overriding any non-zero `BaseOptions` timeout during `Options.compose`.
+  static ({Duration receiveTimeout, Duration sendTimeout}) resolveTimeouts(
+    int requestTimeoutSeconds,
+  ) {
+    if (requestTimeoutSeconds <= 0) {
+      return (receiveTimeout: Duration.zero, sendTimeout: Duration.zero);
+    }
+    return (
+      receiveTimeout: Duration(seconds: requestTimeoutSeconds),
+      sendTimeout: Duration(seconds: math.max(15, requestTimeoutSeconds)),
+    );
+  }
+
   static TranslateFailure _mapDioError(
     dio.DioException e, {
     required String apiKey,
+    int? requestTimeoutSeconds,
   }) {
     if (e.type == dio.DioExceptionType.cancel) {
       return const TranslateCancelled();
@@ -305,8 +333,24 @@ class OpenAiCompatibleProvider implements TranslateProvider {
     }
     if (e.type == dio.DioExceptionType.connectionTimeout ||
         e.type == dio.DioExceptionType.receiveTimeout ||
-        e.type == dio.DioExceptionType.sendTimeout ||
-        e.type == dio.DioExceptionType.connectionError) {
+        e.type == dio.DioExceptionType.sendTimeout) {
+      final reportedSec = switch (e.type) {
+        dio.DioExceptionType.connectionTimeout =>
+          e.requestOptions.connectTimeout?.inSeconds ?? requestTimeoutSeconds,
+        dio.DioExceptionType.sendTimeout =>
+          e.requestOptions.sendTimeout?.inSeconds ?? requestTimeoutSeconds,
+        _ =>
+          (requestTimeoutSeconds != null && requestTimeoutSeconds > 0)
+              ? requestTimeoutSeconds
+              : e.requestOptions.receiveTimeout?.inSeconds,
+      };
+      return RequestTimedOut(
+        timeoutSeconds: (reportedSec != null && reportedSec > 0)
+            ? reportedSec
+            : null,
+      );
+    }
+    if (e.type == dio.DioExceptionType.connectionError) {
       return const NetworkFailed();
     }
     final sanitized = redactSecrets(e.message ?? 'HTTP ${status ?? 'error'}', [
@@ -317,8 +361,10 @@ class OpenAiCompatibleProvider implements TranslateProvider {
 
   static dio.Dio _defaultDio() => dio.Dio(
     dio.BaseOptions(
-      connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(seconds: 45),
+      connectTimeout: const Duration(seconds: 30),
+      receiveTimeout: const Duration(
+        seconds: ImageTranslateSettings.defaultRequestTimeoutSeconds,
+      ),
     ),
   );
 }

@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:dio/dio.dart' as dio;
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/pages/image_view/translate/reader_translate_bridge.dart';
 import 'package:eros_fe/pages/image_view/translate/translate_layer_painter.dart';
@@ -15,7 +17,9 @@ import 'package:eros_fe/translate/layout/chamfer_field.dart';
 import 'package:eros_fe/translate/layout/contour_typesetter.dart';
 import 'package:eros_fe/translate/layout/layout_isolate.dart';
 import 'package:eros_fe/translate/layout/layout_models.dart';
+import 'package:eros_fe/translate/providers/deepl_provider.dart';
 import 'package:eros_fe/translate/providers/google_provider.dart';
+import 'package:eros_fe/translate/providers/openai_compatible_provider.dart';
 import 'package:eros_fe/translate/providers/provider_registry.dart';
 import 'package:eros_fe/translate/scheduler/lane_pool.dart';
 import 'package:eros_fe/translate/scheduler/translate_scheduler.dart';
@@ -5433,6 +5437,676 @@ void main() {
       expect(controller.page(1).value.failure, isNull);
     });
   });
+
+  group('15. Status phase transitions & configurable request timeout', () {
+    test('Emits translating before slow non-streaming provider, rendering before renderLayer, handles cached-detection source switch, and never flashes on 0-bubble pages', () async {
+      final tempDir = await Directory.systemTemp.createTemp('phase15_phases');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final sample = _drawColoredBubble(
+        bg: img.ColorRgba8(248, 248, 248, 255),
+        ink: img.ColorRgba8(20, 20, 20, 255),
+      );
+      final pngBytes = Uint8List.fromList(img.encodePng(sample.image));
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      // 1. Fresh page with 1 bubble: provider suspends BEFORE emitting any chunk,
+      //    and layout runner suspends BEFORE completing renderLayer.
+      final providerEntered = Completer<void>();
+      final providerRelease = Completer<void>();
+      final layoutEntered = Completer<void>();
+      final layoutRelease = Completer<void>();
+
+      final bridge = _CallbackNativeTranslateBridge((texts) async {
+        if (!providerEntered.isCompleted) {
+          providerEntered.complete();
+        }
+        await providerRelease.future;
+        return [for (final t in texts) '慢速译:$t'];
+      });
+      final googleEntered = Completer<void>();
+      final googleRelease = Completer<void>();
+      final googleProvider = GoogleProvider(
+        translateFn: (text, {required from, required to}) async {
+          if (!googleEntered.isCompleted) {
+            googleEntered.complete();
+          }
+          await googleRelease.future;
+          return '谷歌译:$text';
+        },
+      );
+      final gatedLayout = _GatedLayoutRunner(
+        onEnter: () {
+          if (!layoutEntered.isCompleted) {
+            layoutEntered.complete();
+          }
+        },
+        gate: () => layoutRelease.future,
+      );
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _CountingBoxDetector([
+          DetectedBox(sample.textBox, DetectedClass.textBubble, 0.92),
+          DetectedBox(sample.bubbleBox, DetectedClass.bubble, 0.90),
+        ]),
+        ocr: _StepReportingOcr(stepsPerCrop: 4),
+        layoutRunner: gatedLayout,
+      );
+      final settingsNotifier = ValueNotifier(
+        const ImageTranslateSettings(prefetch: PrefetchPolicy.p1),
+      );
+      addTearDown(settingsNotifier.dispose);
+      final modelNotifier = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelNotifier.dispose);
+      final registry = ProviderRegistry(
+        nativeBridge: bridge,
+        secretStore: InMemorySecretStore(),
+        googleProvider: googleProvider,
+        isWindowsOverride: false,
+      );
+
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: '25301',
+          galleryLanguage: 'japanese',
+          images: _SinglePageImageSource('eh:phase-p1', pngBytes),
+        ),
+        settingsListenable: settingsNotifier,
+        updateSettings: (fn) async {
+          settingsNotifier.value = fn(settingsNotifier.value);
+        },
+        repository: repo,
+        patchStore: patchStore,
+        registry: registry,
+        scheduler: scheduler,
+        deviceCondition: _StubDeviceConditionProbe(),
+        modelStateListenable: modelNotifier,
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.setEnabled(true);
+      await providerEntered.future;
+
+      // While slow provider has NOT emitted any chunk yet, UI MUST already be
+      // in `translating` (never stuck on `recognizing`).
+      expect(
+        controller.page(1).value.phase,
+        equals(PageTranslatePhase.translating),
+      );
+      expect(controller.page(1).value.progress, greaterThanOrEqualTo(0.60));
+
+      // Release provider -> enters renderLayer -> MUST be in `rendering`.
+      providerRelease.complete();
+      await layoutEntered.future;
+      expect(
+        controller.page(1).value.phase,
+        equals(PageTranslatePhase.rendering),
+      );
+      expect(controller.page(1).value.progress, greaterThanOrEqualTo(0.90));
+
+      // Finish rendering -> `ready`.
+      layoutRelease.complete();
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (controller.page(1).value.phase != PageTranslatePhase.ready &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(controller.page(1).value.phase, equals(PageTranslatePhase.ready));
+
+      // 2. Cached detection hit + switching to a new source ('google'):
+      //    must enter `translating` immediately (never stuck on `detecting`).
+      await controller.switchSource('google');
+      await googleEntered.future;
+      expect(
+        controller.page(1).value.phase,
+        equals(PageTranslatePhase.translating),
+      );
+      googleRelease.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      // 3. Zero-bubble page: must NEVER flash `translating` or `rendering`.
+      final zeroScheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _CountingBoxDetector(const []),
+        ocr: _StepReportingOcr(stepsPerCrop: 0),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+      final zeroController = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: '25302',
+          galleryLanguage: 'japanese',
+          images: _SinglePageImageSource('eh:phase-zero', pngBytes),
+        ),
+        settingsListenable: settingsNotifier,
+        updateSettings: (fn) async {
+          settingsNotifier.value = fn(settingsNotifier.value);
+        },
+        repository: repo,
+        patchStore: patchStore,
+        registry: registry,
+        scheduler: zeroScheduler,
+        deviceCondition: _StubDeviceConditionProbe(),
+        modelStateListenable: modelNotifier,
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(zeroController.dispose);
+
+      final seenPhases = <PageTranslatePhase>[];
+      void recordPhase() => seenPhases.add(zeroController.page(1).value.phase);
+      zeroController.page(1).addListener(recordPhase);
+      addTearDown(() => zeroController.page(1).removeListener(recordPhase));
+
+      await zeroController.setEnabled(true);
+      final zeroDeadline = DateTime.now().add(const Duration(seconds: 3));
+      while (zeroController.page(1).value.phase != PageTranslatePhase.ready &&
+          DateTime.now().isBefore(zeroDeadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(
+        zeroController.page(1).value.phase,
+        equals(PageTranslatePhase.ready),
+      );
+      expect(seenPhases, isNot(contains(PageTranslatePhase.translating)));
+      expect(seenPhases, isNot(contains(PageTranslatePhase.rendering)));
+    });
+
+    test('ImageTranslateSettings JSON backward compatibility, validation, copyWith, and equality', () {
+      // Legacy JSON missing requestTimeoutSeconds & fallbackOnTimeout.
+      final legacy = ImageTranslateSettings.fromJson(const <String, Object?>{
+        'schemaVersion': 1,
+        'targetLang': 'zh-Hans',
+        'onSourceError': 'autoNextFree',
+      });
+      expect(legacy.requestTimeoutSeconds, equals(60));
+      expect(legacy.fallbackOnTimeout, isFalse);
+      expect(legacy.onSourceError, equals(SourceErrorPolicy.autoNextFree));
+
+      // Invalid negative -> default 60; oversized -> clamped 3600; 0 -> unlimited.
+      expect(
+        ImageTranslateSettings.fromJson(const <String, Object?>{
+          'requestTimeoutSeconds': -15,
+        }).requestTimeoutSeconds,
+        equals(60),
+      );
+      expect(
+        ImageTranslateSettings.fromJson(const <String, Object?>{
+          'requestTimeoutSeconds': 99999,
+        }).requestTimeoutSeconds,
+        equals(3600),
+      );
+      expect(
+        ImageTranslateSettings.fromJson(const <String, Object?>{
+          'requestTimeoutSeconds': 0,
+          'fallbackOnTimeout': true,
+        }).requestTimeoutSeconds,
+        equals(0),
+      );
+
+      // Round-trip toJson/fromJson + equality & hashCode.
+      final custom = const ImageTranslateSettings().copyWith(
+        requestTimeoutSeconds: 180,
+        fallbackOnTimeout: true,
+      );
+      final roundTripped = ImageTranslateSettings.fromJson(custom.toJson());
+      expect(roundTripped, equals(custom));
+      expect(roundTripped.hashCode, equals(custom.hashCode));
+      expect(
+        roundTripped,
+        isNot(equals(custom.copyWith(fallbackOnTimeout: false))),
+      );
+      expect(
+        roundTripped,
+        isNot(equals(custom.copyWith(requestTimeoutSeconds: 0))),
+      );
+    });
+
+    test('OpenAiCompatibleProvider, DeepLProvider, and GoogleProvider apply per-request dio timeouts (including 0 -> Duration.zero) and map timeout exceptions to RequestTimedOut', () async {
+      final recordedOptions = <dio.RequestOptions>[];
+      dio.DioExceptionType? forceErrorType;
+
+      dio.Dio makeMockDio({
+        required String Function(dio.RequestOptions) bodyFor,
+      }) {
+        final client = dio.Dio(
+          dio.BaseOptions(
+            connectTimeout: const Duration(seconds: 30),
+            receiveTimeout: const Duration(seconds: 45),
+            sendTimeout: const Duration(seconds: 45),
+          ),
+        );
+        client.httpClientAdapter = _RecordingAdapter((options) async {
+          recordedOptions.add(options);
+          final errType = forceErrorType;
+          if (errType != null) {
+            throw dio.DioException(
+              requestOptions: options,
+              type: errType,
+              message: 'simulated ${errType.name}',
+            );
+          }
+          return dio.ResponseBody.fromString(
+            bodyFor(options),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+        return client;
+      }
+
+      // 1. OpenAiCompatibleProvider
+      final openAi = OpenAiCompatibleProvider(
+        config: TranslateSourceConfig(
+          id: 'custom:oa',
+          kind: TranslateSourceKind.openAiCompatible,
+          displayName: 'OpenCode',
+          builtin: false,
+          cost: TranslateCostTier.paid,
+          endpoint: Uri.parse('https://example.com/v1'),
+          model: 'deepseek-4.1f',
+        ),
+        secretStore: InMemorySecretStore(),
+        ephemeralApiKey: 'sk-test',
+        httpClient: makeMockDio(
+          bodyFor: (_) => jsonEncode({
+            'choices': [
+              {
+                'message': {'content': '{"b0":"译文"}'},
+              },
+            ],
+          }),
+        ),
+      );
+
+      await openAi
+          .translatePage(
+            const TranslatePageRequest(
+              gid: '1',
+              ser: 1,
+              from: 'ja',
+              to: 'zh-Hans',
+              segments: [SourceSegment('b0', '原文', BubbleKind.dialogue)],
+              requestTimeoutSeconds: 180,
+            ),
+          )
+          .toList();
+      expect(
+        recordedOptions.last.receiveTimeout,
+        equals(const Duration(seconds: 180)),
+      );
+      expect(
+        recordedOptions.last.sendTimeout,
+        equals(const Duration(seconds: 180)),
+      );
+
+      // 0 -> Duration.zero (overrides BaseOptions 45s -> unlimited in dio 5.9.0)
+      await openAi
+          .translatePage(
+            const TranslatePageRequest(
+              gid: '1',
+              ser: 1,
+              from: 'ja',
+              to: 'zh-Hans',
+              segments: [SourceSegment('b0', '原文', BubbleKind.dialogue)],
+              requestTimeoutSeconds: 0,
+            ),
+          )
+          .toList();
+      expect(recordedOptions.last.receiveTimeout, equals(Duration.zero));
+      expect(recordedOptions.last.sendTimeout, equals(Duration.zero));
+
+      // receiveTimeout -> RequestTimedOut(timeoutSeconds: 120)
+      forceErrorType = dio.DioExceptionType.receiveTimeout;
+      await expectLater(
+        openAi
+            .translatePage(
+              const TranslatePageRequest(
+                gid: '1',
+                ser: 1,
+                from: 'ja',
+                to: 'zh-Hans',
+                segments: [SourceSegment('b0', '原文', BubbleKind.dialogue)],
+                requestTimeoutSeconds: 120,
+              ),
+            )
+            .toList(),
+        throwsA(
+          isA<RequestTimedOut>().having(
+            (e) => e.timeoutSeconds,
+            'timeoutSeconds',
+            120,
+          ),
+        ),
+      );
+      // connectionError -> still NetworkFailed (not RequestTimedOut)
+      forceErrorType = dio.DioExceptionType.connectionError;
+      await expectLater(
+        openAi
+            .translatePage(
+              const TranslatePageRequest(
+                gid: '1',
+                ser: 1,
+                from: 'ja',
+                to: 'zh-Hans',
+                segments: [SourceSegment('b0', '原文', BubbleKind.dialogue)],
+              ),
+            )
+            .toList(),
+        throwsA(isA<NetworkFailed>()),
+      );
+
+      // 2. DeepLProvider
+      forceErrorType = null;
+      final deepL = DeepLProvider(
+        config: TranslateSourceConfig(
+          id: 'custom:dl',
+          kind: TranslateSourceKind.deepl,
+          displayName: 'DeepL',
+          builtin: false,
+          cost: TranslateCostTier.paid,
+          endpoint: Uri.parse('https://api-free.deepl.com/v2/translate'),
+        ),
+        secretStore: InMemorySecretStore(),
+        ephemeralApiKey: 'dl-key',
+        httpClient: makeMockDio(
+          bodyFor: (_) => jsonEncode({
+            'translations': [
+              {'text': '译文'},
+            ],
+          }),
+        ),
+      );
+      await deepL
+          .translatePage(
+            const TranslatePageRequest(
+              gid: '1',
+              ser: 1,
+              from: 'ja',
+              to: 'zh-Hans',
+              segments: [SourceSegment('b0', '原文', BubbleKind.dialogue)],
+              requestTimeoutSeconds: 0,
+            ),
+          )
+          .toList();
+      expect(recordedOptions.last.receiveTimeout, equals(Duration.zero));
+      expect(recordedOptions.last.sendTimeout, equals(Duration.zero));
+
+      forceErrorType = dio.DioExceptionType.sendTimeout;
+      await expectLater(
+        deepL
+            .translatePage(
+              const TranslatePageRequest(
+                gid: '1',
+                ser: 1,
+                from: 'ja',
+                to: 'zh-Hans',
+                segments: [SourceSegment('b0', '原文', BubbleKind.dialogue)],
+                requestTimeoutSeconds: 45,
+              ),
+            )
+            .toList(),
+        throwsA(
+          isA<RequestTimedOut>().having(
+            (e) => e.timeoutSeconds,
+            'timeoutSeconds',
+            45,
+          ),
+        ),
+      );
+
+      // 3. GoogleProvider
+      forceErrorType = null;
+      final google = GoogleProvider(
+        httpClient: makeMockDio(
+          bodyFor: (_) => jsonEncode([
+            [
+              ['译文', '原文', null, null, 10],
+            ],
+          ]),
+        ),
+      );
+      await google
+          .translatePage(
+            const TranslatePageRequest(
+              gid: '1',
+              ser: 1,
+              from: 'ja',
+              to: 'zh-Hans',
+              segments: [SourceSegment('b0', '原文', BubbleKind.dialogue)],
+              requestTimeoutSeconds: 0,
+            ),
+          )
+          .toList();
+      expect(recordedOptions.last.receiveTimeout, equals(Duration.zero));
+      expect(recordedOptions.last.sendTimeout, equals(Duration.zero));
+
+      forceErrorType = dio.DioExceptionType.receiveTimeout;
+      await expectLater(
+        google
+            .translatePage(
+              const TranslatePageRequest(
+                gid: '1',
+                ser: 1,
+                from: 'ja',
+                to: 'zh-Hans',
+                segments: [SourceSegment('b0', '原文', BubbleKind.dialogue)],
+                requestTimeoutSeconds: 30,
+              ),
+            )
+            .toList(),
+        throwsA(
+          isA<RequestTimedOut>().having(
+            (e) => e.timeoutSeconds,
+            'timeoutSeconds',
+            30,
+          ),
+        ),
+      );
+    });
+
+    test('RequestTimedOut respects fallbackOnTimeout: keeps active source when false even under autoNextFree, switches only when true', () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'phase15_timeout_fb',
+      );
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final sample = _drawColoredBubble(
+        bg: img.ColorRgba8(248, 248, 248, 255),
+        ink: img.ColorRgba8(20, 20, 20, 255),
+      );
+      final pngBytes = Uint8List.fromList(img.encodePng(sample.image));
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:timeout-fb-p1',
+          gid: '25303',
+          ser: 1,
+          imageWidth: 320,
+          imageHeight: 420,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          detectionGeneration: 1,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          bubbles: [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: sample.textBox,
+              bubbleBox: sample.bubbleBox,
+              orientation: TextOrientation.vertical,
+              sourceText: '超时测试',
+            ),
+          ],
+          results: const {},
+          updatedAt: DateTime.utc(2026, 12, 6),
+        ),
+      );
+
+      final customSource = TranslateSourceConfig(
+        id: 'custom:slow-llm',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Slow LLM',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://slow.example.com/v1'),
+        model: 'deepseek-4.1f',
+        secretRef: 'key:custom:slow-llm',
+      );
+      final secrets = InMemorySecretStore();
+      await secrets.write('key:custom:slow-llm', 'sk-slow');
+
+      final timeoutDio = dio.Dio();
+      timeoutDio.httpClientAdapter = _RecordingAdapter((options) async {
+        throw dio.DioException(
+          requestOptions: options,
+          type: dio.DioExceptionType.receiveTimeout,
+        );
+      });
+
+      final registry = ProviderRegistry(
+        nativeBridge: _StubNativeTranslateBridge(),
+        secretStore: secrets,
+        googleProvider: GoogleProvider(
+          translateFn: (text, {required from, required to}) async =>
+              '谷歌兜底:$text',
+        ),
+        httpClient: timeoutDio,
+        isWindowsOverride: false,
+      );
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _CountingBoxDetector(const []),
+        ocr: _StepReportingOcr(stepsPerCrop: 2),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      // Case A: onSourceError == autoNextFree, fallbackOnTimeout == false (default)
+      // -> MUST keep 'custom:slow-llm' and emit TranslateErrorNotice (NOT SuggestSwitchSource!).
+      final settingsA = ValueNotifier(
+        ImageTranslateSettings(
+          onSourceError: SourceErrorPolicy.autoNextFree,
+          requestTimeoutSeconds: 60,
+          fallbackOnTimeout: false,
+          longPressDiscovered: true,
+          sourceOrder: const ['custom:slow-llm', 'system', 'google'],
+          customSources: [customSource],
+        ),
+      );
+      addTearDown(settingsA.dispose);
+      final modelNotifier = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelNotifier.dispose);
+
+      final controllerA = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: '25303',
+          galleryLanguage: 'japanese',
+          images: _SinglePageImageSource('eh:timeout-fb-p1', pngBytes),
+        ),
+        settingsListenable: settingsA,
+        updateSettings: (fn) async {
+          settingsA.value = fn(settingsA.value);
+        },
+        repository: repo,
+        patchStore: patchStore,
+        registry: registry,
+        scheduler: scheduler,
+        deviceCondition: _StubDeviceConditionProbe(),
+        modelStateListenable: modelNotifier,
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controllerA.dispose);
+
+      await controllerA.setEnabled(true, sourceId: 'custom:slow-llm');
+      final deadlineA = DateTime.now().add(const Duration(seconds: 3));
+      while (controllerA.snapshot.value.notice is! TranslateErrorNotice &&
+          DateTime.now().isBefore(deadlineA)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      expect(
+        controllerA.snapshot.value.activeSourceId,
+        equals('custom:slow-llm'),
+        reason: 'fallbackOnTimeout=false must NEVER switch away from slow LLM even when onSourceError=autoNextFree',
+      );
+      expect(
+        controllerA.snapshot.value.notice,
+        isA<TranslateErrorNotice>()
+            .having((n) => n.canOpenSettings, 'canOpenSettings', isTrue)
+            .having((n) => n.reason, 'reason', contains('60s')),
+      );
+      expect(controllerA.page(1).value.failure, isA<RequestTimedOut>());
+
+      // Case B: fallbackOnTimeout == true -> auto-switches to free fallback ('google').
+      final settingsB = ValueNotifier(
+        ImageTranslateSettings(
+          onSourceError: SourceErrorPolicy.askToSwitch,
+          requestTimeoutSeconds: 30,
+          fallbackOnTimeout: true,
+          longPressDiscovered: true,
+          sourceOrder: const ['custom:slow-llm', 'system', 'google'],
+          customSources: [customSource],
+        ),
+      );
+      addTearDown(settingsB.dispose);
+
+      final controllerB = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: '25304',
+          galleryLanguage: 'japanese',
+          images: _SinglePageImageSource('eh:timeout-fb-p1', pngBytes),
+        ),
+        settingsListenable: settingsB,
+        updateSettings: (fn) async {
+          settingsB.value = fn(settingsB.value);
+        },
+        repository: repo,
+        patchStore: patchStore,
+        registry: registry,
+        scheduler: scheduler,
+        deviceCondition: _StubDeviceConditionProbe(),
+        modelStateListenable: modelNotifier,
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controllerB.dispose);
+
+      await controllerB.setEnabled(true, sourceId: 'custom:slow-llm');
+      final deadlineB = DateTime.now().add(const Duration(seconds: 3));
+      while ((controllerB.snapshot.value.activeSourceId != 'google' ||
+              controllerB.page(1).value.phase != PageTranslatePhase.ready) &&
+          DateTime.now().isBefore(deadlineB)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(controllerB.snapshot.value.activeSourceId, equals('google'));
+      expect(controllerB.page(1).value.phase, equals(PageTranslatePhase.ready));
+      expect(controllerB.page(1).value.bubbles.first.text, equals('谷歌兜底:超时测试'));
+    });
+  });
 }
 
 class _CountingLayoutRunner extends LayoutIsolateRunner {
@@ -5518,6 +6192,37 @@ class _StubNativeTranslateBridge implements NativeTranslateBridge {
 
   @override
   Future<void> deleteLanguagePack(String from, String to) async {}
+}
+
+class _GatedLayoutRunner extends LayoutIsolateRunner {
+  _GatedLayoutRunner({required this.onEnter, required this.gate})
+    : super(useIsolate: false);
+
+  final void Function() onEnter;
+  final Future<void> Function() gate;
+
+  @override
+  Future<List<BubbleLayoutOutput>> runPageLayout(PageLayoutInput input) async {
+    onEnter();
+    await gate();
+    return LayoutIsolateRunner.computePageLayoutSync(input);
+  }
+}
+
+class _RecordingAdapter implements dio.HttpClientAdapter {
+  _RecordingAdapter(this._handler);
+
+  final Future<dio.ResponseBody> Function(dio.RequestOptions options) _handler;
+
+  @override
+  Future<dio.ResponseBody> fetch(
+    dio.RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => _handler(options);
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _StubDeviceConditionProbe implements DeviceConditionProbe {

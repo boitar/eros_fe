@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart' as dio;
 
 import '../contract/language_utils.dart';
 import '../contract/models.dart';
+import '../contract/settings.dart';
 import '../contract/source.dart';
 import 'cancel_token_impl.dart';
 
@@ -20,6 +22,7 @@ typedef _CancelableGoogleTranslateFn = Future<String> Function(
   required String from,
   required String to,
   CancelToken? cancel,
+  int requestTimeoutSeconds,
 });
 
 /// Built-in free online provider using Google Translate's `client=gtx` endpoint.
@@ -32,16 +35,29 @@ typedef _CancelableGoogleTranslateFn = Future<String> Function(
 class GoogleProvider implements TranslateProvider {
   GoogleProvider({GoogleTranslateFn? translateFn, dio.Dio? httpClient})
     : _translateFn = translateFn != null
-          ? ((text, {required from, required to, cancel}) =>
-                translateFn(text, from: from, to: to))
-          : ((text, {required from, required to, cancel}) =>
-                _defaultGoogleTranslate(
-                  text,
-                  from: from,
-                  to: to,
-                  httpClient: httpClient,
-                  cancel: cancel,
-                ));
+          ? ((
+              text, {
+              required from,
+              required to,
+              cancel,
+              requestTimeoutSeconds =
+                  ImageTranslateSettings.defaultRequestTimeoutSeconds,
+            }) => translateFn(text, from: from, to: to))
+          : ((
+              text, {
+              required from,
+              required to,
+              cancel,
+              requestTimeoutSeconds =
+                  ImageTranslateSettings.defaultRequestTimeoutSeconds,
+            }) => _defaultGoogleTranslate(
+              text,
+              from: from,
+              to: to,
+              httpClient: httpClient,
+              cancel: cancel,
+              requestTimeoutSeconds: requestTimeoutSeconds,
+            ));
 
   static const TranslateSourceConfig defaultConfig = TranslateSourceConfig(
     id: 'google',
@@ -124,6 +140,7 @@ class GoogleProvider implements TranslateProvider {
           from: fromCode,
           to: toCode,
           cancel: cancel,
+          requestTimeoutSeconds: req.requestTimeoutSeconds,
         );
         if (cancel?.isCancelled == true) {
           throw const TranslateCancelled();
@@ -148,8 +165,13 @@ class GoogleProvider implements TranslateProvider {
       } on TranslateCancelled {
         rethrow;
       } catch (e) {
-        final mapped = _mapFailure(e);
-        if (mapped is TranslateCancelled || mapped is RateLimited) {
+        final mapped = _mapFailure(
+          e,
+          requestTimeoutSeconds: req.requestTimeoutSeconds,
+        );
+        if (mapped is TranslateCancelled ||
+            mapped is RateLimited ||
+            mapped is RequestTimedOut) {
           throw mapped;
         }
         // For length / formatting / transient batch failures, fall back to
@@ -168,6 +190,7 @@ class GoogleProvider implements TranslateProvider {
           from: fromCode,
           to: toCode,
           cancel: cancel,
+          requestTimeoutSeconds: req.requestTimeoutSeconds,
         );
         if (cancel?.isCancelled == true) {
           throw const TranslateCancelled();
@@ -180,7 +203,7 @@ class GoogleProvider implements TranslateProvider {
         }
         yield TranslateChunk(segment.bubbleId, trimmed);
       } catch (e) {
-        throw _mapFailure(e);
+        throw _mapFailure(e, requestTimeoutSeconds: req.requestTimeoutSeconds);
       }
     }
   }
@@ -218,12 +241,26 @@ class GoogleProvider implements TranslateProvider {
     return parsed;
   }
 
+  static ({Duration receiveTimeout, Duration sendTimeout}) resolveTimeouts(
+    int requestTimeoutSeconds,
+  ) {
+    if (requestTimeoutSeconds <= 0) {
+      return (receiveTimeout: Duration.zero, sendTimeout: Duration.zero);
+    }
+    return (
+      receiveTimeout: Duration(seconds: requestTimeoutSeconds),
+      sendTimeout: Duration(seconds: math.max(15, requestTimeoutSeconds)),
+    );
+  }
+
   static Future<String> _defaultGoogleTranslate(
     String text, {
     required String from,
     required String to,
     dio.Dio? httpClient,
     CancelToken? cancel,
+    int requestTimeoutSeconds =
+        ImageTranslateSettings.defaultRequestTimeoutSeconds,
   }) async {
     if (cancel?.isCancelled == true) {
       throw const TranslateCancelled();
@@ -231,13 +268,15 @@ class GoogleProvider implements TranslateProvider {
     if (text.trim().isEmpty) {
       return '';
     }
+    final timeouts = resolveTimeouts(requestTimeoutSeconds);
     final ownsClient = httpClient == null;
     final client =
         httpClient ??
         dio.Dio(
           dio.BaseOptions(
-            connectTimeout: const Duration(seconds: 12),
-            receiveTimeout: const Duration(seconds: 20),
+            connectTimeout: const Duration(seconds: 30),
+            receiveTimeout: timeouts.receiveTimeout,
+            sendTimeout: timeouts.sendTimeout,
             headers: const {
               'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
             },
@@ -279,6 +318,8 @@ class GoogleProvider implements TranslateProvider {
             from: from,
             to: to,
             cancelToken: dioCancel,
+            receiveTimeout: timeouts.receiveTimeout,
+            sendTimeout: timeouts.sendTimeout,
           ),
         );
       }
@@ -297,6 +338,8 @@ class GoogleProvider implements TranslateProvider {
     required String from,
     required String to,
     dio.CancelToken? cancelToken,
+    Duration? receiveTimeout,
+    Duration? sendTimeout,
   }) async {
     final queryBytes = utf8.encode(text).length;
     final dio.Response<Object?> response;
@@ -312,6 +355,8 @@ class GoogleProvider implements TranslateProvider {
         data: <String, String>{'q': text},
         cancelToken: cancelToken,
         options: dio.Options(
+          receiveTimeout: receiveTimeout,
+          sendTimeout: sendTimeout,
           contentType: dio.Headers.formUrlEncodedContentType,
           responseType: dio.ResponseType.plain,
         ),
@@ -327,7 +372,11 @@ class GoogleProvider implements TranslateProvider {
           'q': text,
         },
         cancelToken: cancelToken,
-        options: dio.Options(responseType: dio.ResponseType.plain),
+        options: dio.Options(
+          receiveTimeout: receiveTimeout,
+          sendTimeout: sendTimeout,
+          responseType: dio.ResponseType.plain,
+        ),
       );
     }
 
@@ -402,13 +451,37 @@ class GoogleProvider implements TranslateProvider {
     return allowAuto ? 'auto' : 'zh-cn';
   }
 
-  static TranslateFailure _mapFailure(Object error) {
+  static TranslateFailure _mapFailure(
+    Object error, {
+    int? requestTimeoutSeconds,
+  }) {
     if (error is TranslateFailure) {
       return error;
     }
     if (error is dio.DioException) {
       if (error.type == dio.DioExceptionType.cancel) {
         return const TranslateCancelled();
+      }
+      if (error.type == dio.DioExceptionType.connectionTimeout ||
+          error.type == dio.DioExceptionType.receiveTimeout ||
+          error.type == dio.DioExceptionType.sendTimeout) {
+        final reportedSec = switch (error.type) {
+          dio.DioExceptionType.connectionTimeout =>
+            error.requestOptions.connectTimeout?.inSeconds ??
+                requestTimeoutSeconds,
+          dio.DioExceptionType.sendTimeout =>
+            error.requestOptions.sendTimeout?.inSeconds ??
+                requestTimeoutSeconds,
+          _ =>
+            (requestTimeoutSeconds != null && requestTimeoutSeconds > 0)
+                ? requestTimeoutSeconds
+                : error.requestOptions.receiveTimeout?.inSeconds,
+        };
+        return RequestTimedOut(
+          timeoutSeconds: (reportedSec != null && reportedSec > 0)
+              ? reportedSec
+              : null,
+        );
       }
       final status = error.response?.statusCode;
       if (status == 429) {

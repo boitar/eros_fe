@@ -343,8 +343,9 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
                         ),
                         onPressed: _saving ? null : () => unawaited(_save()),
                         child: _saving
-                            ? const CupertinoActivityIndicator(
-                                color: CupertinoColors.white,
+                            ? CupertinoActivityIndicator(
+                                color: CupertinoColors.secondaryLabel
+                                    .resolveFrom(context),
                               )
                             : Text(l10n.save),
                       ),

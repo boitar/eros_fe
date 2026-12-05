@@ -85,6 +85,42 @@ class TranslateSourceConfig {
     'priceCnyPer1kTokens': priceCnyPer1kTokens,
     'extra': extra,
   };
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    return other is TranslateSourceConfig &&
+        other.id == id &&
+        other.kind == kind &&
+        other.displayName == displayName &&
+        other.builtin == builtin &&
+        other.cost == cost &&
+        other.enabled == enabled &&
+        other.endpoint == endpoint &&
+        other.model == model &&
+        other.promptVersion == promptVersion &&
+        other.secretRef == secretRef &&
+        other.priceCnyPer1kTokens == priceCnyPer1kTokens &&
+        mapEquals(other.extra, extra);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    kind,
+    displayName,
+    builtin,
+    cost,
+    enabled,
+    endpoint,
+    model,
+    promptVersion,
+    secretRef,
+    priceCnyPer1kTokens,
+    Object.hashAllUnordered(extra.entries),
+  );
 }
 
 @immutable
@@ -103,12 +139,16 @@ class TranslatePageRequest {
     required this.to,
     required this.segments,
     this.context = const [],
+    this.requestTimeoutSeconds = 60,
   });
   final String gid;
   final int ser;
   final String from, to;
   final List<SourceSegment> segments;
   final List<String> context;
+
+  /// Per-request HTTP timeout in seconds; `0` means no receive/send timeout.
+  final int requestTimeoutSeconds;
 }
 
 @immutable
@@ -183,6 +223,23 @@ final class NetworkFailed extends TranslateFailure {
       : 'NetworkFailed: $reason';
 }
 
+final class RequestTimedOut extends TranslateFailure {
+  const RequestTimedOut({this.timeoutSeconds, this.reason});
+  final int? timeoutSeconds;
+  final String? reason;
+
+  @override
+  String toString() {
+    if (reason != null && reason!.isNotEmpty) {
+      return 'RequestTimedOut: $reason';
+    }
+    if (timeoutSeconds != null && timeoutSeconds! > 0) {
+      return 'RequestTimedOut (${timeoutSeconds}s)';
+    }
+    return 'RequestTimedOut';
+  }
+}
+
 final class LanguagePackMissing extends TranslateFailure {
   const LanguagePackMissing(this.from, this.to);
   final String from, to;
@@ -214,6 +271,12 @@ String describeTranslateFailure(TranslateFailure failure) => switch (failure) {
     reason != null && reason.isNotEmpty ? reason : 'Authentication failed',
   NetworkFailed(:final reason) =>
     reason != null && reason.isNotEmpty ? reason : 'Network error',
+  RequestTimedOut(:final timeoutSeconds, :final reason) =>
+    reason != null && reason.isNotEmpty
+        ? reason
+        : (timeoutSeconds != null && timeoutSeconds > 0)
+        ? 'Request timed out (${timeoutSeconds}s)'
+        : 'Request timed out',
   LanguagePackMissing(:final from, :final to) => '$from → $to',
   UnsupportedPair(:final from, :final to) => 'Unsupported pair ($from → $to)',
   TranslateCancelled() => 'Cancelled',

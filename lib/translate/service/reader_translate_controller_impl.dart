@@ -436,6 +436,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         targetLang: targetLang,
         priority: TranslateScheduler.priorityVisible,
         tag: _visibleTag(ser),
+        requestTimeoutSeconds: _settings.requestTimeoutSeconds,
         forceRetranslate: true,
         onlyBubbleIds: [bubbleId],
       );
@@ -1132,6 +1133,44 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       if (!isStillCurrent() || cancel.isCancelled) {
         return;
       }
+
+      // Immediately transition status bar from detecting/recognizing into
+      // `translating` before awaiting slow or non-streaming providers (skipping
+      // 0-bubble pages or pages whose target translation is already fresh).
+      final visibleBeforeTranslate = TranslateScheduler.visibleBubblesFor(
+        detected.layer,
+        _settings.freeText,
+      );
+      final visibleBeforeIds = {for (final b in visibleBeforeTranslate) b.id};
+      final needsTranslation =
+          visibleBeforeTranslate.isNotEmpty &&
+          (forceRetranslate ||
+              !detected.layer.results.containsKey(targetResultKey) ||
+              staleBubbleIdsFor(
+                detected.layer,
+                targetResultKey,
+                onlyBubbleIds: visibleBeforeIds,
+              ).isNotEmpty);
+      if (needsTranslation && isStillCurrent() && !cancel.isCancelled) {
+        final prev = page(ser).value;
+        _setPageState(
+          ser,
+          PageTranslateState(
+            ser: ser,
+            phase: PageTranslatePhase.translating,
+            progress: math.max(prev.progress, 0.60),
+            resultKey: prev.resultKey,
+            showingFallbackSource: prev.showingFallbackSource,
+            fromCache: prev.fromCache,
+            bubbles: prev.bubbles,
+            detectedBoxes: prev.detectedBoxes.isNotEmpty
+                ? prev.detectedBoxes
+                : [for (final b in visibleBeforeTranslate) b.textBox],
+            revision: prev.revision + 1,
+          ),
+        );
+      }
+
       final translatedLayer = await scheduler.translateLayer(
         layer: detected.layer,
         provider: provider,
@@ -1141,6 +1180,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             : priority,
         tag: tag,
         freeTextPolicy: _settings.freeText,
+        requestTimeoutSeconds: _settings.requestTimeoutSeconds,
         forceRetranslate: forceRetranslate,
         context: prevContext,
         cancel: cancel,
@@ -1180,6 +1220,31 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       }
 
       stage = _PipelineStage.render;
+      final visibleForRender = TranslateScheduler.visibleBubblesFor(
+        translatedLayer,
+        _settings.freeText,
+      );
+      if (visibleForRender.isNotEmpty &&
+          isStillCurrent() &&
+          !cancel.isCancelled) {
+        final prev = page(ser).value;
+        _setPageState(
+          ser,
+          PageTranslateState(
+            ser: ser,
+            phase: PageTranslatePhase.rendering,
+            progress: math.max(prev.progress, 0.90),
+            resultKey: prev.resultKey,
+            showingFallbackSource: prev.showingFallbackSource,
+            fromCache: prev.fromCache,
+            bubbles: prev.bubbles,
+            detectedBoxes: prev.detectedBoxes.isNotEmpty
+                ? prev.detectedBoxes
+                : [for (final b in visibleForRender) b.textBox],
+            revision: prev.revision + 1,
+          ),
+        );
+      }
       final rendered = await scheduler.renderLayer(
         layer: translatedLayer,
         resultKey: targetResultKey,
@@ -1368,6 +1433,30 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
 
     final reason = _compactReason(describeTranslateFailure(failure));
+
+    if (failure is RequestTimedOut) {
+      if (_settings.fallbackOnTimeout) {
+        final fallback = registry.suggestFreeFallback(
+          failedId: failedSourceId,
+          settings: _settings,
+        );
+        if (fallback != null && fallback.config.autoAllowed) {
+          unawaited(switchSource(fallback.config.id));
+          return;
+        }
+      }
+      // Keep the user's selected source intact by default on timeout so slow
+      // high-quality APIs are never forced onto Google/system fallback.
+      _updateSnapshot(
+        notice: TranslateErrorNotice(
+          isLocalRecognition: false,
+          sourceId: failedSourceId,
+          reason: reason,
+          canOpenSettings: true,
+        ),
+      );
+      return;
+    }
 
     if (failure is RateLimited ||
         failure is NetworkFailed ||
