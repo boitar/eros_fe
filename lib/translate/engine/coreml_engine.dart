@@ -541,7 +541,13 @@ class CoreMlOcrMangaOcr implements MangaOcrEngine {
     required List<String> vocab,
     CancelToken? cancel,
   }) async {
+    if (cancel?.isCancelled == true) {
+      throw const TranslateCancelled();
+    }
     final pixels = OcrMangaOcr.preprocessCrop(crop, imageSize);
+    if (cancel?.isCancelled == true) {
+      throw const TranslateCancelled();
+    }
     final requestId = 'coreml_ocr_${++_requestSeq}_${crop.bubbleId}';
 
     var cancelSent = false;
@@ -566,10 +572,6 @@ class CoreMlOcrMangaOcr implements MangaOcrEngine {
     }
 
     try {
-      if (cancel?.isCancelled == true) {
-        forwardCancel();
-        throw const TranslateCancelled();
-      }
       final raw = await port.runOcr(
         requestId: requestId,
         encoderDir: encoderDir,

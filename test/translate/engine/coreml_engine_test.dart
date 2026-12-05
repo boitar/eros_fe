@@ -596,4 +596,159 @@ void main() {
     expect(ocr.loaded, isFalse);
     expect(port.unloadOcrCalls, 1);
   });
+
+  test('extractMlModelArchiveSafely enforces cumulative extracted byte cap and cleans staging directory on failure', () async {
+    final tempDir = await Directory.systemTemp.createTemp('zip_byte_cap');
+    addTearDown(() async {
+      if (tempDir.existsSync()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    const expectedRoot = 'detector_v4_s_clean_fp16.mlmodelc';
+    final zipPath = p.join(tempDir.path, 'oversized.zip');
+    final stagingPath = p.join(tempDir.path, 'staging_oversized');
+    await File(zipPath).writeAsBytes(
+      _encodeZip([
+        _fileEntry('$expectedRoot/coremldata.bin', List.filled(64, 1)),
+        _fileEntry('$expectedRoot/weights/w1.bin', List.filled(1024, 2)),
+      ]),
+      flush: true,
+    );
+
+    await expectLater(
+      ModelAssetsManager.extractMlModelArchiveSafely(
+        zipPath: zipPath,
+        stagingDirPath: stagingPath,
+        expectedRootDir: expectedRoot,
+        maxTotalBytes: 512,
+      ),
+      throwsStateError,
+    );
+    expect(
+      Directory(stagingPath).existsSync(),
+      isFalse,
+      reason: 'Failed extraction must clean up its staging directory',
+    );
+  });
+
+  test('CoreMlOcrMangaOcr pre-cancelled token exits immediately without sending orphan cancelOcr', () async {
+    final tempDir = await Directory.systemTemp.createTemp('coreml_pre_cancel');
+    addTearDown(() async {
+      if (tempDir.existsSync()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    for (final dirName in const [
+      'manga_ocr_encoder_w8.mlmodelc',
+      'manga_ocr_cross_proj_w8.mlmodelc',
+      'manga_ocr_decoder_kv_cachedcross_w8.mlmodelc',
+    ]) {
+      final d = Directory(p.join(tempDir.path, dirName));
+      await d.create(recursive: true);
+      await File(p.join(d.path, 'coremldata.bin')).writeAsBytes([1, 2, 3]);
+    }
+    await File(p.join(tempDir.path, 'manga_ocr_vocab.txt'))
+        .writeAsString('[PAD]\n[UNK]\n[CLS]\n[SEP]\nあ\n');
+
+    final assets = ModelAssetsManager(
+      modelsDir: tempDir.path,
+      allowUnverifiedForTest: true,
+      specs: const [
+        ModelAssetSpec(
+          id: 'ocr_encoder_coreml',
+          filename: 'manga_ocr_encoder_w8.mlmodelc.zip',
+          extractDirName: 'manga_ocr_encoder_w8.mlmodelc',
+          downloadUrl: '',
+          sha256: '',
+          expectedBytes: 1,
+          license: 'Apache-2.0',
+        ),
+        ModelAssetSpec(
+          id: 'ocr_cross_proj_coreml',
+          filename: 'manga_ocr_cross_proj_w8.mlmodelc.zip',
+          extractDirName: 'manga_ocr_cross_proj_w8.mlmodelc',
+          downloadUrl: '',
+          sha256: '',
+          expectedBytes: 1,
+          license: 'Apache-2.0',
+        ),
+        ModelAssetSpec(
+          id: 'ocr_decoder_coreml',
+          filename: 'manga_ocr_decoder_kv_cachedcross_w8.mlmodelc.zip',
+          extractDirName: 'manga_ocr_decoder_kv_cachedcross_w8.mlmodelc',
+          downloadUrl: '',
+          sha256: '',
+          expectedBytes: 1,
+          license: 'Apache-2.0',
+        ),
+        ModelAssetSpec(
+          id: 'ocr_vocab',
+          filename: 'manga_ocr_vocab.txt',
+          downloadUrl: '',
+          sha256: '',
+          expectedBytes: 1,
+          license: 'Apache-2.0',
+        ),
+      ],
+    );
+    addTearDown(assets.dispose);
+
+    var runOcrCalls = 0;
+    final port = _FakeCoreMlPort(
+      onRunOcr:
+          ({
+            required requestId,
+            required encoderDir,
+            required crossProjDir,
+            required decoderDir,
+            required pixelValues,
+            required maxTokens,
+            required bosId,
+            required eosId,
+            required noRepeatNgram,
+          }) async {
+            runOcrCalls++;
+            return CoreMlOcrRawOutput(
+              tokenIds: Int32List.fromList([2, 4]),
+              decoderSteps: 2,
+              confidence: 0.9,
+            );
+          },
+    );
+    final ocr = CoreMlOcrMangaOcr(port: port, assets: assets);
+    await ocr.load();
+
+    // Case 1: Pre-cancelled token before recognize starts -> 0 runOcr, 0 cancelOcr.
+    final preCancelled = SimpleCancelToken()..cancel();
+    await expectLater(
+      ocr.recognize([
+        OcrCrop('b0', Uint8List(16), 4, 4, TextOrientation.vertical),
+      ], cancel: preCancelled).toList(),
+      throwsA(isA<TranslateCancelled>()),
+    );
+    expect(runOcrCalls, 0);
+    expect(port.cancelledRequestIds, isEmpty);
+
+    // Case 2: Cancel right after crop 0 yields, before crop 1 calls runOcr -> 0 orphan cancelOcr.
+    final betweenCrops = SimpleCancelToken();
+    final emitted = <OcrLine>[];
+    Object? caught;
+    try {
+      await for (final line in ocr.recognize([
+        OcrCrop('b0', Uint8List(16), 4, 4, TextOrientation.vertical),
+        OcrCrop('b1', Uint8List(16), 4, 4, TextOrientation.vertical),
+      ], cancel: betweenCrops)) {
+        emitted.add(line);
+        betweenCrops.cancel();
+      }
+    } catch (e) {
+      caught = e;
+    }
+    expect(emitted, hasLength(1));
+    expect(caught, isA<TranslateCancelled>());
+    expect(runOcrCalls, 1);
+    expect(port.cancelledRequestIds, isEmpty);
+  });
 }

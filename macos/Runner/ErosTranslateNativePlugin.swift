@@ -918,6 +918,7 @@ private final class ErosCoreMlEngine {
 
     private let queue = DispatchQueue(label: "cn.honjow.fehv.coreml", qos: .userInitiated)
     private let cancelLock = NSLock()
+    private var activeRequestIds: Set<String> = []
     private var cancelledRequestIds: Set<String> = []
 
     // State owned exclusively by `queue`.
@@ -939,7 +940,15 @@ private final class ErosCoreMlEngine {
 
     func cancelOcr(requestId: String) {
         cancelLock.lock()
-        cancelledRequestIds.insert(requestId)
+        if activeRequestIds.contains(requestId) {
+            cancelledRequestIds.insert(requestId)
+        }
+        cancelLock.unlock()
+    }
+
+    private func beginRequest(_ requestId: String) {
+        cancelLock.lock()
+        activeRequestIds.insert(requestId)
         cancelLock.unlock()
     }
 
@@ -950,8 +959,9 @@ private final class ErosCoreMlEngine {
         return cancelled
     }
 
-    private func clearCancellation(_ requestId: String) {
+    private func finishRequest(_ requestId: String) {
         cancelLock.lock()
+        activeRequestIds.remove(requestId)
         cancelledRequestIds.remove(requestId)
         cancelLock.unlock()
     }
@@ -1031,10 +1041,7 @@ private final class ErosCoreMlEngine {
                         )
                     }
                     let inputArray = try MLMultiArray(shape: [1, 3, 640, 640], dataType: .float32)
-                    imagesData.withUnsafeBytes { rawBuffer in
-                        guard let floatPtr = rawBuffer.bindMemory(to: Float.self).baseAddress else { return }
-                        Self.writeFloat32(floatPtr, count: Self.detectorInputCount, to: inputArray)
-                    }
+                    Self.writeFloat32Data(imagesData, count: Self.detectorInputCount, to: inputArray)
                     let provider = try MLDictionaryFeatureProvider(dictionary: [
                         "images": MLFeatureValue(multiArray: inputArray)
                     ])
@@ -1109,8 +1116,9 @@ private final class ErosCoreMlEngine {
         noRepeatNgram: Int,
         completion: @escaping (Result<Any?, Error>) -> Void
     ) {
+        beginRequest(requestId)
         queue.async {
-            defer { self.clearCancellation(requestId) }
+            defer { self.finishRequest(requestId) }
             do {
                 if self.isCancelled(requestId) {
                     completion(.success(Self.cancelledOcrResult(steps: 0)))
@@ -1126,10 +1134,7 @@ private final class ErosCoreMlEngine {
                 // 1. Encoder forward pass
                 let encoderHidden: MLMultiArray = try autoreleasepool {
                     let pixelArray = try MLMultiArray(shape: [1, 3, 224, 224], dataType: .float32)
-                    pixelValuesData.withUnsafeBytes { rawBuffer in
-                        guard let floatPtr = rawBuffer.bindMemory(to: Float.self).baseAddress else { return }
-                        Self.writeFloat32(floatPtr, count: Self.ocrInputCount, to: pixelArray)
-                    }
+                    Self.writeFloat32Data(pixelValuesData, count: Self.ocrInputCount, to: pixelArray)
                     let encProvider = try MLDictionaryFeatureProvider(dictionary: [
                         "pixel_values": MLFeatureValue(multiArray: pixelArray)
                     ])
@@ -1273,45 +1278,14 @@ private final class ErosCoreMlEngine {
                         }
                         try Self.readLastAxisFloat32(from: logitsArr, count: vocabSize, into: &logitsBuffer)
 
-                        // Apply no-repeat n-gram blocking identical to MangaOCR.
-                        if noRepeatNgram > 1 && tokenIds.count >= noRepeatNgram - 1 {
-                            let prefixLen = noRepeatNgram - 1
-                            let currentStart = tokenIds.count - prefixLen
-                            let searchLimit = tokenIds.count - noRepeatNgram
-                            if searchLimit >= 0 {
-                                for i in 0...searchLimit {
-                                    var matches = true
-                                    for j in 0..<prefixLen {
-                                        if tokenIds[i + j] != tokenIds[currentStart + j] {
-                                            matches = false
-                                            break
-                                        }
-                                    }
-                                    if matches {
-                                        let banned = Int(tokenIds[i + prefixLen])
-                                        if banned >= 0 && banned < vocabSize {
-                                            logitsBuffer[banned] = -1e9
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        var bestIdx = 0
-                        var maxLogit = -Float.greatestFiniteMagnitude
-                        for i in 0..<vocabSize {
-                            let val = logitsBuffer[i]
-                            if val > maxLogit {
-                                maxLogit = val
-                                bestIdx = i
-                            }
-                        }
-                        var expSum = 0.0
-                        for i in 0..<vocabSize {
-                            expSum += exp(Double(logitsBuffer[i] - maxLogit))
-                        }
-                        let prob = expSum > 0.0 ? (1.0 / expSum) : 0.0
-                        return (bestIdx, prob, nk0, nv0, nk1, nv1)
+                        // Select next token skipping no-repeat n-grams while computing softmax
+                        // confidence strictly over the raw, unmasked logits.
+                        let selection = Self.selectNextToken(
+                            logits: logitsBuffer,
+                            tokenIds: tokenIds,
+                            noRepeatNgram: noRepeatNgram
+                        )
+                        return (selection.tokenId, selection.prob, nk0, nv0, nk1, nv1)
                     }
 
                     pastK0 = stepResult.pk0
@@ -1349,6 +1323,66 @@ private final class ErosCoreMlEngine {
             "confidence": 0.0,
             "cancelled": true,
         ]
+    }
+
+    /// Selects the highest-logit non-banned token while computing its softmax
+    /// probability against the original, unmasked `logits` (matching `ocr_manga_ocr.dart`).
+    static func selectNextToken(
+        logits: [Float],
+        tokenIds: [Int32],
+        noRepeatNgram: Int
+    ) -> (tokenId: Int, prob: Double) {
+        let vocabSize = logits.count
+        guard vocabSize > 0 else { return (0, 0.0) }
+
+        var banned: Set<Int> = []
+        if noRepeatNgram > 1 && tokenIds.count >= noRepeatNgram {
+            let prefixLen = noRepeatNgram - 1
+            let currentStart = tokenIds.count - prefixLen
+            let searchLimit = tokenIds.count - noRepeatNgram
+            for i in 0...searchLimit {
+                var matches = true
+                for j in 0..<prefixLen {
+                    if tokenIds[i + j] != tokenIds[currentStart + j] {
+                        matches = false
+                        break
+                    }
+                }
+                if matches {
+                    let bannedId = Int(tokenIds[i + prefixLen])
+                    if bannedId >= 0 && bannedId < vocabSize {
+                        banned.insert(bannedId)
+                    }
+                }
+            }
+        }
+
+        var rawBestIdx = 0
+        var rawMaxLogit = -Float.greatestFiniteMagnitude
+        var allowedBestIdx = -1
+        var allowedMaxLogit = -Float.greatestFiniteMagnitude
+
+        for i in 0..<vocabSize {
+            let val = logits[i]
+            if val > rawMaxLogit {
+                rawMaxLogit = val
+                rawBestIdx = i
+            }
+            if !banned.contains(i) && val > allowedMaxLogit {
+                allowedMaxLogit = val
+                allowedBestIdx = i
+            }
+        }
+
+        let chosenIdx = allowedBestIdx >= 0 ? allowedBestIdx : rawBestIdx
+        var expSum = 0.0
+        for i in 0..<vocabSize {
+            expSum += exp(Double(logits[i] - rawMaxLogit))
+        }
+        let prob = expSum > 0.0
+            ? (exp(Double(logits[chosenIdx] - rawMaxLogit)) / expSum)
+            : 0.0
+        return (chosenIdx, prob)
     }
 
     // MARK: - Model Loading & ComputeUnit Routing
@@ -1510,6 +1544,38 @@ private final class ErosCoreMlEngine {
             }
         }
         return arr
+    }
+
+    private static func writeFloat32Data(_ data: Data, count: Int, to array: MLMultiArray) {
+        let byteCount = count * MemoryLayout<Float>.size
+        guard data.count >= byteCount else { return }
+        data.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else { return }
+            if array.dataType == .float32 && isContiguous(array) {
+                memcpy(array.dataPointer, base, byteCount)
+                return
+            }
+            let dims = array.shape.map { $0.intValue }
+            let strides = array.strides.map { $0.intValue }
+            if array.dataType == .float32 {
+                let ptr = array.dataPointer.assumingMemoryBound(to: Float.self)
+                for i in 0..<count {
+                    let val = rawBuffer.loadUnaligned(
+                        fromByteOffset: i * MemoryLayout<Float>.size,
+                        as: Float.self
+                    )
+                    ptr[flatOffset(for: i, shape: dims, strides: strides)] = val
+                }
+                return
+            }
+            for i in 0..<count {
+                let val = rawBuffer.loadUnaligned(
+                    fromByteOffset: i * MemoryLayout<Float>.size,
+                    as: Float.self
+                )
+                array[flatOffset(for: i, shape: dims, strides: strides)] = NSNumber(value: val)
+            }
+        }
     }
 
     private static func writeFloat32(_ src: UnsafePointer<Float>, count: Int, to array: MLMultiArray) {

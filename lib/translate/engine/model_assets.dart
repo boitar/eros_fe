@@ -754,13 +754,19 @@ class ModelAssetsManager {
     }
   }
 
+  /// Conservative cumulative extracted-bytes cap (512 MiB) for `.mlmodelc.zip`
+  /// bundles to guard against zip bombs.
+  static const int defaultMaxExtractedArchiveBytes = 512 * 1024 * 1024;
+
   /// Extracts a `.mlmodelc.zip` archive into [stagingDirPath] on a background
   /// isolate while rejecting Zip-Slip traversal, absolute paths, symlinks,
-  /// foreign root entries, and missing `coremldata.bin`.
+  /// foreign root entries, excessive total extracted bytes, and missing
+  /// `coremldata.bin`.
   static Future<void> extractMlModelArchiveSafely({
     required String zipPath,
     required String stagingDirPath,
     required String expectedRootDir,
+    int maxTotalBytes = defaultMaxExtractedArchiveBytes,
   }) {
     return Isolate.run<void>(() {
       final stagingDir = Directory(stagingDirPath);
@@ -770,94 +776,120 @@ class ModelAssetsManager {
       stagingDir.createSync(recursive: true);
       final stagingReal = stagingDir.resolveSymbolicLinksSync();
 
-      final input = InputFileStream(zipPath);
       try {
-        final archive = ZipDecoder().decodeBuffer(input);
-        if (archive.files.isEmpty) {
-          throw StateError('Archive is empty: $zipPath');
-        }
-        for (final entry in archive.files) {
-          if (entry.isSymbolicLink || (entry.mode & 0xF000) == 0xA000) {
-            throw StateError(
-              'Archive contains forbidden symlink entry: ${entry.name}',
-            );
+        final input = InputFileStream(zipPath);
+        var totalWrittenBytes = 0;
+        try {
+          final archive = ZipDecoder().decodeBuffer(input);
+          if (archive.files.isEmpty) {
+            throw StateError('Archive is empty: $zipPath');
           }
-          final rawName = entry.name;
-          if (rawName.isEmpty ||
-              rawName.contains('\u0000') ||
-              rawName.contains('\\') ||
-              rawName.startsWith('/') ||
-              p.posix.isAbsolute(rawName) ||
-              RegExp(r'^[A-Za-z]:').hasMatch(rawName)) {
-            throw StateError(
-              'Archive contains unsafe entry path: ${entry.name}',
-            );
-          }
-          final segments = rawName
-              .split('/')
-              .where((seg) => seg.isNotEmpty)
-              .toList(growable: false);
-          if (segments.isEmpty) {
-            throw StateError(
-              'Archive contains empty entry path: ${entry.name}',
-            );
-          }
-          for (final seg in segments) {
-            if (seg == '.' || seg == '..') {
+          for (final entry in archive.files) {
+            if (entry.isSymbolicLink || (entry.mode & 0xF000) == 0xA000) {
               throw StateError(
-                'Archive contains path traversal segment: ${entry.name}',
+                'Archive contains forbidden symlink entry: ${entry.name}',
               );
             }
-          }
-          if (segments.first != expectedRootDir) {
-            throw StateError(
-              'Archive entry ${entry.name} escapes expected root '
-              '$expectedRootDir',
+            final rawName = entry.name;
+            if (rawName.isEmpty ||
+                rawName.contains('\u0000') ||
+                rawName.contains('\\') ||
+                rawName.startsWith('/') ||
+                p.posix.isAbsolute(rawName) ||
+                RegExp(r'^[A-Za-z]:').hasMatch(rawName)) {
+              throw StateError(
+                'Archive contains unsafe entry path: ${entry.name}',
+              );
+            }
+            final segments = rawName
+                .split('/')
+                .where((seg) => seg.isNotEmpty)
+                .toList(growable: false);
+            if (segments.isEmpty) {
+              throw StateError(
+                'Archive contains empty entry path: ${entry.name}',
+              );
+            }
+            for (final seg in segments) {
+              if (seg == '.' || seg == '..') {
+                throw StateError(
+                  'Archive contains path traversal segment: ${entry.name}',
+                );
+              }
+            }
+            if (segments.first != expectedRootDir) {
+              throw StateError(
+                'Archive entry ${entry.name} escapes expected root '
+                '$expectedRootDir',
+              );
+            }
+
+            final outPath = p.joinAll([stagingReal, ...segments]);
+            if (!p.isWithin(stagingReal, outPath)) {
+              throw StateError(
+                'Archive entry resolves outside staging root: ${entry.name}',
+              );
+            }
+
+            if (!entry.isFile || rawName.endsWith('/')) {
+              Directory(outPath).createSync(recursive: true);
+              continue;
+            }
+
+            if (entry.size < 0 ||
+                totalWrittenBytes + entry.size > maxTotalBytes) {
+              throw StateError(
+                'Archive exceeds maximum extracted size ($maxTotalBytes bytes): '
+                '${entry.name}',
+              );
+            }
+
+            final outFile = File(outPath);
+            outFile.parent.createSync(recursive: true);
+            final resolvedParent = outFile.parent.resolveSymbolicLinksSync();
+            if (!p.equals(stagingReal, resolvedParent) &&
+                !p.isWithin(stagingReal, resolvedParent)) {
+              throw StateError(
+                'Archive entry parent resolves outside staging root: '
+                '${entry.name}',
+              );
+            }
+
+            final fileOut = OutputFileStream(outPath);
+            final bounded = _BoundedOutputStream(
+              fileOut,
+              remainingBytes: maxTotalBytes - totalWrittenBytes,
+              maxTotalBytes: maxTotalBytes,
             );
+            try {
+              entry.writeContent(bounded, freeMemory: true);
+              totalWrittenBytes += bounded.writtenBytes;
+            } finally {
+              fileOut.closeSync();
+              entry.clear();
+            }
           }
+        } finally {
+          input.closeSync();
+        }
 
-          final outPath = p.joinAll([stagingReal, ...segments]);
-          if (!p.isWithin(stagingReal, outPath)) {
-            throw StateError(
-              'Archive entry resolves outside staging root: ${entry.name}',
-            );
-          }
-
-          if (!entry.isFile || rawName.endsWith('/')) {
-            Directory(outPath).createSync(recursive: true);
-            continue;
-          }
-
-          final outFile = File(outPath);
-          outFile.parent.createSync(recursive: true);
-          final resolvedParent = outFile.parent.resolveSymbolicLinksSync();
-          if (!p.equals(stagingReal, resolvedParent) &&
-              !p.isWithin(stagingReal, resolvedParent)) {
-            throw StateError(
-              'Archive entry parent resolves outside staging root: '
-              '${entry.name}',
-            );
-          }
-
-          final output = OutputFileStream(outPath);
+        final coremlData = File(
+          p.join(stagingReal, expectedRootDir, 'coremldata.bin'),
+        );
+        if (!coremlData.existsSync() || coremlData.lengthSync() == 0) {
+          throw StateError(
+            'Extracted CoreML bundle missing coremldata.bin: $expectedRootDir',
+          );
+        }
+      } catch (_) {
+        if (stagingDir.existsSync()) {
           try {
-            entry.writeContent(output, freeMemory: true);
-          } finally {
-            output.closeSync();
-            entry.clear();
+            stagingDir.deleteSync(recursive: true);
+          } catch (_) {
+            // Best-effort cleanup of failed staging directory.
           }
         }
-      } finally {
-        input.closeSync();
-      }
-
-      final coremlData = File(
-        p.join(stagingReal, expectedRootDir, 'coremldata.bin'),
-      );
-      if (!coremlData.existsSync() || coremlData.lengthSync() == 0) {
-        throw StateError(
-          'Extracted CoreML bundle missing coremldata.bin: $expectedRootDir',
-        );
+        rethrow;
       }
     });
   }
@@ -955,5 +987,77 @@ class ModelAssetsManager {
     } finally {
       client.close();
     }
+  }
+}
+
+/// [OutputStreamBase] wrapper that enforces a hard byte limit on extracted
+/// archive writes so spoofed zip headers / zip bombs abort immediately.
+class _BoundedOutputStream extends OutputStreamBase {
+  _BoundedOutputStream(
+    this._inner, {
+    required this.remainingBytes,
+    required this.maxTotalBytes,
+  });
+
+  final OutputFileStream _inner;
+  final int remainingBytes;
+  final int maxTotalBytes;
+  int writtenBytes = 0;
+
+  void _consume(int count) {
+    if (count < 0 || writtenBytes + count > remainingBytes) {
+      throw StateError(
+        'Archive exceeds maximum extracted size ($maxTotalBytes bytes)',
+      );
+    }
+    writtenBytes += count;
+  }
+
+  @override
+  int get length => _inner.length;
+
+  @override
+  void flush() => _inner.flush();
+
+  @override
+  void writeByte(int value) {
+    _consume(1);
+    _inner.writeByte(value);
+  }
+
+  @override
+  void writeBytes(List<int> bytes, [int? len]) {
+    final count = len ?? bytes.length;
+    _consume(count);
+    _inner.writeBytes(bytes, len);
+  }
+
+  @override
+  void writeInputStream(InputStreamBase stream) {
+    while (!stream.isEOS) {
+      final chunk = stream.readBytes(64 * 1024).toUint8List();
+      if (chunk.isEmpty) {
+        break;
+      }
+      writeBytes(chunk);
+    }
+  }
+
+  @override
+  void writeUint16(int value) {
+    _consume(2);
+    _inner.writeUint16(value);
+  }
+
+  @override
+  void writeUint32(int value) {
+    _consume(4);
+    _inner.writeUint32(value);
+  }
+
+  @override
+  void writeUint64(int value) {
+    _consume(8);
+    _inner.writeUint64(value);
   }
 }
