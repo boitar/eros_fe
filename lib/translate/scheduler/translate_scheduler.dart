@@ -222,10 +222,19 @@ class TranslateScheduler {
               return (layer: rechecked, bytes: null, decodedRgba: null);
             }
             final upgradedFromVersion = rechecked?.pipelineVersion;
+            if (cancel?.isCancelled == true) {
+              throw const TranslateCancelled();
+            }
             final bytes = await imageRef.loadBytes();
+            if (cancel?.isCancelled == true) {
+              throw const TranslateCancelled();
+            }
             onStage?.call(PageTranslatePhase.detecting, progress: 0.15);
 
             final decoded = await decodeImageToRgba(bytes);
+            if (cancel?.isCancelled == true) {
+              throw const TranslateCancelled();
+            }
             final width = decoded.width;
             final height = decoded.height;
             final rgba = decoded.rgba;
@@ -460,6 +469,9 @@ class TranslateScheduler {
       priority: priority,
       tag: tag,
       action: () async {
+        if (cancel?.isCancelled == true) {
+          throw const TranslateCancelled();
+        }
         final req = TranslatePageRequest(
           gid: layer.gid,
           ser: layer.ser,
@@ -485,8 +497,14 @@ class TranslateScheduler {
         final sourceById = {for (final b in targetBubbles) b.id: b.sourceText};
         final updatedThisRun = <String, String>{};
         final costCny = await provider.estimateCostCny(req);
+        if (cancel?.isCancelled == true) {
+          throw const TranslateCancelled();
+        }
         var received = 0;
         await for (final chunk in provider.translatePage(req, cancel: cancel)) {
+          if (cancel?.isCancelled == true) {
+            throw const TranslateCancelled();
+          }
           final src = sourceById[chunk.bubbleId];
           if (src != null &&
               src.trim().isNotEmpty &&
@@ -498,6 +516,10 @@ class TranslateScheduler {
           received++;
           final progress = 0.60 + (received / targetBubbles.length) * 0.25;
           onChunk?.call(chunk.bubbleId, chunk.text, progress);
+        }
+
+        if (cancel?.isCancelled == true) {
+          throw const TranslateCancelled();
         }
 
         for (final b in targetBubbles) {
@@ -518,6 +540,9 @@ class TranslateScheduler {
           costCny: costCny,
           model: provider.config.model,
         );
+        if (cancel?.isCancelled == true) {
+          throw const TranslateCancelled();
+        }
         final saved = await repository.upsertSourceVersion(
           layer.imageKey,
           resultKey: resultKey,

@@ -4906,6 +4906,379 @@ void main() {
       expect(rendered.renders.first.text, equals('安全译文'));
       expect(callbackInvocations, equals(2));
     });
+
+    test('Preempted prefetch suspended in resolve() exits cleanly without invoking provider after visible job completes', () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'phase1_preempt_resolve',
+      );
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final sample = _drawColoredBubble(
+        bg: img.ColorRgba8(248, 248, 248, 255),
+        ink: img.ColorRgba8(20, 20, 20, 255),
+      );
+      final pngBytes = Uint8List.fromList(img.encodePng(sample.image));
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      // Page 1: v3 cached with translation.
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:pr-p1',
+          gid: '253',
+          ser: 1,
+          imageWidth: 320,
+          imageHeight: 420,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          detectionGeneration: 1,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          bubbles: [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: sample.textBox,
+              bubbleBox: sample.bubbleBox,
+              orientation: TextOrientation.vertical,
+              sourceText: '第一页原文',
+            ),
+          ],
+          results: {
+            'system:v1:-:zh-Hans': TranslationSourceResult(
+              resultKey: 'system:v1:-:zh-Hans',
+              sourceId: 'system',
+              versions: [
+                TranslationVersion(
+                  texts: const {'b0': '第一页译文'},
+                  createdAt: DateTime.utc(2026, 12, 5),
+                  ocrRevisions: const {'b0': 0},
+                ),
+              ],
+              current: 0,
+            ),
+          },
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+
+      // Page 2: already has v3 detection cache, but MISSING target translation.
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:pr-p2',
+          gid: '253',
+          ser: 2,
+          imageWidth: 320,
+          imageHeight: 420,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          detectionGeneration: 1,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          bubbles: [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: sample.textBox,
+              bubbleBox: sample.bubbleBox,
+              orientation: TextOrientation.vertical,
+              sourceText: '第二页原文',
+            ),
+          ],
+          results: const {},
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+
+      final prefetchResolveEntered = Completer<void>();
+      final prefetchResolveRelease = Completer<void>();
+      var p2ResolveCalls = 0;
+      var providerCalls = 0;
+
+      final bridge = _CallbackNativeTranslateBridge((texts) async {
+        providerCalls++;
+        return [for (final t in texts) '可见译:$t'];
+      });
+      final registry = ProviderRegistry(
+        nativeBridge: bridge,
+        secretStore: InMemorySecretStore(),
+        isWindowsOverride: false,
+      );
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _CountingBoxDetector(const []),
+        ocr: _StepReportingOcr(stepsPerCrop: 3),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final settingsNotifier = ValueNotifier(
+        const ImageTranslateSettings(prefetch: PrefetchPolicy.p1),
+      );
+      addTearDown(settingsNotifier.dispose);
+      final modelNotifier = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelNotifier.dispose);
+
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: '253',
+          galleryLanguage: 'japanese',
+          images: _CustomResolveImageSource(
+            fileCount: 2,
+            onResolve: (ser) async {
+              if (ser == 1) {
+                return TranslateImageRef(
+                  ser: 1,
+                  imageKey: 'eh:pr-p1',
+                  loadBytes: () async => pngBytes,
+                );
+              }
+              p2ResolveCalls++;
+              if (p2ResolveCalls == 1) {
+                prefetchResolveEntered.complete();
+                await prefetchResolveRelease.future;
+              }
+              return TranslateImageRef(
+                ser: 2,
+                imageKey: 'eh:pr-p2',
+                loadBytes: () async => pngBytes,
+              );
+            },
+          ),
+        ),
+        settingsListenable: settingsNotifier,
+        updateSettings: (fn) async {
+          settingsNotifier.value = fn(settingsNotifier.value);
+        },
+        repository: repo,
+        patchStore: patchStore,
+        registry: registry,
+        scheduler: scheduler,
+        deviceCondition: _StubDeviceConditionProbe(),
+        modelStateListenable: modelNotifier,
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller.dispose);
+
+      // Enable on page 1 -> prefetch for page 2 starts and hangs in resolve(2).
+      await controller.setEnabled(true);
+      await prefetchResolveEntered.future;
+
+      // Flip to page 2 -> visible job preempts prefetch and finishes translating.
+      controller.onVisibleGroupChanged(const [2], jump: false);
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (controller.page(2).value.phase != PageTranslatePhase.ready &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(controller.page(2).value.phase, equals(PageTranslatePhase.ready));
+      expect(providerCalls, equals(1));
+
+      // Release old suspended prefetch resolve(2): its cancel token is already
+      // cancelled, so it must exit immediately without calling provider again.
+      prefetchResolveRelease.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(
+        providerCalls,
+        equals(1),
+        reason: 'Preempted prefetch must NOT invoke provider after resume',
+      );
+      expect(controller.page(2).value.bubbles.first.text, equals('可见译:第二页原文'));
+    });
+
+    test('Preempted prefetch already inside provider.translate is cancelled before upsertSourceVersion so late V_old never overwrites V_new', () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'phase1_preempt_provider',
+      );
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final sample = _drawColoredBubble(
+        bg: img.ColorRgba8(248, 248, 248, 255),
+        ink: img.ColorRgba8(20, 20, 20, 255),
+      );
+      final pngBytes = Uint8List.fromList(img.encodePng(sample.image));
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      // Page 1: v3 cached with translation.
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:pp-p1',
+          gid: '254',
+          ser: 1,
+          imageWidth: 320,
+          imageHeight: 420,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          detectionGeneration: 1,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          bubbles: [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: sample.textBox,
+              bubbleBox: sample.bubbleBox,
+              orientation: TextOrientation.vertical,
+              sourceText: '第一页原文',
+            ),
+          ],
+          results: {
+            'system:v1:-:zh-Hans': TranslationSourceResult(
+              resultKey: 'system:v1:-:zh-Hans',
+              sourceId: 'system',
+              versions: [
+                TranslationVersion(
+                  texts: const {'b0': '第一页译文'},
+                  createdAt: DateTime.utc(2026, 12, 5),
+                  ocrRevisions: const {'b0': 0},
+                ),
+              ],
+              current: 0,
+            ),
+          },
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+
+      // Page 2: v3 detection cache without translation.
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:pp-p2',
+          gid: '254',
+          ser: 2,
+          imageWidth: 320,
+          imageHeight: 420,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          detectionGeneration: 1,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          bubbles: [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: sample.textBox,
+              bubbleBox: sample.bubbleBox,
+              orientation: TextOrientation.vertical,
+              sourceText: '第二页原文',
+            ),
+          ],
+          results: const {},
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+
+      final oldProviderEntered = Completer<void>();
+      final oldProviderRelease = Completer<void>();
+      var callSeq = 0;
+
+      final bridge = _CallbackNativeTranslateBridge((texts) async {
+        final seq = ++callSeq;
+        if (seq == 1) {
+          // Prefetch translation request enters provider and hangs.
+          oldProviderEntered.complete();
+          await oldProviderRelease.future;
+          return [for (final t in texts) 'V_old:$t'];
+        }
+        // Preempting visible request completes first with V_new.
+        return [for (final t in texts) 'V_new:$t'];
+      });
+      final registry = ProviderRegistry(
+        nativeBridge: bridge,
+        secretStore: InMemorySecretStore(),
+        isWindowsOverride: false,
+      );
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _CountingBoxDetector(const []),
+        ocr: _StepReportingOcr(stepsPerCrop: 3),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final settingsNotifier = ValueNotifier(
+        const ImageTranslateSettings(prefetch: PrefetchPolicy.p1),
+      );
+      addTearDown(settingsNotifier.dispose);
+      final modelNotifier = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelNotifier.dispose);
+
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: '254',
+          galleryLanguage: 'japanese',
+          images: _MultiPageImageSource({
+            1: ('eh:pp-p1', pngBytes),
+            2: ('eh:pp-p2', pngBytes),
+          }),
+        ),
+        settingsListenable: settingsNotifier,
+        updateSettings: (fn) async {
+          settingsNotifier.value = fn(settingsNotifier.value);
+        },
+        repository: repo,
+        patchStore: patchStore,
+        registry: registry,
+        scheduler: scheduler,
+        deviceCondition: _StubDeviceConditionProbe(),
+        modelStateListenable: modelNotifier,
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller.dispose);
+
+      // Enable on page 1 -> page 2 prefetch enters provider.translate and hangs.
+      await controller.setEnabled(true);
+      await oldProviderEntered.future;
+
+      // Flip to page 2 -> visible job cancels old prefetch token, starts new
+      // translation, commits V_new, and renders UI.
+      controller.onVisibleGroupChanged(const [2], jump: false);
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (controller.page(2).value.phase != PageTranslatePhase.ready &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(controller.page(2).value.phase, equals(PageTranslatePhase.ready));
+      expect(
+        controller.page(2).value.bubbles.first.text,
+        equals('V_new:第二页原文'),
+      );
+
+      // Now let the older preempted prefetch return V_old late:
+      // cancel check before upsertSourceVersion must block persistence so
+      // cached `current` stays V_new (and never reverts to V_old)!
+      oldProviderRelease.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      final cached = (await repo.getLayer('eh:pp-p2'))!;
+      final sysResult = cached.results['system:v1:-:zh-Hans']!;
+      expect(sysResult.versions, hasLength(1));
+      expect(sysResult.currentVersion.texts['b0'], equals('V_new:第二页原文'));
+      expect(
+        controller.page(2).value.bubbles.first.text,
+        equals('V_new:第二页原文'),
+      );
+      expect(controller.page(2).value.failure, isNull);
+    });
   });
 }
 
@@ -5218,4 +5591,30 @@ class _CustomResolveImageSource implements ReaderImageSource {
   @override
   Future<TranslateImageRef?> resolve(int ser, {CancelToken? cancel}) =>
       onResolve(ser);
+}
+
+class _CallbackNativeTranslateBridge implements NativeTranslateBridge {
+  _CallbackNativeTranslateBridge(this._onBatch);
+
+  final Future<List<String>> Function(List<String> texts) _onBatch;
+
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Future<TranslateAvailability> availability(String from, String to) async =>
+      const TranslateAvailability(TranslateAvailabilityStatus.ready);
+
+  @override
+  Future<bool> requestLanguagePack(String from, String to) async => true;
+
+  @override
+  Future<List<String>> translateBatch(
+    String from,
+    String to,
+    List<String> texts,
+  ) => _onBatch(texts);
+
+  @override
+  Future<void> deleteLanguagePack(String from, String to) async {}
 }

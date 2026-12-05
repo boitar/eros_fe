@@ -1043,8 +1043,9 @@ void main() {
     final revealedAfterSecond = events.whereType<PageRevealed>().length;
     final bubbleRevealedAfterSecond = events.whereType<BubbleRevealed>().length;
 
-    // Now let the older job #1 finish late: it must NOT overwrite page(1) UI
-    // or emit stale reveal events, while still silently persisting into cache.
+    // Now let the older job #1 finish late: because forceRetranslate cancelled
+    // job #1's token on preemption, it must NOT overwrite page(1) UI, emit
+    // stale reveal events, or overwrite cached `current` back to stale v1.
     firstGate.complete();
     await Future<void>.delayed(const Duration(milliseconds: 100));
 
@@ -1058,11 +1059,8 @@ void main() {
 
     final cachedLayer = (await repo.getLayer('eh:0000000001'))!;
     final sysResult = cachedLayer.results['system:v1:-:zh-Hans']!;
-    expect(sysResult.versions.length, 2);
-    expect(
-      sysResult.versions.map((v) => v.texts['b0']),
-      containsAll(['旧重译v1:原文b0', '新重译v2:原文b0']),
-    );
+    expect(sysResult.versions.length, 1);
+    expect(sysResult.currentVersion.texts['b0'], '新重译v2:原文b0');
   });
 
   test('A -> B -> A rapid switch prevents stale A job (or its failure) from overwriting newer A job while caching B silently', () async {

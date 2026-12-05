@@ -93,7 +93,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   final Map<int, ImageKey> _serToImageKey = {};
   final Map<
     (int, String, String, int),
-    ({Future<void> future, bool isPrefetch})
+    ({Future<void> future, bool isPrefetch, SimpleCancelToken cancel})
   >
   _inFlightPages = {};
   final Map<int, int> _activePageJobId = {};
@@ -648,6 +648,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       return;
     }
     _disposed = true;
+    for (final flight in _inFlightPages.values.toList()) {
+      flight.cancel.cancel();
+    }
     scheduler.lanes.cancelQueuedWhere(_isReaderTag);
     settingsListenable.removeListener(_onSettingsChanged);
     modelStateListenable.removeListener(_onModelStateChanged);
@@ -775,18 +778,22 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final jobSourceGeneration = _sourceGeneration;
     final flightKey = (ser, jobSourceId, jobTargetLang, jobSourceGeneration);
     final existingFlight = _inFlightPages[flightKey];
-    if (existingFlight != null && !forceRetranslate) {
-      if (isPrefetch || !existingFlight.isPrefetch) {
+    if (existingFlight != null) {
+      if (!forceRetranslate && (isPrefetch || !existingFlight.isPrefetch)) {
         return existingFlight.future;
       }
-      // Visible request supersedes an in-flight prefetch: cancel any queued
-      // prefetch work for this page and launch a visible-priority job instead
-      // of joining a prefetch future that may early-return on legacy v1/v2
-      // cache without upgrading or publishing UI.
-      final prefetchTag = _prefetchTag(ser);
-      scheduler.lanes.cancelQueuedWhere((tag) => tag == prefetchTag);
+      // Superseding an existing flight (visible request preempting an in-flight
+      // prefetch, or explicit forceRetranslate replacing an older same-page
+      // same-source flight): cancel its token so it exits at the next boundary
+      // without enqueueing further work or overwriting cache `current` late.
+      existingFlight.cancel.cancel();
+      if (existingFlight.isPrefetch) {
+        final prefetchTag = _prefetchTag(ser);
+        scheduler.lanes.cancelQueuedWhere((tag) => tag == prefetchTag);
+      }
     }
     final jobId = _allocatePageJobId(ser);
+    final cancel = SimpleCancelToken();
     final future = _runPagePipeline(
       ser,
       jobId: jobId,
@@ -797,8 +804,13 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       isPrefetch: isPrefetch,
       forceRetranslate: forceRetranslate,
       allowCachedFallback: allowCachedFallback,
+      cancel: cancel,
     );
-    _inFlightPages[flightKey] = (future: future, isPrefetch: isPrefetch);
+    _inFlightPages[flightKey] = (
+      future: future,
+      isPrefetch: isPrefetch,
+      cancel: cancel,
+    );
     try {
       await future;
     } finally {
@@ -818,6 +830,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     required bool isPrefetch,
     required bool forceRetranslate,
     required bool allowCachedFallback,
+    required SimpleCancelToken cancel,
   }) async {
     bool isStillCurrent() => _isCurrentJob(
       ser,
@@ -842,12 +855,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
     final targetResultKey = provider.resultKeyFor(jobTargetLang);
     final tag = isPrefetch ? _prefetchTag(ser) : _visibleTag(ser);
-    final cancel = SimpleCancelToken();
     var stage = _PipelineStage.recognition;
 
     try {
       final imageRef = await session.images.resolve(ser, cancel: cancel);
-      if (_disposed || imageRef == null) {
+      if (!isStillCurrent() || cancel.isCancelled || imageRef == null) {
         return;
       }
       _serToImageKey[ser] = imageRef.imageKey;
@@ -855,6 +867,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       // Fast path: check cached layer first (requiring fresh ocrRevision and
       // up-to-date v3 detection/freeText coverage).
       final cachedLayer = await repository.getLayer(imageRef.imageKey);
+      if (!isStillCurrent() || cancel.isCancelled) {
+        return;
+      }
       final needsDetectionUpgrade = TranslateScheduler.needsDetectionUpgrade(
         cachedLayer,
         _settings.freeText,
@@ -899,12 +914,12 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             isPrefetch: isPrefetch,
             loadBytesIfNeeded: imageRef.loadBytes,
           );
-          if (!isStillCurrent() || !rendered.committed) {
+          if (!isStillCurrent() || cancel.isCancelled || !rendered.committed) {
             return;
           }
           if (!isPrefetch) {
             await _predecodePatches(ser, rendered.renders);
-            if (!isStillCurrent()) {
+            if (!isStillCurrent() || cancel.isCancelled) {
               return;
             }
           }
@@ -945,8 +960,10 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
               isPrefetch: isPrefetch,
               loadBytesIfNeeded: imageRef.loadBytes,
             );
-            if (isStillCurrent() &&
-                fallbackRendered.committed &&
+            if (!isStillCurrent() || cancel.isCancelled) {
+              return;
+            }
+            if (fallbackRendered.committed &&
                 fallbackRendered.renders.isNotEmpty) {
               _setPageState(
                 ser,
@@ -1039,12 +1056,15 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
                   },
             );
 
-      if (_disposed) {
+      if (!isStillCurrent() || cancel.isCancelled) {
         return;
       }
 
       stage = _PipelineStage.translation;
       final prevContext = await _previousPageContext(ser);
+      if (!isStillCurrent() || cancel.isCancelled) {
+        return;
+      }
       final translatedLayer = await scheduler.translateLayer(
         layer: detected.layer,
         provider: provider,
@@ -1082,8 +1102,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
       // If this job was superseded by a newer force-retranslate, source switch,
       // or target language change, keep the completed translation cached in
-      // LayerRepository and discard the stale UI update so it never overwrites
-      // the newer page state or emits stale events.
+      // LayerRepository (unless explicitly cancelled) and discard the stale UI
+      // update so it never overwrites the newer page state or emits stale events.
+      if (cancel.isCancelled) {
+        return;
+      }
       if (!isStillCurrent()) {
         await _refreshSourceStatusesForCurrentPage();
         return;
@@ -1102,7 +1125,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         loadBytesIfNeeded: imageRef.loadBytes,
       );
 
-      if (!isStillCurrent() || !rendered.committed) {
+      if (!isStillCurrent() || cancel.isCancelled || !rendered.committed) {
         return;
       }
 
@@ -1110,7 +1133,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       // 1 of the wipe animation already has real transparent ink patches ready.
       if (!isPrefetch || _snapshot.value.currentSers.contains(ser)) {
         await _predecodePatches(ser, rendered.renders);
-        if (!isStillCurrent()) {
+        if (!isStillCurrent() || cancel.isCancelled) {
           return;
         }
       }
@@ -1135,8 +1158,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         await _refreshSourceStatusesForCurrentPage();
       }
     } on TranslateCancelled {
-      // Expected on jump or toggle-off; leave cached/idle state intact.
+      // Expected on jump, toggle-off, or preemption; leave cached/idle state intact.
     } on TranslateFailure catch (failure, stack) {
+      if (cancel.isCancelled) {
+        return;
+      }
       logger.e(
         'ImageTranslate failed [stage=${stage.name}, ser=$ser, source=$jobSourceId]: $failure',
         error: failure,
@@ -1151,6 +1177,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         }
       }
     } catch (error, stack) {
+      if (cancel.isCancelled) {
+        return;
+      }
       logger.e(
         'ImageTranslate unexpected error [stage=${stage.name}, ser=$ser, source=$jobSourceId]: $error',
         error: error,
