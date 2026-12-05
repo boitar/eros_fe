@@ -93,8 +93,14 @@ class _FakeNativeBridge implements NativeTranslateBridge {
   Future<List<String>> translateBatch(
     String from,
     String to,
-    List<String> texts,
-  ) async {
+    List<String> texts, {
+    bool Function()? shouldDispatch,
+    void Function()? onRequestDispatched,
+  }) async {
+    if (shouldDispatch?.call() == false) {
+      throw const TranslateCancelled();
+    }
+    onRequestDispatched?.call();
     translateCalls++;
     return [for (final t in texts) '系统译:$t'];
   }

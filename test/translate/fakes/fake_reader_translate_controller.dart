@@ -138,8 +138,14 @@ class FakeReaderTranslateController extends ReaderTranslateController {
   }
 
   @override
-  Future<void> retranslatePage(int ser, {bool confirmed = false}) async =>
-      calls.add(('retranslatePage', [ser, if (confirmed) confirmed]));
+  Future<void> retranslatePage(
+    int ser, {
+    String? sourceId,
+    bool confirmed = false,
+  }) async => calls.add((
+    'retranslatePage',
+    [ser, if (sourceId != null) sourceId, if (confirmed) confirmed],
+  ));
   @override
   Future<void> retranslateBubble(
     int ser,
@@ -151,8 +157,15 @@ class FakeReaderTranslateController extends ReaderTranslateController {
     [ser, bubbleId, sourceId, if (confirmed) confirmed],
   ));
   @override
-  Future<void> rerecognizeBubble(int ser, String bubbleId) async =>
-      calls.add(('rerecognizeBubble', [ser, bubbleId]));
+  Future<void> rerecognizeBubble(
+    int ser,
+    String bubbleId, {
+    String? sourceId,
+    bool confirmed = false,
+  }) async => calls.add((
+    'rerecognizeBubble',
+    [ser, bubbleId, if (sourceId != null) sourceId, if (confirmed) confirmed],
+  ));
   @override
   Future<void> editBubble(int ser, String bubbleId, String text) async =>
       calls.add(('editBubble', [ser, bubbleId, text]));

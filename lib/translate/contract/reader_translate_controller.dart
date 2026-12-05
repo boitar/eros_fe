@@ -119,6 +119,7 @@ enum PaidConfirmAction {
   switchSource,
   retranslatePage,
   retranslateBubble,
+  rerecognizeBubble,
 }
 
 final class ConfirmPaidTranslate extends ReaderTranslateNotice {
@@ -243,7 +244,11 @@ abstract class ReaderTranslateController {
 
   /// Revisited pages may display a cached source while the new one loads.
   Future<void> switchSource(String sourceId, {bool confirmed = false});
-  Future<void> retranslatePage(int ser, {bool confirmed = false});
+  Future<void> retranslatePage(
+    int ser, {
+    String? sourceId,
+    bool confirmed = false,
+  });
 
   /// A paid source requires confirmation before starting the batch.
   Future<void> retranslateGallery({bool confirmed = false});
@@ -253,7 +258,12 @@ abstract class ReaderTranslateController {
     String? sourceId,
     bool confirmed = false,
   });
-  Future<void> rerecognizeBubble(int ser, String bubbleId);
+  Future<void> rerecognizeBubble(
+    int ser,
+    String bubbleId, {
+    String? sourceId,
+    bool confirmed = false,
+  });
   Future<void> editBubble(int ser, String bubbleId, String text);
   Future<void> restoreBubble(int ser, String bubbleId);
   Future<void> selectVersion(int ser, String bubbleId, int version);

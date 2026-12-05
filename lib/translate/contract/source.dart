@@ -235,6 +235,7 @@ class TranslatePageRequest {
     required this.segments,
     this.context = const [],
     this.requestTimeoutSeconds = 60,
+    this.shouldDispatch,
     this.onRequestDispatched,
   });
   final String gid;
@@ -245,6 +246,11 @@ class TranslatePageRequest {
 
   /// Per-request HTTP timeout in seconds; `0` means no receive/send timeout.
   final int requestTimeoutSeconds;
+
+  /// Optional pre-dispatch gate checked by providers after async preparation
+  /// and immediately before initiating the outbound HTTP or native call.
+  /// Returning `false` aborts with [TranslateCancelled] before sending.
+  final bool Function()? shouldDispatch;
 
   /// Optional callback fired by providers right after async preparation (e.g.
   /// reading credentials) and immediately before initiating the outbound HTTP

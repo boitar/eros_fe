@@ -33,8 +33,16 @@ class _FakeBridge implements NativeTranslateBridge {
   Future<List<String>> translateBatch(
     String from,
     String to,
-    List<String> texts,
-  ) async => [for (final t in texts) 'SYS:$t'];
+    List<String> texts, {
+    bool Function()? shouldDispatch,
+    void Function()? onRequestDispatched,
+  }) async {
+    if (shouldDispatch?.call() == false) {
+      throw const TranslateCancelled();
+    }
+    onRequestDispatched?.call();
+    return [for (final t in texts) 'SYS:$t'];
+  }
 
   @override
   Future<void> deleteLanguagePack(String from, String to) async {}

@@ -163,8 +163,10 @@ class PlatformNativeTranslateBridge implements NativeTranslateBridge {
   Future<List<String>> translateBatch(
     String from,
     String to,
-    List<String> texts,
-  ) async {
+    List<String> texts, {
+    bool Function()? shouldDispatch,
+    void Function()? onRequestDispatched,
+  }) async {
     if (texts.isEmpty) {
       return const [];
     }
@@ -175,6 +177,10 @@ class PlatformNativeTranslateBridge implements NativeTranslateBridge {
       final normFrom = normalizeTranslateLanguageTag(from) ?? 'ja';
       final normTo = normalizeTranslateLanguageTag(to) ?? 'zh-Hans';
       try {
+        if (shouldDispatch?.call() == false) {
+          throw const TranslateCancelled();
+        }
+        onRequestDispatched?.call();
         final raw = await _channel.invokeListMethod<String>('translateBatch', {
           'from': normFrom,
           'to': normTo,
@@ -217,6 +223,10 @@ class PlatformNativeTranslateBridge implements NativeTranslateBridge {
         targetLanguage: dst,
       );
       try {
+        if (shouldDispatch?.call() == false) {
+          throw const TranslateCancelled();
+        }
+        onRequestDispatched?.call();
         final out = <String>[];
         for (final text in texts) {
           out.add(await translator.translateText(text));

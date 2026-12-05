@@ -1454,8 +1454,16 @@ class _NoopNativeBridge implements NativeTranslateBridge {
   Future<List<String>> translateBatch(
     String from,
     String to,
-    List<String> texts,
-  ) async => const [];
+    List<String> texts, {
+    bool Function()? shouldDispatch,
+    void Function()? onRequestDispatched,
+  }) async {
+    if (shouldDispatch?.call() == false) {
+      throw const TranslateCancelled();
+    }
+    onRequestDispatched?.call();
+    return const [];
+  }
 
   @override
   Future<void> deleteLanguagePack(String from, String to) async {}

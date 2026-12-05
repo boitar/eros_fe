@@ -71,8 +71,13 @@ class SystemProvider implements TranslateProvider {
     }
 
     final texts = [for (final s in req.segments) s.text];
-    req.onRequestDispatched?.call();
-    final translated = await _bridge.translateBatch(req.from, req.to, texts);
+    final translated = await _bridge.translateBatch(
+      req.from,
+      req.to,
+      texts,
+      shouldDispatch: req.shouldDispatch,
+      onRequestDispatched: req.onRequestDispatched,
+    );
     if (translated.length != req.segments.length) {
       throw const SourceUnavailable(
         'Native translation returned mismatched segment count',

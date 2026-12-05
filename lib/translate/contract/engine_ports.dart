@@ -96,8 +96,10 @@ abstract interface class NativeTranslateBridge {
   Future<List<String>> translateBatch(
     String from,
     String to,
-    List<String> texts,
-  );
+    List<String> texts, {
+    bool Function()? shouldDispatch,
+    void Function()? onRequestDispatched,
+  });
   Future<void> deleteLanguagePack(String from, String to);
 }
 

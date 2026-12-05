@@ -438,6 +438,7 @@ class TranslateScheduler {
     List<String> context = const [],
     List<String>? onlyBubbleIds,
     CancelToken? cancel,
+    bool Function()? shouldDispatch,
     void Function()? onRequestDispatched,
     void Function(String bubbleId, String text, double progress)? onChunk,
   }) async {
@@ -455,6 +456,13 @@ class TranslateScheduler {
           // Dispatch handoff callbacks must never abort translation.
         }
       }
+    }
+
+    bool checkShouldDispatch() {
+      if (dispatched) {
+        return true;
+      }
+      return shouldDispatch?.call() ?? true;
     }
 
     final resultKey = provider.resultKeyFor(targetLang);
@@ -491,7 +499,7 @@ class TranslateScheduler {
       tag: tag,
       action: () async {
         try {
-          if (cancel?.isCancelled == true) {
+          if (cancel?.isCancelled == true || !checkShouldDispatch()) {
             throw const TranslateCancelled();
           }
           final req = TranslatePageRequest(
@@ -505,6 +513,7 @@ class TranslateScheduler {
             ],
             context: context,
             requestTimeoutSeconds: requestTimeoutSeconds,
+            shouldDispatch: checkShouldDispatch,
             onRequestDispatched: notifyDispatched,
           );
 
@@ -523,7 +532,7 @@ class TranslateScheduler {
           };
           final updatedThisRun = <String, String>{};
           final costCny = await provider.estimateCostCny(req);
-          if (cancel?.isCancelled == true) {
+          if (cancel?.isCancelled == true || !checkShouldDispatch()) {
             throw const TranslateCancelled();
           }
           var received = 0;

@@ -94,8 +94,14 @@ class _StubBridge implements NativeTranslateBridge {
   Future<List<String>> translateBatch(
     String from,
     String to,
-    List<String> texts,
-  ) async {
+    List<String> texts, {
+    bool Function()? shouldDispatch,
+    void Function()? onRequestDispatched,
+  }) async {
+    if (shouldDispatch?.call() == false) {
+      throw const TranslateCancelled();
+    }
+    onRequestDispatched?.call();
     calls++;
     if (rateLimit) {
       throw const RateLimited(retryAfter: Duration(seconds: 10));
@@ -1327,8 +1333,16 @@ class _TargetLangGatedBridge implements NativeTranslateBridge {
   Future<List<String>> translateBatch(
     String from,
     String to,
-    List<String> texts,
-  ) => _handler(to, texts);
+    List<String> texts, {
+    bool Function()? shouldDispatch,
+    void Function()? onRequestDispatched,
+  }) {
+    if (shouldDispatch?.call() == false) {
+      return Future<List<String>>.error(const TranslateCancelled());
+    }
+    onRequestDispatched?.call();
+    return _handler(to, texts);
+  }
 
   @override
   Future<void> deleteLanguagePack(String from, String to) async {}
@@ -1353,8 +1367,16 @@ class _SequencedBridge implements NativeTranslateBridge {
   Future<List<String>> translateBatch(
     String from,
     String to,
-    List<String> texts,
-  ) => _handler(texts);
+    List<String> texts, {
+    bool Function()? shouldDispatch,
+    void Function()? onRequestDispatched,
+  }) {
+    if (shouldDispatch?.call() == false) {
+      return Future<List<String>>.error(const TranslateCancelled());
+    }
+    onRequestDispatched?.call();
+    return _handler(texts);
+  }
 
   @override
   Future<void> deleteLanguagePack(String from, String to) async {}
@@ -1380,8 +1402,14 @@ class _GatedBridge implements NativeTranslateBridge {
   Future<List<String>> translateBatch(
     String from,
     String to,
-    List<String> texts,
-  ) async {
+    List<String> texts, {
+    bool Function()? shouldDispatch,
+    void Function()? onRequestDispatched,
+  }) async {
+    if (shouldDispatch?.call() == false) {
+      throw const TranslateCancelled();
+    }
+    onRequestDispatched?.call();
     onStart();
     await gate();
     return [for (final t in texts) '系统旧源:$t'];

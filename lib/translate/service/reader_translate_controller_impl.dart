@@ -454,12 +454,16 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   }
 
   @override
-  Future<void> retranslatePage(int ser, {bool confirmed = false}) async {
+  Future<void> retranslatePage(
+    int ser, {
+    String? sourceId,
+    bool confirmed = false,
+  }) async {
     if (_disposed) {
       return;
     }
     final old = _snapshot.value;
-    final targetSourceId = old.activeSourceId;
+    final targetSourceId = sourceId ?? old.activeSourceId;
     final provider = registry.findById(targetSourceId, _settings);
     if (provider == null) {
       return;
@@ -477,6 +481,77 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     if (confirmed && provider.config.cost == TranslateCostTier.paid) {
       _confirmedPaidSourceIds.add(targetSourceId);
     }
+
+    final sourceChanged = targetSourceId != old.activeSourceId;
+    if (sourceChanged) {
+      _hasExplicitGallerySource = true;
+      _sourceGeneration++;
+      _cancelStaleGenerationFlights(
+        prefetchOnly: true,
+        currentSourceGeneration: _sourceGeneration,
+      );
+      _cancelStaleGenerationFlights(
+        sourceId: targetSourceId,
+        targetLang: _settings.targetLang,
+        currentSourceGeneration: _sourceGeneration,
+      );
+      scheduler.lanes.cancelQueuedWhere(_isPrefetchTag);
+      _updateSnapshot(
+        activeSourceId: targetSourceId,
+        clearNotice:
+            old.notice is SuggestSwitchSource ||
+            old.notice is ConfirmPaidBulkRetranslate ||
+            old.notice is ConfirmPaidTranslate ||
+            old.notice is TranslateErrorNotice ||
+            old.notice is LanguagePackRequired,
+      );
+      await repository.saveGalleryPref(
+        GalleryTranslatePref(
+          gid: session.gid,
+          enabled: old.enabled,
+          sourceId: targetSourceId,
+          updatedAt: DateTime.now().toUtc(),
+        ),
+      );
+      _emit(SourceSwitched(old.activeSourceId, targetSourceId));
+
+      final current = _snapshot.value;
+      if (current.enabled && current.currentSers.contains(ser)) {
+        final futures = _scheduleVisibleGroup(
+          current.currentSers,
+          jump: false,
+          forceRetranslateSers: <int>{ser},
+          defaultAllowCachedFallback: true,
+        );
+        _schedulePrefetch();
+        final targetFuture = futures[ser];
+        if (targetFuture != null) {
+          await targetFuture;
+        }
+        return;
+      }
+      if (current.enabled) {
+        _scheduleVisibleGroup(
+          current.currentSers,
+          jump: false,
+          defaultAllowCachedFallback: true,
+        );
+        _schedulePrefetch();
+      }
+      await _translatePageInternal(
+        ser,
+        priority: TranslateScheduler.priorityVisible,
+        isPrefetch: false,
+        forceRetranslate: true,
+        allowCachedFallback: false,
+        requireEnabled: false,
+      );
+      if (!_snapshot.value.enabled) {
+        await _refreshSourceStatusesForCurrentPage();
+      }
+      return;
+    }
+
     if (old.notice is ConfirmPaidTranslate) {
       _updateSnapshot(clearNotice: true);
     }
@@ -518,6 +593,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       jump: false,
       forceRetranslate: true,
       defaultAllowCachedFallback: false,
+      requireEnabled: false,
     );
     for (var ser = 1; ser <= total; ser++) {
       if (currentSet.contains(ser)) {
@@ -529,6 +605,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           priority: TranslateScheduler.priorityPrefetchBase + ser,
           isPrefetch: true,
           forceRetranslate: true,
+          requireEnabled: false,
         ),
       );
     }
@@ -615,9 +692,37 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   }
 
   @override
-  Future<void> rerecognizeBubble(int ser, String bubbleId) async {
+  Future<void> rerecognizeBubble(
+    int ser,
+    String bubbleId, {
+    String? sourceId,
+    bool confirmed = false,
+  }) async {
     if (_disposed) {
       return;
+    }
+    final old = _snapshot.value;
+    final targetSourceId = sourceId ?? old.activeSourceId;
+    final provider = registry.findById(targetSourceId, _settings);
+    if (provider == null) {
+      return;
+    }
+    if (_needsPaidConfirm(provider, confirmed: confirmed)) {
+      _updateSnapshot(
+        notice: _buildConfirmPaidNotice(
+          provider.config,
+          action: PaidConfirmAction.rerecognizeBubble,
+          ser: ser,
+          bubbleId: bubbleId,
+        ),
+      );
+      return;
+    }
+    if (confirmed && provider.config.cost == TranslateCostTier.paid) {
+      _confirmedPaidSourceIds.add(targetSourceId);
+    }
+    if (old.notice is ConfirmPaidTranslate) {
+      _updateSnapshot(clearNotice: true);
     }
     final layer = await _loadLayerForSer(ser);
     final imageRef = await session.images.resolve(ser);
@@ -633,7 +738,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     if (updated == null || identical(updated, layer)) {
       return;
     }
-    await retranslateBubble(ser, bubbleId);
+    await retranslateBubble(ser, bubbleId, sourceId: sourceId, confirmed: true);
   }
 
   @override
@@ -855,37 +960,44 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   /// request first; page 1+ resolves its image concurrently, then starts
   /// detection/OCR and parallel translation as soon as the primary page has
   /// dispatched (or exited early).
-  void _scheduleVisibleGroup(
+  Map<int, Future<void>> _scheduleVisibleGroup(
     List<int> group, {
     required bool jump,
     bool forceRetranslate = false,
+    Set<int> forceRetranslateSers = const <int>{},
     bool useRevisitCheck = false,
     bool defaultAllowCachedFallback = true,
     bool requireEnabled = true,
   }) {
+    final futures = <int, Future<void>>{};
     Future<void>? prevHandoff;
     for (var i = 0; i < group.length; i++) {
       final ser = group[i];
       final offset = math.min(i, 3);
-      final allowFallback = useRevisitCheck
-          ? (_readSers.contains(ser) || !jump)
-          : defaultAllowCachedFallback;
+      final forceThis = forceRetranslate || forceRetranslateSers.contains(ser);
+      final allowFallback =
+          !forceThis &&
+          (useRevisitCheck
+              ? (_readSers.contains(ser) || !jump)
+              : defaultAllowCachedFallback);
       final launched = _launchPageFlight(
         ser,
         priority: TranslateScheduler.priorityVisible + offset,
         revisitRefreshPriority:
             TranslateScheduler.priorityRevisitRefresh + offset,
         isPrefetch: false,
-        forceRetranslate: forceRetranslate,
+        forceRetranslate: forceThis,
         allowCachedFallback: allowFallback,
         requireEnabled: requireEnabled,
         waitForPreviousDispatch: i == 0 ? null : prevHandoff,
       );
       if (launched != null) {
         unawaited(launched.future);
+        futures[ser] = launched.future;
         prevHandoff = launched.handoff;
       }
     }
+    return futures;
   }
 
   void _schedulePrefetch() {
@@ -1452,6 +1564,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         forceRetranslate: forceRetranslate,
         context: prevContext,
         cancel: cancel,
+        shouldDispatch: canDispatchNewWork,
         onRequestDispatched: completeHandoff,
         onChunk: (bubbleId, _, progress) {
           if (!isStillCurrent()) {

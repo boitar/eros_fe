@@ -6400,8 +6400,16 @@ class _StubNativeTranslateBridge implements NativeTranslateBridge {
   Future<List<String>> translateBatch(
     String from,
     String to,
-    List<String> texts,
-  ) async => [for (final t in texts) '系统:$t'];
+    List<String> texts, {
+    bool Function()? shouldDispatch,
+    void Function()? onRequestDispatched,
+  }) async {
+    if (shouldDispatch?.call() == false) {
+      throw const TranslateCancelled();
+    }
+    onRequestDispatched?.call();
+    return [for (final t in texts) '系统:$t'];
+  }
 
   @override
   Future<void> deleteLanguagePack(String from, String to) async {}
@@ -6683,8 +6691,16 @@ class _CallbackNativeTranslateBridge implements NativeTranslateBridge {
   Future<List<String>> translateBatch(
     String from,
     String to,
-    List<String> texts,
-  ) => _onBatch(texts);
+    List<String> texts, {
+    bool Function()? shouldDispatch,
+    void Function()? onRequestDispatched,
+  }) {
+    if (shouldDispatch?.call() == false) {
+      return Future<List<String>>.error(const TranslateCancelled());
+    }
+    onRequestDispatched?.call();
+    return _onBatch(texts);
+  }
 
   @override
   Future<void> deleteLanguagePack(String from, String to) async {}

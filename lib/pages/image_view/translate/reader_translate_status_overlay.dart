@@ -410,12 +410,27 @@ class _NoticeCard extends StatelessWidget {
               );
             case PaidConfirmAction.retranslatePage:
               unawaited(
-                bridge.controller.retranslatePage(targetSer, confirmed: true),
+                bridge.controller.retranslatePage(
+                  targetSer,
+                  sourceId: sourceId,
+                  confirmed: true,
+                ),
               );
             case PaidConfirmAction.retranslateBubble:
               if (bubbleId != null) {
                 unawaited(
                   bridge.controller.retranslateBubble(
+                    targetSer,
+                    bubbleId,
+                    sourceId: sourceId,
+                    confirmed: true,
+                  ),
+                );
+              }
+            case PaidConfirmAction.rerecognizeBubble:
+              if (bubbleId != null) {
+                unawaited(
+                  bridge.controller.rerecognizeBubble(
                     targetSer,
                     bubbleId,
                     sourceId: sourceId,
@@ -448,21 +463,26 @@ class _NoticeCard extends StatelessWidget {
                   bridge.controller.switchSource(suggestedFreeSourceId),
                 );
               case PaidConfirmAction.retranslatePage:
-                unawaited(() async {
-                  if (!bridge.snapshot.enabled) {
-                    await bridge.controller.setEnabled(
-                      true,
-                      sourceId: suggestedFreeSourceId,
-                    );
-                  } else {
-                    await bridge.controller.switchSource(suggestedFreeSourceId);
-                  }
-                  await bridge.controller.retranslatePage(targetSer);
-                }());
+                unawaited(
+                  bridge.controller.retranslatePage(
+                    targetSer,
+                    sourceId: suggestedFreeSourceId,
+                  ),
+                );
               case PaidConfirmAction.retranslateBubble:
                 if (bubbleId != null) {
                   unawaited(
                     bridge.controller.retranslateBubble(
+                      targetSer,
+                      bubbleId,
+                      sourceId: suggestedFreeSourceId,
+                    ),
+                  );
+                }
+              case PaidConfirmAction.rerecognizeBubble:
+                if (bubbleId != null) {
+                  unawaited(
+                    bridge.controller.rerecognizeBubble(
                       targetSer,
                       bubbleId,
                       sourceId: suggestedFreeSourceId,

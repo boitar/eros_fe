@@ -89,6 +89,8 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
   List<SourceMenuEntry> _lastCommittedSources = const <SourceMenuEntry>[];
   ImageTranslateHost? _boundHost;
   int _loadSeq = 0;
+  int _mutationSeq = 0;
+  int _pendingMutations = 0;
   Future<void> _mutationQueue = Future<void>.value();
   TranslateAvailability? _systemPack;
   CacheUsage _cacheUsage = const CacheUsage(0, 0);
@@ -117,6 +119,8 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
     if (!identical(_boundHost, nextHost)) {
       _bindHost(nextHost);
       _loadSeq++;
+      _mutationSeq++;
+      _pendingMutations = 0;
       _sources = const <SourceMenuEntry>[];
       _lastCommittedSources = const <SourceMenuEntry>[];
       unawaited(_reloadAsyncData());
@@ -140,22 +144,27 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
     if (targetHost == null) {
       return;
     }
-    final seq = ++_loadSeq;
+    final loadSeq = ++_loadSeq;
+    final mutAtStart = _mutationSeq;
     final targetLang = targetHost.settings.value.targetLang;
     final results = await Future.wait<Object?>(<Future<Object?>>[
       targetHost.listSources(),
       targetHost.languagePack('ja', targetLang),
       targetHost.cacheUsage(),
     ]);
-    if (!mounted || seq != _loadSeq || !identical(_boundHost, targetHost)) {
+    if (!mounted || loadSeq != _loadSeq || !identical(_boundHost, targetHost)) {
       return;
     }
     final loadedSources = List<SourceMenuEntry>.of(
       results[0] as List<SourceMenuEntry>,
     );
+    final allowSourceOverwrite =
+        _pendingMutations == 0 && mutAtStart == _mutationSeq;
     setState(() {
-      _sources = loadedSources;
-      _lastCommittedSources = loadedSources;
+      if (allowSourceOverwrite) {
+        _sources = loadedSources;
+        _lastCommittedSources = loadedSources;
+      }
       _systemPack = results[1] as TranslateAvailability;
       _cacheUsage = results[2] as CacheUsage;
     });
@@ -189,31 +198,41 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
     final moved = next.removeAt(oldIndex);
     next.insert(newIndex, moved);
     final ids = next.map((e) => e.config.id).toList(growable: false);
-    final seq = ++_loadSeq;
+    final myMutSeq = ++_mutationSeq;
+    _pendingMutations++;
     setState(() {
       _sources = next;
     });
     unawaited(HapticFeedback.selectionClick());
 
     final op = _mutationQueue.then((_) async {
+      var succeeded = false;
       try {
         await targetHost.reorderSources(ids);
-        if (!mounted || !identical(_boundHost, targetHost)) {
-          return;
-        }
-        _lastCommittedSources = List<SourceMenuEntry>.of(next);
-        if (seq == _loadSeq) {
-          await _reloadAsyncData();
+        succeeded = true;
+        if (mounted && identical(_boundHost, targetHost)) {
+          _lastCommittedSources = List<SourceMenuEntry>.of(next);
         }
       } catch (error, stack) {
         logger.w('Reorder sources failed: $error', stackTrace: stack);
-        if (mounted && seq == _loadSeq && identical(_boundHost, targetHost)) {
-          // Bump `_loadSeq` so any earlier in-flight reload cannot overwrite
-          // the rolled-back state after this point.
+        if (mounted &&
+            identical(_boundHost, targetHost) &&
+            myMutSeq == _mutationSeq) {
           _loadSeq++;
           setState(() {
             _sources = List<SourceMenuEntry>.of(_lastCommittedSources);
           });
+        }
+      } finally {
+        if (identical(_boundHost, targetHost) && _pendingMutations > 0) {
+          _pendingMutations--;
+        }
+        if (mounted &&
+            identical(_boundHost, targetHost) &&
+            succeeded &&
+            _pendingMutations == 0 &&
+            myMutSeq == _mutationSeq) {
+          unawaited(_reloadAsyncData());
         }
       }
     });
@@ -227,14 +246,21 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
     if (targetHost == null || config.builtin) {
       return;
     }
-    final seq = ++_loadSeq;
+    final myMutSeq = ++_mutationSeq;
+    _pendingMutations++;
     final op = _mutationQueue.then((_) async {
-      await targetHost.removeCustomSource(config.id);
-      if (!mounted || !identical(_boundHost, targetHost)) {
-        return;
-      }
-      if (seq == _loadSeq) {
-        await _reloadAsyncData();
+      try {
+        await targetHost.removeCustomSource(config.id);
+      } finally {
+        if (identical(_boundHost, targetHost) && _pendingMutations > 0) {
+          _pendingMutations--;
+        }
+        if (mounted &&
+            identical(_boundHost, targetHost) &&
+            _pendingMutations == 0 &&
+            myMutSeq == _mutationSeq) {
+          await _reloadAsyncData();
+        }
       }
     });
     _mutationQueue = op.catchError((Object _, StackTrace _) {});
