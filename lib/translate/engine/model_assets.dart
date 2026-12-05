@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart' as dio;
 import 'package:flutter/foundation.dart';
@@ -24,6 +25,7 @@ class ModelAssetSpec {
     required this.sha256,
     required this.expectedBytes,
     required this.license,
+    this.extractDirName,
   });
 
   final String id;
@@ -34,6 +36,15 @@ class ModelAssetSpec {
   final String sha256;
   final int expectedBytes;
   final String license;
+
+  /// When non-null, [filename] is a `.mlmodelc.zip` archive that extracts into
+  /// a compiled CoreML bundle directory named [extractDirName].
+  final String? extractDirName;
+
+  bool get isArchive => extractDirName != null;
+
+  /// Human-readable asset label for settings detail rows.
+  String get displayName => extractDirName ?? filename;
 }
 
 /// Callback invoked by [ModelAssetsManager] to download a file to [savePath].
@@ -111,6 +122,73 @@ class ModelAssetsManager {
     ),
   ];
 
+  /// Precompiled CoreML (`iOS 16+` / `macOS 14+`, spec v7) model manifest for
+  /// Apple platforms. All upstream weights are Apache-2.0 and every archive is
+  /// verified by SHA-256 prior to sandboxed extraction.
+  static const List<ModelAssetSpec> coreMlSpecs = [
+    ModelAssetSpec(
+      id: 'detector_coreml',
+      filename: 'detector_v4_s_clean_fp16.mlmodelc.zip',
+      extractDirName: 'detector_v4_s_clean_fp16.mlmodelc',
+      downloadUrl: 'https://github.com/boitar/eros_fe/releases/download/translate-models-coreml-v1/detector_v4_s_clean_fp16.mlmodelc.zip',
+      sha256:
+          '1e51efddf2a09e4086d536dc7c633117af68204ded5ed2081b11d8b614dc21e2',
+      expectedBytes: 18974038,
+      license: 'Apache-2.0',
+    ),
+    ModelAssetSpec(
+      id: 'ocr_encoder_coreml',
+      filename: 'manga_ocr_encoder_w8.mlmodelc.zip',
+      extractDirName: 'manga_ocr_encoder_w8.mlmodelc',
+      downloadUrl: 'https://github.com/boitar/eros_fe/releases/download/translate-models-coreml-v1/manga_ocr_encoder_w8.mlmodelc.zip',
+      sha256:
+          'e7b3c40635c6864984a69ee84a6a5af020f19d25115c788859e28e22dd17c152',
+      expectedBytes: 78750757,
+      license: 'Apache-2.0',
+    ),
+    ModelAssetSpec(
+      id: 'ocr_cross_proj_coreml',
+      filename: 'manga_ocr_cross_proj_w8.mlmodelc.zip',
+      extractDirName: 'manga_ocr_cross_proj_w8.mlmodelc',
+      downloadUrl: 'https://github.com/boitar/eros_fe/releases/download/translate-models-coreml-v1/manga_ocr_cross_proj_w8.mlmodelc.zip',
+      sha256:
+          '29c60b0f56b2190ed9a1286f45e12bdaab24e37f720c895f7ac7f03e8a57527b',
+      expectedBytes: 2187233,
+      license: 'Apache-2.0',
+    ),
+    ModelAssetSpec(
+      id: 'ocr_decoder_coreml',
+      filename: 'manga_ocr_decoder_kv_cachedcross_w8.mlmodelc.zip',
+      extractDirName: 'manga_ocr_decoder_kv_cachedcross_w8.mlmodelc',
+      downloadUrl: 'https://github.com/boitar/eros_fe/releases/download/translate-models-coreml-v1/manga_ocr_decoder_kv_cachedcross_w8.mlmodelc.zip',
+      sha256:
+          '78121ac028b66747362d114c2440f7bc4027e53949bd88a7f652e4c5d0eb1f12',
+      expectedBytes: 20436359,
+      license: 'Apache-2.0',
+    ),
+    ModelAssetSpec(
+      id: 'ocr_vocab',
+      filename: 'manga_ocr_vocab.txt',
+      downloadUrl: 'https://huggingface.co/kha-white/manga-ocr-base/resolve/aa6573bd10b0d446cbf622e29c3e084914df9741/vocab.txt',
+      sha256:
+          '344fbb6b8bf18c57839e924e2c9365434697e0227fac00b88bb4899b78aa594d',
+      expectedBytes: 24072,
+      license: 'Apache-2.0',
+    ),
+  ];
+
+  /// Legacy ONNX artifacts cleaned up automatically on Apple devices after
+  /// migrating to CoreML bundles.
+  static const List<String> legacyOnnxFilenames = [
+    'detector-v4-s_int8.onnx',
+    'manga_ocr_encoder_int8.onnx',
+    'manga_ocr_decoder_int8.onnx',
+  ];
+
+  /// Selects the appropriate model manifest for the current runtime platform.
+  static List<ModelAssetSpec> get platformSpecs =>
+      (Platform.isIOS || Platform.isMacOS) ? coreMlSpecs : defaultSpecs;
+
   static bool _licensesRegistered = false;
 
   /// Registers Apache-2.0 attribution and verified SHA-256 manifests for all
@@ -166,6 +244,45 @@ class ModelAssetsManager {
           apacheNotice,
         ].join('\n'),
       );
+
+      final coreMlDetector = coreMlSpecs.firstWhere(
+        (s) => s.id == 'detector_coreml',
+      );
+      yield LicenseEntryWithLineBreaks(
+        const ['ogkalu/comic-text-and-bubble-detector (CoreML)'],
+        [
+          'Comic Text and Bubble Detector (RT-DETRv4-S FP16 CoreML)',
+          'Upstream: https://huggingface.co/ogkalu/comic-text-and-bubble-detector',
+          'License: ${coreMlDetector.license} (Apache License, Version 2.0)',
+          'Source Model Commit: 5084e7d2ff',
+          'Artifact: ${coreMlDetector.filename} (${coreMlDetector.expectedBytes} bytes)',
+          'Source URL: ${coreMlDetector.downloadUrl}',
+          'SHA-256: ${coreMlDetector.sha256}',
+          '',
+          apacheNotice,
+        ].join('\n'),
+      );
+
+      final coreMlOcrSpecs = coreMlSpecs.where(
+        (s) => s.id.startsWith('ocr_') && s.isArchive,
+      );
+      yield LicenseEntryWithLineBreaks(
+        const ['manga-ocr (CoreML)'],
+        [
+          'Manga OCR Base (kha-white/manga-ocr CoreML W8)',
+          'Upstream: https://github.com/kha-white/manga-ocr',
+          'License: Apache-2.0 (Apache License, Version 2.0)',
+          'Source Model Commit: aa6573bd10b0d446cbf622e29c3e084914df9741',
+          '',
+          for (final spec in coreMlOcrSpecs) ...[
+            'Artifact: ${spec.filename} (${spec.expectedBytes} bytes)',
+            'Source URL: ${spec.downloadUrl}',
+            'SHA-256: ${spec.sha256}',
+            '',
+          ],
+          apacheNotice,
+        ].join('\n'),
+      );
     });
   }
 
@@ -196,13 +313,42 @@ class ModelAssetsManager {
     orElse: () => throw ArgumentError('Unknown model asset: $assetId'),
   );
 
+  String _resolvedPath(ModelAssetSpec spec) =>
+      p.join(modelsDir, spec.extractDirName ?? spec.filename);
+
+  String _archiveMarkerPath(ModelAssetSpec spec) =>
+      p.join(modelsDir, '${spec.extractDirName!}.sha256');
+
+  bool _isArchiveDirReadySync(ModelAssetSpec spec) {
+    final targetDir = Directory(_resolvedPath(spec));
+    if (!targetDir.existsSync()) {
+      return false;
+    }
+    final coremlData = File(p.join(targetDir.path, 'coremldata.bin'));
+    if (!coremlData.existsSync() || coremlData.lengthSync() == 0) {
+      return false;
+    }
+    if (allowUnverifiedForTest) {
+      return true;
+    }
+    final markerFile = File(_archiveMarkerPath(spec));
+    if (!markerFile.existsSync()) {
+      return false;
+    }
+    return markerFile.readAsStringSync().trim().toLowerCase() == spec.sha256;
+  }
+
   String filePathFor(String assetId) {
     final spec = _specFor(assetId);
     _assertChecksumConfigured(spec);
-    return p.join(modelsDir, spec.filename);
+    return _resolvedPath(spec);
   }
 
   /// Resolves [assetId] and verifies its on-disk SHA-256 checksum before load.
+  ///
+  /// For archive specs (`.mlmodelc.zip`), verifies the extracted bundle
+  /// directory contains `coremldata.bin` and matches its `.sha256` sidecar
+  /// marker written after verifying the downloaded archive.
   ///
   /// Caches verified `(path, length, modified, sha256)` tuples in-process to
   /// avoid re-hashing ~127 MB on the UI isolate on every reload while keeping
@@ -210,7 +356,27 @@ class ModelAssetsManager {
   Future<String> verifiedFilePathFor(String assetId) async {
     final spec = _specFor(assetId);
     _assertChecksumConfigured(spec);
-    final path = p.join(modelsDir, spec.filename);
+    final path = _resolvedPath(spec);
+    if (spec.isArchive) {
+      final targetDir = Directory(path);
+      final coremlData = File(p.join(path, 'coremldata.bin'));
+      if (!targetDir.existsSync() ||
+          !coremlData.existsSync() ||
+          coremlData.lengthSync() == 0) {
+        throw SourceUnavailable('Model asset ${spec.id} is not downloaded');
+      }
+      if (!allowUnverifiedForTest) {
+        final markerFile = File(_archiveMarkerPath(spec));
+        if (!markerFile.existsSync()) {
+          throw StateError('SHA-256 verification failed for ${spec.id}');
+        }
+        final recorded = (await markerFile.readAsString()).trim().toLowerCase();
+        if (recorded != spec.sha256) {
+          throw StateError('SHA-256 verification failed for ${spec.id}');
+        }
+      }
+      return path;
+    }
     final file = File(path);
     if (!file.existsSync() || file.lengthSync() == 0) {
       _verifiedCache.remove(path);
@@ -243,12 +409,38 @@ class ModelAssetsManager {
       if (!allowUnverifiedForTest && !isValidSha256(spec.sha256)) {
         return false;
       }
+      if (spec.isArchive) {
+        if (!_isArchiveDirReadySync(spec)) {
+          return false;
+        }
+        continue;
+      }
       final file = File(p.join(modelsDir, spec.filename));
       if (!file.existsSync() || file.lengthSync() == 0) {
         return false;
       }
     }
     return specs.isNotEmpty;
+  }
+
+  /// Recursively computes total on-disk bytes under [modelsDir], including
+  /// extracted `.mlmodelc` bundle directories.
+  Future<int> totalDiskBytes() async {
+    final dir = Directory(modelsDir);
+    if (!dir.existsSync()) {
+      return 0;
+    }
+    var total = 0;
+    await for (final entity in dir.list(recursive: true, followLinks: false)) {
+      if (entity is File) {
+        try {
+          total += await entity.length();
+        } catch (_) {
+          // Best-effort size aggregation; ignore concurrently removed files.
+        }
+      }
+    }
+    return total;
   }
 
   void _refreshInitialState() {
@@ -333,6 +525,25 @@ class ModelAssetsManager {
           throw const TranslateCancelled();
         }
         final targetPath = p.join(modelsDir, spec.filename);
+        if (spec.isArchive) {
+          if (_isArchiveDirReadySync(spec)) {
+            completedBytes += spec.expectedBytes;
+            _state.value = ModelDownloadState(
+              ModelPhase.downloading,
+              received: completedBytes,
+              total: totalBytes,
+            );
+            continue;
+          }
+          await _downloadAndExtractArchive(
+            spec: spec,
+            completedBytes: completedBytes,
+            totalBytes: totalBytes,
+            cancel: cancel,
+          );
+          completedBytes += spec.expectedBytes;
+          continue;
+        }
         final targetFile = File(targetPath);
         if (targetFile.existsSync() && targetFile.lengthSync() > 0) {
           final existingOk =
@@ -415,6 +626,9 @@ class ModelAssetsManager {
         completedBytes += spec.expectedBytes;
       }
 
+      if (specs.any((s) => s.isArchive)) {
+        await cleanupLegacyOnnxFiles();
+      }
       await deviceConditionProbe?.excludeFromBackup(modelsDir);
       _state.value = ModelDownloadState(
         ModelPhase.ready,
@@ -430,9 +644,256 @@ class ModelAssetsManager {
     }
   }
 
+  Future<void> _downloadAndExtractArchive({
+    required ModelAssetSpec spec,
+    required int completedBytes,
+    required int totalBytes,
+    CancelToken? cancel,
+  }) async {
+    final zipPath = p.join(modelsDir, spec.filename);
+    final partPath = '$zipPath.part';
+    final partFile = File(partPath);
+    if (partFile.existsSync()) {
+      await partFile.delete();
+    }
+
+    _state.value = ModelDownloadState(
+      ModelPhase.downloading,
+      received: completedBytes,
+      total: totalBytes,
+    );
+
+    await _downloader(
+      url: spec.downloadUrl,
+      savePath: partPath,
+      cancel: cancel,
+      onProgress: (received, _) {
+        _state.value = ModelDownloadState(
+          ModelPhase.downloading,
+          received: completedBytes + received,
+          total: totalBytes,
+        );
+      },
+    );
+
+    if (cancel?.isCancelled == true) {
+      await _deleteFileBestEffort(partFile);
+      throw const TranslateCancelled();
+    }
+
+    _state.value = ModelDownloadState(
+      ModelPhase.verifying,
+      received: completedBytes + spec.expectedBytes,
+      total: totalBytes,
+    );
+
+    if (!allowUnverifiedForTest) {
+      final valid = await verifySha256(partFile, spec.sha256);
+      if (!valid) {
+        await _deleteFileBestEffort(partFile);
+        throw StateError('SHA-256 verification failed for ${spec.id}');
+      }
+    }
+
+    if (cancel?.isCancelled == true) {
+      await _deleteFileBestEffort(partFile);
+      throw const TranslateCancelled();
+    }
+
+    final expectedRoot = spec.extractDirName!;
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final stagingDir = Directory(
+      p.join(modelsDir, '.staging_${spec.id}_$stamp'),
+    );
+    final targetDirPath = _resolvedPath(spec);
+    final backupDirPath = '$targetDirPath.old_$stamp';
+    final markerFile = File(_archiveMarkerPath(spec));
+
+    try {
+      await extractMlModelArchiveSafely(
+        zipPath: partPath,
+        stagingDirPath: stagingDir.path,
+        expectedRootDir: expectedRoot,
+      );
+
+      if (cancel?.isCancelled == true) {
+        throw const TranslateCancelled();
+      }
+
+      final extractedBundle = Directory(p.join(stagingDir.path, expectedRoot));
+      final existingTarget = Directory(targetDirPath);
+      var movedOldToBackup = false;
+      try {
+        if (existingTarget.existsSync()) {
+          await existingTarget.rename(backupDirPath);
+          movedOldToBackup = true;
+        }
+        await extractedBundle.rename(targetDirPath);
+      } catch (_) {
+        if (movedOldToBackup && !existingTarget.existsSync()) {
+          final backup = Directory(backupDirPath);
+          if (backup.existsSync()) {
+            await backup.rename(targetDirPath);
+          }
+        }
+        rethrow;
+      }
+
+      if (movedOldToBackup) {
+        await _deleteDirBestEffort(Directory(backupDirPath));
+      }
+
+      final markerTmp = File('${markerFile.path}.tmp_$stamp');
+      await markerTmp.writeAsString('${spec.sha256}\n', flush: true);
+      await markerTmp.rename(markerFile.path);
+      await deviceConditionProbe?.excludeFromBackup(targetDirPath);
+    } finally {
+      await _deleteDirBestEffort(stagingDir);
+      await _deleteFileBestEffort(partFile);
+      await _deleteFileBestEffort(File(zipPath));
+    }
+  }
+
+  /// Extracts a `.mlmodelc.zip` archive into [stagingDirPath] on a background
+  /// isolate while rejecting Zip-Slip traversal, absolute paths, symlinks,
+  /// foreign root entries, and missing `coremldata.bin`.
+  static Future<void> extractMlModelArchiveSafely({
+    required String zipPath,
+    required String stagingDirPath,
+    required String expectedRootDir,
+  }) {
+    return Isolate.run<void>(() {
+      final stagingDir = Directory(stagingDirPath);
+      if (stagingDir.existsSync()) {
+        stagingDir.deleteSync(recursive: true);
+      }
+      stagingDir.createSync(recursive: true);
+      final stagingReal = stagingDir.resolveSymbolicLinksSync();
+
+      final input = InputFileStream(zipPath);
+      try {
+        final archive = ZipDecoder().decodeBuffer(input);
+        if (archive.files.isEmpty) {
+          throw StateError('Archive is empty: $zipPath');
+        }
+        for (final entry in archive.files) {
+          if (entry.isSymbolicLink || (entry.mode & 0xF000) == 0xA000) {
+            throw StateError(
+              'Archive contains forbidden symlink entry: ${entry.name}',
+            );
+          }
+          final rawName = entry.name;
+          if (rawName.isEmpty ||
+              rawName.contains('\u0000') ||
+              rawName.contains('\\') ||
+              rawName.startsWith('/') ||
+              p.posix.isAbsolute(rawName) ||
+              RegExp(r'^[A-Za-z]:').hasMatch(rawName)) {
+            throw StateError(
+              'Archive contains unsafe entry path: ${entry.name}',
+            );
+          }
+          final segments = rawName
+              .split('/')
+              .where((seg) => seg.isNotEmpty)
+              .toList(growable: false);
+          if (segments.isEmpty) {
+            throw StateError(
+              'Archive contains empty entry path: ${entry.name}',
+            );
+          }
+          for (final seg in segments) {
+            if (seg == '.' || seg == '..') {
+              throw StateError(
+                'Archive contains path traversal segment: ${entry.name}',
+              );
+            }
+          }
+          if (segments.first != expectedRootDir) {
+            throw StateError(
+              'Archive entry ${entry.name} escapes expected root '
+              '$expectedRootDir',
+            );
+          }
+
+          final outPath = p.joinAll([stagingReal, ...segments]);
+          if (!p.isWithin(stagingReal, outPath)) {
+            throw StateError(
+              'Archive entry resolves outside staging root: ${entry.name}',
+            );
+          }
+
+          if (!entry.isFile || rawName.endsWith('/')) {
+            Directory(outPath).createSync(recursive: true);
+            continue;
+          }
+
+          final outFile = File(outPath);
+          outFile.parent.createSync(recursive: true);
+          final resolvedParent = outFile.parent.resolveSymbolicLinksSync();
+          if (!p.equals(stagingReal, resolvedParent) &&
+              !p.isWithin(stagingReal, resolvedParent)) {
+            throw StateError(
+              'Archive entry parent resolves outside staging root: '
+              '${entry.name}',
+            );
+          }
+
+          final output = OutputFileStream(outPath);
+          try {
+            entry.writeContent(output, freeMemory: true);
+          } finally {
+            output.closeSync();
+            entry.clear();
+          }
+        }
+      } finally {
+        input.closeSync();
+      }
+
+      final coremlData = File(
+        p.join(stagingReal, expectedRootDir, 'coremldata.bin'),
+      );
+      if (!coremlData.existsSync() || coremlData.lengthSync() == 0) {
+        throw StateError(
+          'Extracted CoreML bundle missing coremldata.bin: $expectedRootDir',
+        );
+      }
+    });
+  }
+
+  /// Removes legacy ONNX files left over from prior releases.
+  Future<void> cleanupLegacyOnnxFiles() async {
+    for (final filename in legacyOnnxFilenames) {
+      await _deleteFileBestEffort(File(p.join(modelsDir, filename)));
+      await _deleteFileBestEffort(File(p.join(modelsDir, '$filename.part')));
+    }
+  }
+
+  static Future<void> _deleteFileBestEffort(File file) async {
+    try {
+      if (file.existsSync()) {
+        await file.delete();
+      }
+    } catch (_) {
+      // Ignore cleanup race.
+    }
+  }
+
+  static Future<void> _deleteDirBestEffort(Directory dir) async {
+    try {
+      if (dir.existsSync()) {
+        await dir.delete(recursive: true);
+      }
+    } catch (_) {
+      // Ignore cleanup race.
+    }
+  }
+
   Future<void> deleteAll() async {
     await unloadLoadedModels();
     _verifiedCache.clear();
+    await cleanupLegacyOnnxFiles();
     final dir = Directory(modelsDir);
     if (dir.existsSync()) {
       await dir.delete(recursive: true);

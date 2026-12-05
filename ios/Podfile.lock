@@ -54,7 +54,7 @@ PODS:
     - Flutter
   - flutter_onnxruntime (0.0.1):
     - Flutter
-    - onnxruntime-objc (= 1.28.0)
+    - FlutterMacOS
   - flutter_secure_storage_darwin (10.0.0):
     - Flutter
     - FlutterMacOS
@@ -152,11 +152,6 @@ PODS:
   - nanopb/encode (3.30910.0)
   - objective_c (0.0.1):
     - Flutter
-  - onnxruntime-c (1.28.0)
-  - onnxruntime-objc (1.28.0):
-    - onnxruntime-objc/Core (= 1.28.0)
-  - onnxruntime-objc/Core (1.28.0):
-    - onnxruntime-c (= 1.28.0)
   - open_by_default (0.0.1):
     - Flutter
   - open_filex (0.0.2):
@@ -212,7 +207,7 @@ DEPENDENCIES:
   - flutter_downloader (from `.symlinks/plugins/flutter_downloader/ios`)
   - flutter_inappwebview_ios (from `.symlinks/plugins/flutter_inappwebview_ios/ios`)
   - flutter_keyboard_visibility (from `.symlinks/plugins/flutter_keyboard_visibility/ios`)
-  - flutter_onnxruntime (from `.symlinks/plugins/flutter_onnxruntime/ios`)
+  - flutter_onnxruntime (from `Runner/Podspecs/flutter_onnxruntime_stub`)
   - flutter_secure_storage_darwin (from `.symlinks/plugins/flutter_secure_storage_darwin/darwin`)
   - flutter_vibrate (from `.symlinks/plugins/flutter_vibrate/ios`)
   - google_mlkit_barcode_scanning (from `.symlinks/plugins/google_mlkit_barcode_scanning/ios`)
@@ -225,8 +220,6 @@ DEPENDENCIES:
   - liquid_glass_widgets (from `.symlinks/plugins/liquid_glass_widgets/ios`)
   - local_auth_darwin (from `.symlinks/plugins/local_auth_darwin/darwin`)
   - objective_c (from `.symlinks/plugins/objective_c/ios`)
-  - onnxruntime-c (from `Runner/Podspecs/onnxruntime-c.podspec`)
-  - onnxruntime-objc (from `Runner/Podspecs/onnxruntime-objc.podspec`)
   - open_by_default (from `.symlinks/plugins/open_by_default/ios`)
   - open_filex (from `.symlinks/plugins/open_filex/ios`)
   - package_info_plus (from `.symlinks/plugins/package_info_plus/ios`)
@@ -286,7 +279,7 @@ EXTERNAL SOURCES:
   flutter_keyboard_visibility:
     :path: ".symlinks/plugins/flutter_keyboard_visibility/ios"
   flutter_onnxruntime:
-    :path: ".symlinks/plugins/flutter_onnxruntime/ios"
+    :path: Runner/Podspecs/flutter_onnxruntime_stub
   flutter_secure_storage_darwin:
     :path: ".symlinks/plugins/flutter_secure_storage_darwin/darwin"
   flutter_vibrate:
@@ -311,10 +304,6 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/local_auth_darwin/darwin"
   objective_c:
     :path: ".symlinks/plugins/objective_c/ios"
-  onnxruntime-c:
-    :podspec: Runner/Podspecs/onnxruntime-c.podspec
-  onnxruntime-objc:
-    :podspec: Runner/Podspecs/onnxruntime-objc.podspec
   open_by_default:
     :path: ".symlinks/plugins/open_by_default/ios"
   open_filex:
@@ -359,7 +348,7 @@ SPEC CHECKSUMS:
   flutter_downloader: 78da0da1084e709cbfd3b723c7ea349c71681f09
   flutter_inappwebview_ios: b89ba3482b96fb25e00c967aae065701b66e9b99
   flutter_keyboard_visibility: 4625131e43015dbbe759d9b20daaf77e0e3f6619
-  flutter_onnxruntime: b61893016b18194536ecdac1412db15e65127319
+  flutter_onnxruntime: a9ac58476ecccc1330692afe6756987d606f388f
   flutter_secure_storage_darwin: acdb3f316ed05a3e68f856e0353b133eec373a23
   flutter_vibrate: 207bbbeb62dd5638b479846c8e46168d7229f14a
   google_mlkit_barcode_scanning: 8f5987f244a43fe1167689c548342a5174108159
@@ -385,8 +374,6 @@ SPEC CHECKSUMS:
   MLKitVision: 45e79d68845a2de77e2dd4d7f07947f0ed157b0e
   nanopb: fad817b59e0457d11a5dfbde799381cd727c1275
   objective_c: 89e720c30d716b036faf9c9684022048eee1eee2
-  onnxruntime-c: 98c2a0a41cd26feb465acc56277cf9b53ce5c1d6
-  onnxruntime-objc: 07092bfd4d35f8fb910fa8be044fab8a3d2be863
   open_by_default: 7a3ae9a3cb5e95a5bd7f5c6df0acebf65c2715c0
   open_filex: 432f3cd11432da3e39f47fcc0df2b1603854eff1
   OrderedSet: e539b66b644ff081c73a262d24ad552a69be3a94
@@ -410,6 +397,6 @@ SPEC CHECKSUMS:
   wakelock_plus: e29112ab3ef0b318e58cfa5c32326458be66b556
   webview_cookie_manager_plus: 12fb24c0f41106698164b53accddee92d4570cf8
 
-PODFILE CHECKSUM: 962e9949e832bf255fdfe099830a66c0b75af6ff
+PODFILE CHECKSUM: be4950bd07feb6ebb1351a909af1f65c15d7cf73
 
 COCOAPODS: 1.16.2

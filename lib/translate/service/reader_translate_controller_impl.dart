@@ -1380,7 +1380,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     if (failure is SourceUnavailable &&
         (reason.contains('ONNX Runtime plugin is not registered') ||
             reason.contains('ONNX Runtime unavailable') ||
-            reason.contains('ONNX Runtime is unsupported'))) {
+            reason.contains('ONNX Runtime is unsupported') ||
+            reason.contains('CoreML plugin is not registered') ||
+            reason.contains('CoreML unavailable'))) {
       // Never silently upload images to cloud OCR; surface suggestion notice.
       _updateSnapshot(notice: const CloudRecognitionSuggested());
       return;
@@ -1426,7 +1428,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
 
     if (failure is SourceUnavailable &&
-        failure.reason.contains('ONNX Runtime')) {
+        (failure.reason.contains('ONNX Runtime') ||
+            failure.reason.contains('CoreML unavailable') ||
+            failure.reason.contains('CoreML plugin is not registered'))) {
       // Never silently upload images to cloud OCR; surface suggestion notice.
       _updateSnapshot(notice: const CloudRecognitionSuggested());
       return;
@@ -1435,7 +1439,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final reason = _compactReason(describeTranslateFailure(failure));
 
     if (failure is RequestTimedOut) {
-      if (_settings.fallbackOnTimeout) {
+      if (_settings.requestTimeoutSeconds > 0 && _settings.fallbackOnTimeout) {
         final fallback = registry.suggestFreeFallback(
           failedId: failedSourceId,
           settings: _settings,

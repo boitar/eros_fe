@@ -1410,10 +1410,10 @@ class _TranslateModelsPage extends StatelessWidget {
                     SliverCupertinoListSection.listInsetGrouped(
                       header: Text(l10n.img_tr_set_models_details),
                       children: <Widget>[
-                        for (final spec in ModelAssetsManager.defaultSpecs)
+                        for (final spec in ModelAssetsManager.platformSpecs)
                           EhCupertinoListTile(
                             title: Text(
-                              spec.filename,
+                              spec.displayName,
                               style: const TextStyle(fontSize: 13.5),
                             ),
                             subtitle: Text(spec.license),

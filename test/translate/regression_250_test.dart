@@ -6106,6 +6106,207 @@ void main() {
       expect(controllerB.page(1).value.phase, equals(PageTranslatePhase.ready));
       expect(controllerB.page(1).value.bubbles.first.text, equals('谷歌兜底:超时测试'));
     });
+
+    test('RequestTimedOut never auto-switches when requestTimeoutSeconds == 0 even if fallbackOnTimeout is true', () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'unlimited_timeout_no_fallback',
+      );
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final sample = _drawColoredBubble(
+        bg: img.ColorRgba8(250, 250, 250, 255),
+        ink: img.ColorRgba8(20, 20, 20, 255),
+      );
+      final pngBytes = Uint8List.fromList(img.encodePng(sample.image));
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:unlimited-timeout-p1',
+          gid: '25305',
+          ser: 1,
+          imageWidth: 320,
+          imageHeight: 420,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          detectionGeneration: 1,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          bubbles: [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: sample.textBox,
+              bubbleBox: sample.bubbleBox,
+              orientation: TextOrientation.vertical,
+              sourceText: '无限超时不切换',
+            ),
+          ],
+          results: const {},
+          updatedAt: DateTime.utc(2026, 12, 6),
+        ),
+      );
+
+      final customSource = TranslateSourceConfig(
+        id: 'custom:unlimited-llm',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Unlimited LLM',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://example.com/v1'),
+        model: 'deepseek-test',
+        secretRef: 'key:custom:unlimited-llm',
+      );
+      final secrets = InMemorySecretStore();
+      await secrets.write('key:custom:unlimited-llm', 'sk-unlimited');
+
+      final timeoutDio = dio.Dio();
+      timeoutDio.httpClientAdapter = _RecordingAdapter((options) async {
+        throw dio.DioException(
+          requestOptions: options,
+          type: dio.DioExceptionType.receiveTimeout,
+        );
+      });
+
+      final registry = ProviderRegistry(
+        nativeBridge: _StubNativeTranslateBridge(),
+        secretStore: secrets,
+        googleProvider: GoogleProvider(
+          translateFn: (text, {required from, required to}) async =>
+              '谷歌兜底:$text',
+        ),
+        httpClient: timeoutDio,
+        isWindowsOverride: false,
+      );
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _CountingBoxDetector(const []),
+        ocr: _StepReportingOcr(stepsPerCrop: 2),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+      final modelNotifier = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelNotifier.dispose);
+
+      final settings = ValueNotifier(
+        ImageTranslateSettings(
+          onSourceError: SourceErrorPolicy.autoNextFree,
+          requestTimeoutSeconds: 0,
+          fallbackOnTimeout: true,
+          longPressDiscovered: true,
+          sourceOrder: const ['custom:unlimited-llm', 'system', 'google'],
+          customSources: [customSource],
+        ),
+      );
+      addTearDown(settings.dispose);
+
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: '25305',
+          galleryLanguage: 'japanese',
+          images: _SinglePageImageSource('eh:unlimited-timeout-p1', pngBytes),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async {
+          settings.value = fn(settings.value);
+        },
+        repository: repo,
+        patchStore: patchStore,
+        registry: registry,
+        scheduler: scheduler,
+        deviceCondition: _StubDeviceConditionProbe(),
+        modelStateListenable: modelNotifier,
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.setEnabled(true, sourceId: 'custom:unlimited-llm');
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (controller.page(1).value.phase != PageTranslatePhase.failed &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      expect(
+        controller.snapshot.value.activeSourceId,
+        equals('custom:unlimited-llm'),
+        reason: 'requestTimeoutSeconds == 0 (unlimited) must NEVER auto-fallback on RequestTimedOut',
+      );
+      expect(controller.page(1).value.failure, isA<RequestTimedOut>());
+      expect(
+        controller.snapshot.value.notice,
+        isA<TranslateErrorNotice>().having(
+          (n) => n.sourceId,
+          'sourceId',
+          'custom:unlimited-llm',
+        ),
+      );
+    });
+
+    test('TranslateSourceConfig == and hashCode perform deep equality and order-independent hashing on nested extra', () {
+      final a = TranslateSourceConfig(
+        id: 'custom:deep-extra',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Deep Extra',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://example.com/v1'),
+        model: 'test-model',
+        extra: const {
+          'headers': {'X-A': '1', 'X-B': '2'},
+          'options': [
+            {'k1': true, 'k2': 42},
+            'tail',
+          ],
+        },
+      );
+      final b = TranslateSourceConfig(
+        id: 'custom:deep-extra',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Deep Extra',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://example.com/v1'),
+        model: 'test-model',
+        extra: const {
+          // Different key insertion order at both outer and nested levels.
+          'options': [
+            {'k2': 42, 'k1': true},
+            'tail',
+          ],
+          'headers': {'X-B': '2', 'X-A': '1'},
+        },
+      );
+      final c = TranslateSourceConfig(
+        id: 'custom:deep-extra',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Deep Extra',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://example.com/v1'),
+        model: 'test-model',
+        extra: const {
+          'headers': {'X-A': '1', 'X-B': 'DIFFERENT'},
+          'options': [
+            {'k1': true, 'k2': 42},
+            'tail',
+          ],
+        },
+      );
+
+      expect(a, equals(b));
+      expect(a.hashCode, equals(b.hashCode));
+      expect(a, isNot(equals(c)));
+    });
   });
 }
 

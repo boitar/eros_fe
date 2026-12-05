@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:eros_fe/common/global.dart';
 import 'package:eros_fe/store/hive/hive.dart';
 import 'package:get/get.dart';
@@ -6,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../contract/engine_ports.dart';
 import '../contract/host.dart';
+import '../engine/coreml_engine.dart';
 import '../engine/detector_ogkalu.dart';
 import '../engine/model_assets.dart';
 import '../engine/ocr_manga_ocr.dart';
@@ -31,6 +34,8 @@ Future<ImageTranslateService> registerImageTranslate({
   String? appSupportPath,
   String? cachePath,
   OrtSessionPort? ortPort,
+  CoreMlChannelPort? coreMlPort,
+  bool? useCoreMl,
   NativeTranslateBridge? nativeBridge,
   DeviceConditionProbe? deviceCondition,
   SecretStore? secretStore,
@@ -41,6 +46,8 @@ Future<ImageTranslateService> registerImageTranslate({
   appSupportPath: appSupportPath ?? Global.appSupportPath,
   cachePath: cachePath ?? Global.tempPath,
   ortPort: ortPort,
+  coreMlPort: coreMlPort,
+  useCoreMl: useCoreMl,
   nativeBridge: nativeBridge,
   deviceCondition: deviceCondition,
   secretStore: secretStore,
@@ -58,6 +65,8 @@ Future<ImageTranslateService> registerImageTranslateHost({
   required String appSupportPath,
   required String cachePath,
   OrtSessionPort? ortPort,
+  CoreMlChannelPort? coreMlPort,
+  bool? useCoreMl,
   NativeTranslateBridge? nativeBridge,
   DeviceConditionProbe? deviceCondition,
   SecretStore? secretStore,
@@ -68,27 +77,44 @@ Future<ImageTranslateService> registerImageTranslateHost({
   final resolvedSecretStore = secretStore ?? SecureSecretStore();
   final resolvedBridge = nativeBridge ?? PlatformNativeTranslateBridge();
   final resolvedCondition = deviceCondition ?? PlatformDeviceConditionProbe();
-  final resolvedOrt = ortPort ?? FlutterOnnxRuntimePort();
+  final resolvedUseCoreMl =
+      useCoreMl ??
+      (coreMlPort != null ||
+          (ortPort == null && (Platform.isIOS || Platform.isMacOS)));
 
   final repository = IsarLayerRepository(isar);
   final patchStore = PatchStore(p.join(cachePath, 'translate_patches'));
   final modelsDir = p.join(appSupportPath, 'translate_models');
 
-  late final DetectorOgkalu detector;
-  late final OcrMangaOcr ocr;
+  late final BubbleDetector detector;
+  late final MangaOcrEngine ocr;
+  final CoreMlChannelPort? resolvedCoreMl = resolvedUseCoreMl
+      ? (coreMlPort ?? MethodChannelCoreMlPort())
+      : null;
 
   final modelAssets = ModelAssetsManager(
     modelsDir: modelsDir,
-    specs: ModelAssetsManager.defaultSpecs,
+    specs: resolvedUseCoreMl
+        ? ModelAssetsManager.coreMlSpecs
+        : ModelAssetsManager.defaultSpecs,
     deviceConditionProbe: resolvedCondition,
     onUnloadModels: () async {
       await detector.unload();
       await ocr.unload();
+      if (resolvedCoreMl != null) {
+        await resolvedCoreMl.unloadAll();
+      }
     },
   );
 
-  detector = DetectorOgkalu(ortPort: resolvedOrt, assets: modelAssets);
-  ocr = OcrMangaOcr(ortPort: resolvedOrt, assets: modelAssets);
+  if (resolvedCoreMl != null) {
+    detector = CoreMlDetectorOgkalu(port: resolvedCoreMl, assets: modelAssets);
+    ocr = CoreMlOcrMangaOcr(port: resolvedCoreMl, assets: modelAssets);
+  } else {
+    final resolvedOrt = ortPort ?? FlutterOnnxRuntimePort();
+    detector = DetectorOgkalu(ortPort: resolvedOrt, assets: modelAssets);
+    ocr = OcrMangaOcr(ortPort: resolvedOrt, assets: modelAssets);
+  }
 
   final registry = ProviderRegistry(
     nativeBridge: resolvedBridge,

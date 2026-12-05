@@ -29,6 +29,14 @@ end
 
 require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
 
+# iOS uses native CoreML for on-device translation; replace flutter_onnxruntime
+# with our zero-dependency stub pod so onnxruntime-c/objc are omitted from the IPA.
+def flutter_get_plugins_list(dependencies_hash, platform)
+  super(dependencies_hash, platform).reject do |plugin|
+    plugin['name'] == 'flutter_onnxruntime'
+  end
+end
+
 flutter_ios_podfile_setup
 
 # pod 'GoogleMLKit/LanguageID'
@@ -37,25 +45,9 @@ target 'Runner' do
   use_frameworks!
   use_modular_headers!
 
-  # Use verified GitHub mirrors for ORT 1.28.0 pods while download.onnxruntime.ai is offline.
-  pod 'onnxruntime-c', :podspec => 'Runner/Podspecs/onnxruntime-c.podspec'
-  pod 'onnxruntime-objc', :podspec => 'Runner/Podspecs/onnxruntime-objc.podspec'
+  pod 'flutter_onnxruntime', :path => 'Runner/Podspecs/flutter_onnxruntime_stub'
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
-end
-
-# Keep global dynamic frameworks (required for FFI plugins such as isar_community_flutter_libs
-# and blurhash_ffi whose symbols/frameworks are loaded dynamically at runtime) while building
-# only the ONNX Runtime pods as static frameworks to satisfy onnxruntime-c's static xcframework.
-pre_install do |installer|
-  static_pods = %w[flutter_onnxruntime onnxruntime-c onnxruntime-objc]
-  installer.pod_targets.each do |pod|
-    if static_pods.include?(pod.name)
-      def pod.build_type
-        Pod::BuildType.static_framework
-      end
-    end
-  end
 end
 
 post_install do |installer|
@@ -155,10 +147,6 @@ post_install do |installer|
             'EROS_SIMULATOR_UI_TEST=1',
           ].compact
         end
-      end
-      if target.name == 'flutter_onnxruntime'
-        config.build_settings['HEADER_SEARCH_PATHS'] =
-          '$(inherited) "${PODS_XCFRAMEWORKS_BUILD_DIR}/onnxruntime-c/Headers/onnxruntime"'
       end
     end
   end
