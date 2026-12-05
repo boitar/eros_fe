@@ -56,6 +56,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           null,
           activeIdOverride: defaultSourceId,
           currentSersOverride: initialSers,
+          enabledOverride: false,
         ),
         modelState: modelStateListenable.value,
       ),
@@ -96,7 +97,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     ({
       Future<void> future,
       bool isPrefetch,
+      bool requireEnabled,
       SimpleCancelToken cancel,
+      SimpleCancelToken preDispatchCancel,
       Completer<void> handoff,
     })
   >
@@ -114,6 +117,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   bool _hasExplicitGallerySource = false;
   int _generation = 0;
   int _sourceGeneration = 0;
+  int _enableGeneration = 0;
   int _nextJobId = 0;
   late String _lastTargetLang;
   late FreeTextPolicy _lastFreeText;
@@ -231,6 +235,36 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     return price * 0.4;
   }
 
+  ConfirmPaidTranslate _buildConfirmPaidNotice(
+    TranslateSourceConfig cfg, {
+    required PaidConfirmAction action,
+    int? ser,
+    String? bubbleId,
+  }) {
+    final fallback = registry.suggestFreeFallback(
+      failedId: cfg.id,
+      settings: _settings,
+    );
+    return ConfirmPaidTranslate(
+      sourceId: cfg.id,
+      estimateCnyPerPage: _estimateSinglePageCostCny(cfg),
+      suggestedFreeSourceId: fallback?.config.id,
+      action: action,
+      ser: ser,
+      bubbleId: bubbleId,
+    );
+  }
+
+  void _cancelPreDispatchVisibleFlights() {
+    for (final flight in _inFlightPages.values.toList()) {
+      if (!flight.isPrefetch &&
+          flight.requireEnabled &&
+          !flight.handoff.isCompleted) {
+        flight.preDispatchCancel.cancel();
+      }
+    }
+  }
+
   @override
   Future<void> toggle() => setEnabled(!_snapshot.value.enabled);
 
@@ -248,18 +282,10 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     if (on) {
       final targetProvider = registry.findById(nextSourceId, _settings);
       if (_needsPaidConfirm(targetProvider, confirmed: confirmed)) {
-        final fallback = registry.suggestFreeFallback(
-          failedId: nextSourceId,
-          settings: _settings,
-        );
         _updateSnapshot(
-          notice: ConfirmPaidTranslate(
-            sourceId: nextSourceId,
-            estimateCnyPerPage: _estimateSinglePageCostCny(
-              targetProvider!.config,
-            ),
-            suggestedFreeSourceId: fallback?.config.id,
-            isSwitch: false,
+          notice: _buildConfirmPaidNotice(
+            targetProvider!.config,
+            action: PaidConfirmAction.enable,
           ),
         );
         return;
@@ -301,7 +327,12 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         notice = const FirstUseLongPressHint();
       }
     } else {
-      // Turning off cancels queued tasks and in-flight prefetches.
+      // Turning off invalidates any pending auto-visible pre-dispatch flights,
+      // cancels queued tasks and in-flight prefetches, while allowing already-
+      // dispatched network requests to finish caching without triggering
+      // OpenAiCompatibleProvider's dioCancel.
+      _enableGeneration++;
+      _cancelPreDispatchVisibleFlights();
       _cancelStaleGenerationFlights(
         prefetchOnly: true,
         currentSourceGeneration: -1,
@@ -334,6 +365,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
     if (on) {
       _scheduleCurrentAndPrefetch(jump: false);
+    } else {
+      unawaited(_refreshSourceStatusesForCurrentPage());
     }
   }
 
@@ -355,16 +388,10 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
 
     if (old.enabled && _needsPaidConfirm(provider, confirmed: confirmed)) {
-      final fallback = registry.suggestFreeFallback(
-        failedId: sourceId,
-        settings: _settings,
-      );
       _updateSnapshot(
-        notice: ConfirmPaidTranslate(
-          sourceId: sourceId,
-          estimateCnyPerPage: _estimateSinglePageCostCny(provider.config),
-          suggestedFreeSourceId: fallback?.config.id,
-          isSwitch: true,
+        notice: _buildConfirmPaidNotice(
+          provider.config,
+          action: PaidConfirmAction.switchSource,
         ),
       );
       return;
@@ -427,9 +454,31 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   }
 
   @override
-  Future<void> retranslatePage(int ser) async {
+  Future<void> retranslatePage(int ser, {bool confirmed = false}) async {
     if (_disposed) {
       return;
+    }
+    final old = _snapshot.value;
+    final targetSourceId = old.activeSourceId;
+    final provider = registry.findById(targetSourceId, _settings);
+    if (provider == null) {
+      return;
+    }
+    if (_needsPaidConfirm(provider, confirmed: confirmed)) {
+      _updateSnapshot(
+        notice: _buildConfirmPaidNotice(
+          provider.config,
+          action: PaidConfirmAction.retranslatePage,
+          ser: ser,
+        ),
+      );
+      return;
+    }
+    if (confirmed && provider.config.cost == TranslateCostTier.paid) {
+      _confirmedPaidSourceIds.add(targetSourceId);
+    }
+    if (old.notice is ConfirmPaidTranslate) {
+      _updateSnapshot(clearNotice: true);
     }
     await _translatePageInternal(
       ser,
@@ -437,6 +486,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       isPrefetch: false,
       forceRetranslate: true,
       allowCachedFallback: false,
+      requireEnabled: false,
     );
   }
 
@@ -489,17 +539,36 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     int ser,
     String bubbleId, {
     String? sourceId,
+    bool confirmed = false,
   }) async {
     if (_disposed) {
       return;
     }
-    final layer = await _loadLayerForSer(ser);
-    if (layer == null) {
-      return;
-    }
-    final targetSourceId = sourceId ?? _snapshot.value.activeSourceId;
+    final old = _snapshot.value;
+    final targetSourceId = sourceId ?? old.activeSourceId;
     final provider = registry.findById(targetSourceId, _settings);
     if (provider == null) {
+      return;
+    }
+    if (_needsPaidConfirm(provider, confirmed: confirmed)) {
+      _updateSnapshot(
+        notice: _buildConfirmPaidNotice(
+          provider.config,
+          action: PaidConfirmAction.retranslateBubble,
+          ser: ser,
+          bubbleId: bubbleId,
+        ),
+      );
+      return;
+    }
+    if (confirmed && provider.config.cost == TranslateCostTier.paid) {
+      _confirmedPaidSourceIds.add(targetSourceId);
+    }
+    if (old.notice is ConfirmPaidTranslate) {
+      _updateSnapshot(clearNotice: true);
+    }
+    final layer = await _loadLayerForSer(ser);
+    if (layer == null) {
       return;
     }
     final targetLang = _settings.targetLang;
@@ -754,6 +823,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     _disposed = true;
     for (final flight in _inFlightPages.values.toList()) {
       flight.cancel.cancel();
+      flight.preDispatchCancel.cancel();
       if (!flight.handoff.isCompleted) {
         flight.handoff.complete();
       }
@@ -791,6 +861,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     bool forceRetranslate = false,
     bool useRevisitCheck = false,
     bool defaultAllowCachedFallback = true,
+    bool requireEnabled = true,
   }) {
     Future<void>? prevHandoff;
     for (var i = 0; i < group.length; i++) {
@@ -807,6 +878,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         isPrefetch: false,
         forceRetranslate: forceRetranslate,
         allowCachedFallback: allowFallback,
+        requireEnabled: requireEnabled,
         waitForPreviousDispatch: i == 0 ? null : prevHandoff,
       );
       if (launched != null) {
@@ -942,6 +1014,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     required bool isPrefetch,
     bool forceRetranslate = false,
     bool allowCachedFallback = true,
+    bool requireEnabled = true,
   }) async {
     final launched = _launchPageFlight(
       ser,
@@ -950,6 +1023,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       isPrefetch: isPrefetch,
       forceRetranslate: forceRetranslate,
       allowCachedFallback: allowCachedFallback,
+      requireEnabled: requireEnabled,
     );
     if (launched != null) {
       await launched.future;
@@ -963,6 +1037,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     required bool isPrefetch,
     bool forceRetranslate = false,
     bool allowCachedFallback = true,
+    bool requireEnabled = true,
     Future<void>? waitForPreviousDispatch,
   }) {
     if (_disposed || ser < 1 || ser > session.images.fileCount) {
@@ -971,10 +1046,13 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final jobSourceId = _snapshot.value.activeSourceId;
     final jobTargetLang = _settings.targetLang;
     final jobSourceGeneration = _sourceGeneration;
+    final jobEnableGeneration = _enableGeneration;
     final flightKey = (ser, jobSourceId, jobTargetLang, jobSourceGeneration);
     final existingFlight = _inFlightPages[flightKey];
     if (existingFlight != null) {
-      if (!forceRetranslate && (isPrefetch || !existingFlight.isPrefetch)) {
+      if (!forceRetranslate &&
+          !existingFlight.preDispatchCancel.isCancelled &&
+          (isPrefetch || !existingFlight.isPrefetch)) {
         return (
           future: existingFlight.future,
           handoff: existingFlight.handoff.future,
@@ -985,6 +1063,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       // same-source flight): cancel its token so it exits at the next boundary
       // without enqueueing further work or overwriting cache `current` late.
       existingFlight.cancel.cancel();
+      existingFlight.preDispatchCancel.cancel();
       if (existingFlight.isPrefetch) {
         final prefetchTag = _prefetchTag(ser);
         scheduler.lanes.cancelQueuedWhere((tag) => tag == prefetchTag);
@@ -1000,6 +1079,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     );
     final jobId = _allocatePageJobId(ser);
     final cancel = SimpleCancelToken();
+    final preDispatchCancel = SimpleCancelToken();
     final handoff = Completer<void>();
     late final Future<void> trackedFuture;
     trackedFuture =
@@ -1007,6 +1087,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           ser,
           jobId: jobId,
           jobSourceGeneration: jobSourceGeneration,
+          jobEnableGeneration: jobEnableGeneration,
           jobSourceId: jobSourceId,
           jobTargetLang: jobTargetLang,
           priority: priority,
@@ -1014,7 +1095,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           isPrefetch: isPrefetch,
           forceRetranslate: forceRetranslate,
           allowCachedFallback: allowCachedFallback,
+          requireEnabled: requireEnabled,
           cancel: cancel,
+          preDispatchCancel: preDispatchCancel,
           handoff: handoff,
           waitForPreviousDispatch: waitForPreviousDispatch,
         ).whenComplete(() {
@@ -1025,7 +1108,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     _inFlightPages[flightKey] = (
       future: trackedFuture,
       isPrefetch: isPrefetch,
+      requireEnabled: requireEnabled,
       cancel: cancel,
+      preDispatchCancel: preDispatchCancel,
       handoff: handoff,
     );
     return (future: trackedFuture, handoff: handoff.future);
@@ -1035,6 +1120,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     int ser, {
     required int jobId,
     required int jobSourceGeneration,
+    required int jobEnableGeneration,
     required String jobSourceId,
     required String jobTargetLang,
     required int priority,
@@ -1042,7 +1128,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     required bool isPrefetch,
     required bool forceRetranslate,
     required bool allowCachedFallback,
+    required bool requireEnabled,
     required SimpleCancelToken cancel,
+    required SimpleCancelToken preDispatchCancel,
     required Completer<void> handoff,
     Future<void>? waitForPreviousDispatch,
   }) async {
@@ -1059,6 +1147,14 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       sourceId: jobSourceId,
       targetLang: jobTargetLang,
     );
+
+    bool canDispatchNewWork() =>
+        isStillCurrent() &&
+        !cancel.isCancelled &&
+        (!requireEnabled ||
+            (_snapshot.value.enabled &&
+                _enableGeneration == jobEnableGeneration &&
+                !preDispatchCancel.isCancelled));
 
     final gen = _generation;
     var stage = _PipelineStage.recognition;
@@ -1212,10 +1308,18 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       // translation request before occupying the model lane or marking this
       // secondary page as detecting. Image resolution above still ran in parallel.
       if (waitForPreviousDispatch != null) {
-        await Future.any<void>([waitForPreviousDispatch, cancel.whenCancelled]);
-        if (!isStillCurrent() || cancel.isCancelled) {
+        await Future.any<void>([
+          waitForPreviousDispatch,
+          cancel.whenCancelled,
+          if (requireEnabled) preDispatchCancel.whenCancelled,
+        ]);
+        if (!canDispatchNewWork()) {
           return;
         }
+      }
+
+      if (!canDispatchNewWork()) {
+        return;
       }
 
       // Guard: when on-device recognition is active and models are not yet
@@ -1235,7 +1339,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       }
 
       stage = _PipelineStage.recognition;
-      if (isStillCurrent() && page(ser).value.bubbles.isEmpty) {
+      if (canDispatchNewWork() && page(ser).value.bubbles.isEmpty) {
         _setPageState(
           ser,
           PageTranslateState(
@@ -1267,7 +1371,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
                     partialBubbles,
                     revealedBubbleId,
                   }) {
-                    if (!isStillCurrent()) {
+                    if (!canDispatchNewWork()) {
                       return;
                     }
                     final prev = page(ser).value;
@@ -1288,13 +1392,13 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
                   },
             );
 
-      if (!isStillCurrent() || cancel.isCancelled) {
+      if (!canDispatchNewWork()) {
         return;
       }
 
       stage = _PipelineStage.translation;
       final prevContext = await _previousPageContext(ser);
-      if (!isStillCurrent() || cancel.isCancelled) {
+      if (!canDispatchNewWork()) {
         return;
       }
 
@@ -1833,8 +1937,10 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     TranslationLayer? currentLayer, {
     String? activeIdOverride,
     List<int>? currentSersOverride,
+    bool? enabledOverride,
   }) {
     final activeId = activeIdOverride ?? _snapshot.value.activeSourceId;
+    final enabled = enabledOverride ?? _snapshot.value.enabled;
     final targetLang = _settings.targetLang;
     final currentSers = currentSersOverride ?? _snapshot.value.currentSers;
     final currentSer = currentSers.firstOrNull;
@@ -1852,6 +1958,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             targetLang,
             currentLayer,
             currentPageState,
+            enabled: enabled,
           ),
         ),
     ];
@@ -1862,10 +1969,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     String activeId,
     String targetLang,
     TranslationLayer? layer,
-    PageTranslateState? pageState,
-  ) {
+    PageTranslateState? pageState, {
+    required bool enabled,
+  }) {
     final key = provider.resultKeyFor(targetLang);
-    if (provider.config.id == activeId) {
+    if (enabled && provider.config.id == activeId) {
       if (pageState?.failure != null && pageState!.bubbles.isEmpty) {
         return SourcePageStatus.failed;
       }
@@ -1938,25 +2046,106 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
     final old = _snapshot.value;
     final providers = registry.orderedProviders(_settings);
+
+    if (providers.isEmpty) {
+      if (old.enabled) {
+        _sourceGeneration++;
+        _enableGeneration++;
+        _cancelPreDispatchVisibleFlights();
+        _cancelStaleGenerationFlights(
+          prefetchOnly: true,
+          currentSourceGeneration: _sourceGeneration,
+        );
+        scheduler.lanes.cancelQueuedWhere(_isReaderTag);
+        _updateSnapshot(
+          enabled: false,
+          sources: const [],
+          clearNotice: old.notice is ConfirmPaidTranslate,
+        );
+        unawaited(
+          repository.saveGalleryPref(
+            GalleryTranslatePref(
+              gid: session.gid,
+              enabled: false,
+              sourceId: old.activeSourceId,
+              updatedAt: DateTime.now().toUtc(),
+            ),
+          ),
+        );
+        _emit(const TranslateToggled(false));
+      } else {
+        _updateSnapshot(
+          sources: const [],
+          clearNotice: old.notice is ConfirmPaidTranslate,
+        );
+      }
+      return;
+    }
+
     String? nextActiveSourceId;
     var clearConfirmNotice = false;
-
-    if (providers.isNotEmpty) {
-      final activeStillValid = providers.any(
-        (p) => p.config.id == old.activeSourceId,
-      );
-      if (!activeStillValid) {
-        nextActiveSourceId = providers.first.config.id;
-        if (old.notice is ConfirmPaidTranslate) {
-          clearConfirmNotice = true;
+    final activeStillValid = providers.any(
+      (p) => p.config.id == old.activeSourceId,
+    );
+    if (!activeStillValid) {
+      final fallback = providers.first;
+      if (old.enabled && _needsPaidConfirm(fallback, confirmed: false)) {
+        // Never auto-charge when falling back to an unconfirmed paid source:
+        // disable translation, cancel queued/pre-dispatch work, switch default
+        // target to fallback, and ask for explicit confirmation.
+        _lastTargetLang = _settings.targetLang;
+        _lastFreeText = _settings.freeText;
+        _lastFontSize = _settings.fontSize;
+        _lastHorizontal = _settings.horizontal;
+        _sourceGeneration++;
+        _enableGeneration++;
+        _cancelPreDispatchVisibleFlights();
+        _cancelStaleGenerationFlights(
+          prefetchOnly: true,
+          currentSourceGeneration: _sourceGeneration,
+        );
+        scheduler.lanes.cancelQueuedWhere(_isReaderTag);
+        _updateSnapshot(
+          enabled: false,
+          activeSourceId: fallback.config.id,
+          sources: _buildSourceEntries(
+            providers,
+            null,
+            activeIdOverride: fallback.config.id,
+            enabledOverride: false,
+          ),
+          notice: _buildConfirmPaidNotice(
+            fallback.config,
+            action: PaidConfirmAction.enable,
+          ),
+        );
+        unawaited(
+          repository.saveGalleryPref(
+            GalleryTranslatePref(
+              gid: session.gid,
+              enabled: false,
+              sourceId: fallback.config.id,
+              updatedAt: DateTime.now().toUtc(),
+            ),
+          ),
+        );
+        if (old.activeSourceId != fallback.config.id) {
+          _emit(SourceSwitched(old.activeSourceId, fallback.config.id));
         }
-      } else if (!_hasExplicitGallerySource &&
-          !old.enabled &&
-          providers.first.config.id != old.activeSourceId) {
-        nextActiveSourceId = providers.first.config.id;
-        if (old.notice is ConfirmPaidTranslate) {
-          clearConfirmNotice = true;
-        }
+        _emit(const TranslateToggled(false));
+        unawaited(_refreshSourceStatusesForCurrentPage());
+        return;
+      }
+      nextActiveSourceId = fallback.config.id;
+      if (old.notice is ConfirmPaidTranslate) {
+        clearConfirmNotice = true;
+      }
+    } else if (!_hasExplicitGallerySource &&
+        !old.enabled &&
+        providers.first.config.id != old.activeSourceId) {
+      nextActiveSourceId = providers.first.config.id;
+      if (old.notice is ConfirmPaidTranslate) {
+        clearConfirmNotice = true;
       }
     }
 

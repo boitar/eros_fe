@@ -114,18 +114,31 @@ final class ConfirmPaidBulkRetranslate extends ReaderTranslateNotice {
   final double? estimateCny;
 }
 
+enum PaidConfirmAction {
+  enable,
+  switchSource,
+  retranslatePage,
+  retranslateBubble,
+}
+
 final class ConfirmPaidTranslate extends ReaderTranslateNotice {
   const ConfirmPaidTranslate({
     required this.sourceId,
     this.estimateCnyPerPage,
     this.suggestedFreeSourceId,
-    this.isSwitch = false,
+    this.action = PaidConfirmAction.enable,
+    this.ser,
+    this.bubbleId,
   }) : super('confirm-paid-enable');
 
   final String sourceId;
   final double? estimateCnyPerPage;
   final String? suggestedFreeSourceId;
-  final bool isSwitch;
+  final PaidConfirmAction action;
+  final int? ser;
+  final String? bubbleId;
+
+  bool get isSwitch => action == PaidConfirmAction.switchSource;
 }
 
 @immutable
@@ -230,11 +243,16 @@ abstract class ReaderTranslateController {
 
   /// Revisited pages may display a cached source while the new one loads.
   Future<void> switchSource(String sourceId, {bool confirmed = false});
-  Future<void> retranslatePage(int ser);
+  Future<void> retranslatePage(int ser, {bool confirmed = false});
 
   /// A paid source requires confirmation before starting the batch.
   Future<void> retranslateGallery({bool confirmed = false});
-  Future<void> retranslateBubble(int ser, String bubbleId, {String? sourceId});
+  Future<void> retranslateBubble(
+    int ser,
+    String bubbleId, {
+    String? sourceId,
+    bool confirmed = false,
+  });
   Future<void> rerecognizeBubble(int ser, String bubbleId);
   Future<void> editBubble(int ser, String bubbleId, String text);
   Future<void> restoreBubble(int ser, String bubbleId);

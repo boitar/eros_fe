@@ -71,6 +71,7 @@ class SystemProvider implements TranslateProvider {
     }
 
     final texts = [for (final s in req.segments) s.text];
+    req.onRequestDispatched?.call();
     final translated = await _bridge.translateBatch(req.from, req.to, texts);
     if (translated.length != req.segments.length) {
       throw const SourceUnavailable(

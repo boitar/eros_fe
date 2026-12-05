@@ -95,6 +95,7 @@ class DeepLProvider implements TranslateProvider {
     final timeouts = resolveTimeouts(req.requestTimeoutSeconds);
 
     try {
+      req.onRequestDispatched?.call();
       final response = await _http.postUri<Object?>(
         url,
         data: <String, Object?>{

@@ -18,6 +18,7 @@ import 'package:eros_fe/pages/setting/image_translate/image_translate_setting_pa
 import 'package:eros_fe/translate/engine/model_assets.dart';
 import 'package:eros_fe/translate/layout/layout_isolate.dart';
 import 'package:eros_fe/translate/providers/google_provider.dart';
+import 'package:eros_fe/translate/providers/openai_compatible_provider.dart';
 import 'package:eros_fe/translate/providers/provider_registry.dart';
 import 'package:eros_fe/translate/scheduler/lane_pool.dart';
 import 'package:eros_fe/translate/scheduler/translate_scheduler.dart';
@@ -662,8 +663,13 @@ void main() {
         );
         final activeCupertinoItem = cupertinoChildren[1] as CupertinoMenuItem;
         expect(activeCupertinoItem.leading, isA<Icon>());
+        expect(
+          (activeCupertinoItem.subtitle as Text?)?.style?.color,
+          isNotNull,
+        );
         final inactiveCupertinoItem = cupertinoChildren[2] as CupertinoMenuItem;
         expect(inactiveCupertinoItem.leading, isNull);
+        expect((inactiveCupertinoItem.subtitle as Text?)?.style?.color, isNull);
 
         // 3. Flutter overlay menu (Android / Desktop)
         final handle = ReaderTranslateOverlayMenuHandle(
@@ -976,7 +982,7 @@ void main() {
               sourceId: 'custom:paid-ui',
               estimateCnyPerPage: 0.004,
               suggestedFreeSourceId: 'google',
-              isSwitch: false,
+              action: PaidConfirmAction.enable,
             ),
           ),
         );
@@ -1363,6 +1369,1206 @@ void main() {
       },
     );
   });
+
+  group('Review fixes regression (Sol 7 items)', () {
+    test('1. retranslatePage and retranslateBubble block unconfirmed paid source with 0 requests/writes, then proceed when confirmed', () async {
+      final tempDir = await Directory.systemTemp.createTemp('paid_retrans');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final png = _samplePagePng();
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+      final secrets = InMemorySecretStore();
+      await secrets.write('custom:paid-rt', 'sk-rt');
+
+      var paidHttpCalls = 0;
+      final paidDio = dio.Dio()
+        ..httpClientAdapter = _RecordingAdapter((options) async {
+          paidHttpCalls++;
+          final body = jsonDecode(
+            (options.data as Map<Object?, Object?>)['messages'] != null
+                ? ((options.data as Map<Object?, Object?>)['messages']
+                              as List<Object?>)
+                          .cast<Map<Object?, Object?>>()[1]['content']!
+                      as String
+                : '{}',
+          ) as Map<String, Object?>;
+          final translated = {for (final k in body.keys) k: '付费译:$k'};
+          return dio.ResponseBody.fromString(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': jsonEncode(translated)},
+                },
+              ],
+            }),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+
+      final paidCfg = TranslateSourceConfig(
+        id: 'custom:paid-rt',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Paid RT',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://paid-rt.example/v1'),
+        model: 'deepseek-4.1f',
+        secretRef: 'custom:paid-rt',
+        priceCnyPer1kTokens: 0.01,
+        confirmBeforeTranslate: true,
+      );
+
+      final settings = ValueNotifier(
+        ImageTranslateSettings(
+          longPressDiscovered: true,
+          customSources: [paidCfg],
+          sourceOrder: const ['custom:paid-rt', 'google', 'system'],
+        ),
+      );
+      addTearDown(settings.dispose);
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelState.dispose);
+
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(
+          onDetect: (_) async => const [
+            DetectedBox(
+              Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+              DetectedClass.bubble,
+              0.92,
+            ),
+            DetectedBox(
+              Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+              DetectedClass.textBubble,
+              0.95,
+            ),
+          ],
+        ),
+        ocr: _FixedOcr('おはよう'),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final registry = ProviderRegistry(
+        nativeBridge: _StubNativeBridge(),
+        secretStore: secrets,
+        httpClient: paidDio,
+        googleProvider: GoogleProvider(
+          translateFn: (text, {required from, required to}) async => '免费译',
+        ),
+        isWindowsOverride: false,
+      );
+
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'paid-rt-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 1,
+            groupFn: (_) => const [1],
+            resolveFn: (ser, {cancel}) async => TranslateImageRef(
+              ser: ser,
+              imageKey: 'eh:paidrt0001',
+              loadBytes: () async => png,
+            ),
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async {
+          settings.value = fn(settings.value);
+        },
+        modelStateListenable: modelState,
+        registry: registry,
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller.dispose);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // 1a. Disabled state with unconfirmed paid default source -> retranslatePage must block!
+      expect(controller.snapshot.value.enabled, isFalse);
+      expect(controller.snapshot.value.activeSourceId, 'custom:paid-rt');
+      await controller.retranslatePage(1);
+      expect(paidHttpCalls, 0);
+      expect(await repo.getLayer('eh:paidrt0001'), isNull);
+      expect(controller.snapshot.value.enabled, isFalse);
+      expect(
+        controller.snapshot.value.notice,
+        isA<ConfirmPaidTranslate>()
+            .having(
+              (n) => n.action,
+              'action',
+              PaidConfirmAction.retranslatePage,
+            )
+            .having((n) => n.sourceId, 'sourceId', 'custom:paid-rt')
+            .having((n) => n.ser, 'ser', 1),
+      );
+
+      // 1b. Switch to free source, translate page, then try retranslateBubble with unconfirmed paid source.
+      await controller.setEnabled(true, sourceId: 'google');
+      final deadlineFree = DateTime.now().add(const Duration(seconds: 3));
+      while (controller.page(1).value.phase != PageTranslatePhase.ready &&
+          DateTime.now().isBefore(deadlineFree)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      final layerBefore = await repo.getLayer('eh:paidrt0001');
+      expect(layerBefore, isNotNull);
+      final bubbleId = layerBefore!.bubbles.first.id;
+
+      await controller.retranslateBubble(
+        1,
+        bubbleId,
+        sourceId: 'custom:paid-rt',
+      );
+      expect(paidHttpCalls, 0);
+      expect(controller.snapshot.value.activeSourceId, 'google');
+      expect(
+        controller.snapshot.value.notice,
+        isA<ConfirmPaidTranslate>()
+            .having(
+              (n) => n.action,
+              'action',
+              PaidConfirmAction.retranslateBubble,
+            )
+            .having((n) => n.sourceId, 'sourceId', 'custom:paid-rt')
+            .having((n) => n.ser, 'ser', 1)
+            .having((n) => n.bubbleId, 'bubbleId', bubbleId),
+      );
+      final layerUnchanged = await repo.getLayer('eh:paidrt0001');
+      expect(layerUnchanged!.pins, isEmpty);
+
+      // Confirming retranslateBubble runs paid provider, pins bubble, and caches confirmation.
+      await controller.retranslateBubble(
+        1,
+        bubbleId,
+        sourceId: 'custom:paid-rt',
+        confirmed: true,
+      );
+      expect(paidHttpCalls, 1);
+      final layerAfter = await repo.getLayer('eh:paidrt0001');
+      expect(layerAfter!.pins.containsKey(bubbleId), isTrue);
+    });
+
+    testWidgets(
+      '1c. ConfirmPaidTranslate notice card handles retranslatePage and retranslateBubble primary/secondary/dismiss actions',
+      (tester) async {
+        Get.testMode = true;
+        Get.reset();
+        Get.put<LocaleService>(LocaleService());
+        Get.put<EhSettingService>(_OverlayTestSettings());
+
+        final paidConfig = TranslateSourceConfig(
+          id: 'custom:paid-card',
+          kind: TranslateSourceKind.openAiCompatible,
+          displayName: 'Paid Card',
+          builtin: false,
+          cost: TranslateCostTier.paid,
+          endpoint: Uri.parse('https://paid-card.example/v1'),
+          priceCnyPer1kTokens: 0.01,
+        );
+        final host = FakeImageTranslateHost(
+          initialSettings: ImageTranslateSettings(customSources: [paidConfig]),
+        );
+        addTearDown(host.dispose);
+
+        final ctrl = FakeReaderTranslateController(
+          initial: ReaderTranslateSnapshot(
+            available: true,
+            enabled: false,
+            activeSourceId: 'custom:paid-card',
+            currentSers: const [3],
+            currentProgress: 0,
+            sources: [
+              SourceMenuEntry(paidConfig, SourcePageStatus.notYet),
+              ...fakeBuiltinSources,
+            ],
+            modelState: const ModelDownloadState(ModelPhase.ready),
+            notice: const ConfirmPaidTranslate(
+              sourceId: 'custom:paid-card',
+              estimateCnyPerPage: 0.004,
+              suggestedFreeSourceId: 'google',
+              action: PaidConfirmAction.retranslateBubble,
+              ser: 3,
+              bubbleId: 'b7',
+            ),
+          ),
+        );
+        final bridge = ReaderTranslateBridge(host: host, controller: ctrl);
+        Get.put<ViewExtController>(
+          _OverlayTestReader(_OverlayTestState(), bridge),
+        );
+        addTearDown(Get.reset);
+
+        try {
+          await tester.pumpWidget(
+            _wrapApp(
+              const SizedBox.expand(child: ReaderTranslateStatusOverlay()),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // Primary button -> retranslateBubble(3, 'b7', sourceId: 'custom:paid-card', confirmed: true)
+          await tester.tap(
+            find.byKey(
+              const ValueKey<String>(
+                'reader-translate-notice-primary-confirm-paid-enable',
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            ctrl.calls.any(
+              (c) =>
+                  c.$1 == 'retranslateBubble' &&
+                  c.$2[0] == 3 &&
+                  c.$2[1] == 'b7' &&
+                  c.$2[2] == 'custom:paid-card' &&
+                  c.$2.length >= 4 &&
+                  c.$2[3] == true,
+            ),
+            isTrue,
+          );
+
+          // Secondary button for retranslatePage -> enables free source & retranslates target page.
+          ctrl.snapshot.value = ReaderTranslateSnapshot(
+            available: true,
+            enabled: false,
+            activeSourceId: 'custom:paid-card',
+            currentSers: const [3],
+            currentProgress: 0,
+            sources: [
+              SourceMenuEntry(paidConfig, SourcePageStatus.notYet),
+              ...fakeBuiltinSources,
+            ],
+            modelState: const ModelDownloadState(ModelPhase.ready),
+            notice: const ConfirmPaidTranslate(
+              sourceId: 'custom:paid-card',
+              estimateCnyPerPage: 0.004,
+              suggestedFreeSourceId: 'google',
+              action: PaidConfirmAction.retranslatePage,
+              ser: 3,
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          await tester.tap(
+            find.byKey(
+              const ValueKey<String>(
+                'reader-translate-notice-secondary-confirm-paid-enable',
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            ctrl.calls.any(
+              (c) =>
+                  c.$1 == 'setEnabled' &&
+                  c.$2[0] == true &&
+                  c.$2[1] == 'google',
+            ),
+            isTrue,
+          );
+          expect(
+            ctrl.calls.any((c) => c.$1 == 'retranslatePage' && c.$2[0] == 3),
+            isTrue,
+          );
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          bridge.dispose();
+        }
+      },
+    );
+
+    test('2. deleting active source while enabled never auto-charges unconfirmed paid fallback source', () async {
+      final tempDir = await Directory.systemTemp.createTemp('del_fallback');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final png = _samplePagePng();
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+      final secrets = InMemorySecretStore();
+      await secrets.write('custom:paid-a', 'sk-a');
+      await secrets.write('custom:paid-b', 'sk-b');
+
+      var paidBCalls = 0;
+      final httpClient = dio.Dio()
+        ..httpClientAdapter = _RecordingAdapter((options) async {
+          if (options.uri.host == 'paid-b.example') {
+            paidBCalls++;
+          }
+          return dio.ResponseBody.fromString(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': '{"b0":"已译"}'},
+                },
+              ],
+            }),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+
+      final paidA = TranslateSourceConfig(
+        id: 'custom:paid-a',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Paid A',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://paid-a.example/v1'),
+        model: 'm-a',
+        secretRef: 'custom:paid-a',
+        confirmBeforeTranslate: false,
+      );
+      final paidB = TranslateSourceConfig(
+        id: 'custom:paid-b',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Paid B',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://paid-b.example/v1'),
+        model: 'm-b',
+        secretRef: 'custom:paid-b',
+        priceCnyPer1kTokens: 0.02,
+        confirmBeforeTranslate: true,
+      );
+
+      final settings = ValueNotifier(
+        ImageTranslateSettings(
+          longPressDiscovered: true,
+          customSources: [paidA, paidB],
+          sourceOrder: const ['custom:paid-b', 'custom:paid-a', 'google'],
+        ),
+      );
+      addTearDown(settings.dispose);
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelState.dispose);
+
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(
+          onDetect: (_) async => const [
+            DetectedBox(
+              Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+              DetectedClass.bubble,
+              0.92,
+            ),
+            DetectedBox(
+              Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+              DetectedClass.textBubble,
+              0.95,
+            ),
+          ],
+        ),
+        ocr: _FixedOcr('テスト'),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'del-fallback-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 1,
+            groupFn: (_) => const [1],
+            resolveFn: (ser, {cancel}) async => TranslateImageRef(
+              ser: ser,
+              imageKey: 'eh:delfallback1',
+              loadBytes: () async => png,
+            ),
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async {
+          settings.value = fn(settings.value);
+        },
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: secrets,
+          httpClient: httpClient,
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller.dispose);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // Enable using Paid A (confirmBeforeTranslate=false).
+      await controller.setEnabled(true, sourceId: 'custom:paid-a');
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (controller.page(1).value.phase != PageTranslatePhase.ready &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(controller.snapshot.value.enabled, isTrue);
+      expect(controller.snapshot.value.activeSourceId, 'custom:paid-a');
+
+      // Delete Paid A while Paid B (unconfirmed paid) is first in sourceOrder.
+      settings.value = settings.value.copyWith(
+        customSources: [paidB],
+        sourceOrder: const ['custom:paid-b', 'google'],
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      // Must disable, switch target to Paid B, emit ConfirmPaidTranslate, and make ZERO calls to Paid B!
+      expect(paidBCalls, 0);
+      expect(controller.snapshot.value.enabled, isFalse);
+      expect(controller.snapshot.value.activeSourceId, 'custom:paid-b');
+      expect(
+        controller.snapshot.value.notice,
+        isA<ConfirmPaidTranslate>()
+            .having((n) => n.sourceId, 'sourceId', 'custom:paid-b')
+            .having((n) => n.action, 'action', PaidConfirmAction.enable),
+      );
+    });
+
+    test('3. setEnabled(false) stops waiting secondary spread page from detecting/requesting while letting already-dispatched OpenAI HTTP finish caching', () async {
+      final tempDir = await Directory.systemTemp.createTemp('disable_spread');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final png2 = _samplePagePng();
+      final img3 = img.Image(width: 242, height: 320);
+      img.fill(img3, color: img.ColorRgba8(250, 250, 250, 255));
+      final png3 = Uint8List.fromList(img.encodePng(img3));
+
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+      final secrets = InMemorySecretStore();
+      await secrets.write('custom:slow-openai', 'sk-slow');
+
+      final detectedSers = <int>[];
+      final httpRequests = <String>[];
+      var dioCancelTriggered = false;
+      final page2HttpEntered = Completer<void>();
+      final releasePage2Http = Completer<void>();
+      final page2HttpFinished = Completer<void>();
+
+      final slowDio = dio.Dio()
+        ..httpClientAdapter = _RecordingAdapter((options) async {
+          final cancelToken = options.cancelToken;
+          cancelToken?.whenCancel.then((_) => dioCancelTriggered = true);
+          final userMsg =
+              ((options.data as Map<Object?, Object?>)['messages']
+                          as List<Object?>)
+                      .cast<Map<Object?, Object?>>()[1]['content']!
+                  as String;
+          httpRequests.add(userMsg);
+          if (!page2HttpEntered.isCompleted) {
+            page2HttpEntered.complete();
+          }
+          await releasePage2Http.future;
+          final map = jsonDecode(userMsg) as Map<String, Object?>;
+          final resp = dio.ResponseBody.fromString(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {
+                    'content': jsonEncode({
+                      for (final k in map.keys) k: '完成:$k',
+                    }),
+                  },
+                },
+              ],
+            }),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+          if (!page2HttpFinished.isCompleted) {
+            page2HttpFinished.complete();
+          }
+          return resp;
+        });
+
+      final gatePage2Detect = Completer<void>();
+      final page2DetectEntered = Completer<void>();
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(
+          onDetect: (input) async {
+            final ser = input.width == 240 ? 2 : 3;
+            detectedSers.add(ser);
+            if (ser == 2) {
+              if (!page2DetectEntered.isCompleted) {
+                page2DetectEntered.complete();
+              }
+              await gatePage2Detect.future;
+            }
+            return const [
+              DetectedBox(
+                Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+                DetectedClass.bubble,
+                0.92,
+              ),
+              DetectedBox(
+                Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+                DetectedClass.textBubble,
+                0.95,
+              ),
+            ];
+          },
+        ),
+        ocr: _FixedOcr('テスト'),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final paidCfg = TranslateSourceConfig(
+        id: 'custom:slow-openai',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Slow OpenAI',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://slow-openai.example/v1'),
+        model: 'deepseek-4.1f',
+        secretRef: 'custom:slow-openai',
+        confirmBeforeTranslate: false,
+      );
+
+      final settings = ValueNotifier(
+        ImageTranslateSettings(
+          longPressDiscovered: true,
+          customSources: [paidCfg],
+          sourceOrder: const ['custom:slow-openai', 'google'],
+        ),
+      );
+      addTearDown(settings.dispose);
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelState.dispose);
+
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'disable-spread-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 3,
+            groupFn: (ser) => ser == 1 ? const [1] : const [2, 3],
+            resolveFn: (ser, {cancel}) async => TranslateImageRef(
+              ser: ser,
+              imageKey: 'eh:disablesp$ser',
+              loadBytes: () async => ser == 2 ? png2 : png3,
+            ),
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async {
+          settings.value = fn(settings.value);
+        },
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: secrets,
+          httpClient: slowDio,
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller.dispose);
+
+      controller.onVisibleGroupChanged(const [2, 3], jump: false);
+      await controller.setEnabled(true);
+      await page2DetectEntered.future;
+
+      // Turn OFF while page 2 is still in detect and page 3 is waiting on waitForPreviousDispatch.
+      await controller.setEnabled(false);
+      gatePage2Detect.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+
+      // Neither page 2 (which hadn't dispatched HTTP yet) nor page 3 should have sent HTTP,
+      // and page 3 must NOT have entered detect!
+      expect(detectedSers, equals([2]));
+      expect(httpRequests, isEmpty);
+
+      // Now verify: if page 2 HAS already dispatched OpenAI HTTP and then user disables,
+      // page 2's HTTP request is NOT cancelled via dioCancel and still writes cache!
+      final controller2 = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'disable-after-dispatch-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 2,
+            groupFn: (_) => const [2],
+            resolveFn: (ser, {cancel}) async => TranslateImageRef(
+              ser: ser,
+              imageKey: 'eh:disafter2',
+              loadBytes: () async => png2,
+            ),
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async {
+          settings.value = fn(settings.value);
+        },
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: secrets,
+          httpClient: slowDio,
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller2.dispose);
+      controller2.onVisibleGroupChanged(const [2], jump: false);
+      await controller2.setEnabled(true);
+      await page2HttpEntered.future;
+
+      // Disable after HTTP is already dispatched -> dioCancel must NOT be triggered.
+      await controller2.setEnabled(false);
+      expect(dioCancelTriggered, isFalse);
+
+      releasePage2Http.complete();
+      await page2HttpFinished.future;
+      final deadlineCache = DateTime.now().add(const Duration(seconds: 3));
+      while ((await repo.getLayer('eh:disafter2'))?.results.isEmpty != false &&
+          DateTime.now().isBefore(deadlineCache)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      final cached = await repo.getLayer('eh:disafter2');
+      expect(cached?.results.isNotEmpty, isTrue);
+    });
+
+    test('4. Real OpenAiCompatibleProvider holds secondary page during slow Keychain read, then runs in parallel once primary HTTP post starts', () async {
+      final tempDir = await Directory.systemTemp.createTemp('slow_keychain');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final png2 = _samplePagePng();
+      final img3 = img.Image(width: 244, height: 320);
+      img.fill(img3, color: img.ColorRgba8(250, 250, 250, 255));
+      final png3 = Uint8List.fromList(img.encodePng(img3));
+
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      final firstKeychainReadEntered = Completer<void>();
+      final releaseFirstKeychainRead = Completer<void>();
+      final slowSecrets = _SlowSecretStore(
+        {'custom:kc-openai': 'sk-kc-secret'},
+        onFirstRead: () async {
+          if (!firstKeychainReadEntered.isCompleted) {
+            firstKeychainReadEntered.complete();
+          }
+          await releaseFirstKeychainRead.future;
+        },
+      );
+
+      final detectedSers = <int>[];
+      final postStartedOrder = <int>[];
+      final page2PostStarted = Completer<void>();
+      final page3PostStarted = Completer<void>();
+      final releaseAllPosts = Completer<void>();
+
+      final httpClient = dio.Dio()
+        ..httpClientAdapter = _RecordingAdapter((options) async {
+          final userJson =
+              ((options.data as Map<Object?, Object?>)['messages']
+                          as List<Object?>)
+                      .cast<Map<Object?, Object?>>()[1]['content']!
+                  as String;
+          final map = jsonDecode(userJson) as Map<String, Object?>;
+          final ser = map.values.any((v) => v == '页2原文') ? 2 : 3;
+          postStartedOrder.add(ser);
+          if (ser == 2 && !page2PostStarted.isCompleted) {
+            page2PostStarted.complete();
+          }
+          if (ser == 3 && !page3PostStarted.isCompleted) {
+            page3PostStarted.complete();
+          }
+          await releaseAllPosts.future;
+          return dio.ResponseBody.fromString(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {
+                    'content': jsonEncode({
+                      for (final k in map.keys) k: '已译$ser:$k',
+                    }),
+                  },
+                },
+              ],
+            }),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(
+          onDetect: (input) async {
+            final ser = input.width == 240 ? 2 : 3;
+            detectedSers.add(ser);
+            return const [
+              DetectedBox(
+                Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+                DetectedClass.bubble,
+                0.92,
+              ),
+              DetectedBox(
+                Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+                DetectedClass.textBubble,
+                0.95,
+              ),
+            ];
+          },
+        ),
+        ocr: _DynamicOcr(() {
+          var n = 0;
+          return (_) => (++n == 1) ? '页2原文' : '页3原文';
+        }()),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final cfg = TranslateSourceConfig(
+        id: 'custom:kc-openai',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Keychain OpenAI',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://kc-openai.example/v1'),
+        model: 'deepseek-4.1f',
+        secretRef: 'custom:kc-openai',
+        confirmBeforeTranslate: false,
+      );
+
+      final settings = ValueNotifier(
+        ImageTranslateSettings(
+          longPressDiscovered: true,
+          customSources: [cfg],
+          sourceOrder: const ['custom:kc-openai', 'google'],
+        ),
+      );
+      addTearDown(settings.dispose);
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelState.dispose);
+
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'slow-kc-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 3,
+            groupFn: (ser) => ser == 1 ? const [1] : const [2, 3],
+            resolveFn: (ser, {cancel}) async => TranslateImageRef(
+              ser: ser,
+              imageKey: 'eh:slowkc000$ser',
+              loadBytes: () async => ser == 2 ? png2 : png3,
+            ),
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async {
+          settings.value = fn(settings.value);
+        },
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: slowSecrets,
+          httpClient: httpClient,
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller.dispose);
+
+      // Verify OpenAiCompatibleProvider is genuinely instantiated by registry.
+      expect(
+        ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: slowSecrets,
+          httpClient: httpClient,
+          isWindowsOverride: false,
+        ).findById('custom:kc-openai', settings.value),
+        isA<OpenAiCompatibleProvider>(),
+      );
+
+      controller.onVisibleGroupChanged(const [2, 3], jump: false);
+      await controller.setEnabled(true);
+
+      // Wait until page 2 enters slow Keychain read.
+      await firstKeychainReadEntered.future;
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      // While page 2 is still blocked in Keychain (HTTP post not yet issued),
+      // page 3 MUST NOT have started detection or HTTP!
+      expect(detectedSers, equals([2]));
+      expect(postStartedOrder, isEmpty);
+
+      // Release Keychain -> page 2 invokes dio.postUri -> page 3 immediately detects
+      // and invokes its own dio.postUri in parallel while page 2 HTTP is still pending!
+      releaseFirstKeychainRead.complete();
+      await page2PostStarted.future.timeout(const Duration(seconds: 3));
+      await page3PostStarted.future.timeout(const Duration(seconds: 3));
+
+      expect(detectedSers, equals([2, 3]));
+      expect(postStartedOrder, equals([2, 3]));
+
+      releaseAllPosts.complete();
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while ((controller.page(2).value.phase != PageTranslatePhase.ready ||
+              controller.page(3).value.phase != PageTranslatePhase.ready) &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(controller.page(2).value.phase, PageTranslatePhase.ready);
+      expect(controller.page(3).value.phase, PageTranslatePhase.ready);
+    });
+
+    test('5a. ImageTranslateService.updateSettings saves before mutating settings.value and never broadcasts dirty state on save failure', () async {
+      final tempDir = await Directory.systemTemp.createTemp('svc_rollback');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final failingStore = _ToggleFailSettingsStore();
+      final svc = ImageTranslateService(
+        settingsStore: failingStore,
+        secretStore: InMemorySecretStore(),
+        repository: InMemoryLayerRepository(),
+        patchStore: PatchStore('${tempDir.path}/patches'),
+        modelAssets: ModelAssetsManager(
+          modelsDir: '${tempDir.path}/models',
+          specs: const [],
+          allowUnverifiedForTest: true,
+        ),
+        nativeBridge: _StubNativeBridge(),
+        deviceCondition: _StubProbe(),
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: InMemorySecretStore(),
+          isWindowsOverride: false,
+        ),
+        scheduler: TranslateScheduler(
+          lanes: TranslateLanePool(),
+          repository: InMemoryLayerRepository(),
+          patchStore: PatchStore('${tempDir.path}/patches2'),
+          detector: _RecordingDetector(onDetect: (_) async => const []),
+          ocr: _FixedOcr(),
+          layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+        ),
+      );
+      var listenerNotifications = 0;
+      svc.settings.addListener(() => listenerNotifications++);
+      failingStore.failNextSave = true;
+      await expectLater(
+        svc.reorderSources(const ['google', 'system']),
+        throwsA(isA<StateError>()),
+      );
+      expect(svc.settings.value.sourceOrder, equals(['system', 'google']));
+      expect(listenerNotifications, 0);
+    });
+
+    testWidgets(
+      '5b. Settings reorder ignores stale out-of-order listSources and rolls back on save failure',
+      (tester) async {
+        PlatformCapabilities.debugHostPlatformOverride = TargetPlatform.iOS;
+        addTearDown(() {
+          PlatformCapabilities.debugHostPlatformOverride = null;
+        });
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(412, 1200);
+        addTearDown(tester.view.reset);
+
+        final staleListCompleter = Completer<void>();
+        final racingHost = _RacingReorderHost(
+          staleListCompleter: staleListCompleter,
+        );
+        addTearDown(racingHost.dispose);
+
+        await tester.pumpWidget(
+          _wrapApp(ImageTranslateSettingPage(hostOverride: racingHost)),
+        );
+        await tester.pumpAndSettle();
+
+        // Trigger a slow background reload (e.g. from unrelated setting change) that will resolve late.
+        racingHost.holdNextListSources = true;
+        await racingHost.updateSettings(
+          (old) => old.copyWith(showButton: false),
+        );
+        await tester.pump();
+
+        // Before slow listSources completes, drag 'system' below 'google' via SliverReorderableList.
+        final reorderable = tester.widget<SliverReorderableList>(
+          find.byKey(const ValueKey<String>('img-tr-sources-reorderable')),
+        );
+        reorderable.onReorderItem!(0, 1);
+        await tester.pumpAndSettle();
+
+        // Now release the earlier stale listSources (which captured ['system', 'google']).
+        staleListCompleter.complete();
+        await tester.pumpAndSettle();
+
+        // UI must keep ['google', 'system'] ('默认' on google), NOT revert to stale ['system', 'google']!
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('img-tr-source-google')),
+            matching: find.text('默认'),
+          ),
+          findsOneWidget,
+        );
+
+        // Now fail the next reorderSources -> UI rolls back to last committed ['google', 'system'].
+        racingHost.failNextReorder = true;
+        final reorderable2 = tester.widget<SliverReorderableList>(
+          find.byKey(const ValueKey<String>('img-tr-sources-reorderable')),
+        );
+        reorderable2.onReorderItem!(0, 1);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('img-tr-source-google')),
+            matching: find.text('默认'),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    test('6. updateCustomSource repairs empty secretRef "" and testSource safely skips empty secretRef', () async {
+      final tempDir = await Directory.systemTemp.createTemp('empty_secret');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final secrets = _RecordingSecretStore();
+      final store = _MapSettingsStore();
+      await store.save(
+        ImageTranslateSettings(
+          customSources: [
+            TranslateSourceConfig(
+              id: 'custom:empty-ref',
+              kind: TranslateSourceKind.openAiCompatible,
+              displayName: 'EmptyRef API',
+              builtin: false,
+              cost: TranslateCostTier.paid,
+              endpoint: Uri.parse('https://empty-ref.example/v1'),
+              model: 'gpt-4o-mini',
+              secretRef: '',
+            ),
+          ],
+          sourceOrder: const ['custom:empty-ref', 'system', 'google'],
+        ),
+      );
+
+      final service = ImageTranslateService(
+        settingsStore: store,
+        secretStore: secrets,
+        repository: InMemoryLayerRepository(),
+        patchStore: PatchStore('${tempDir.path}/patches'),
+        modelAssets: ModelAssetsManager(
+          modelsDir: '${tempDir.path}/models',
+          specs: const [],
+          allowUnverifiedForTest: true,
+        ),
+        nativeBridge: _StubNativeBridge(),
+        deviceCondition: _StubProbe(),
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: secrets,
+          isWindowsOverride: false,
+        ),
+        scheduler: TranslateScheduler(
+          lanes: TranslateLanePool(),
+          repository: InMemoryLayerRepository(),
+          patchStore: PatchStore('${tempDir.path}/patches2'),
+          detector: _RecordingDetector(onDetect: (_) async => const []),
+          ocr: _FixedOcr(),
+          layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+        ),
+      );
+      await service.initialize();
+
+      // testSource with blank apiKey and secretRef=="" must NOT call secretStore.read("").
+      await service.testSource(
+        TranslateSourceDraft(
+          kind: TranslateSourceKind.openAiCompatible,
+          displayName: 'EmptyRef API',
+          endpoint: Uri.parse('https://empty-ref.example/v1'),
+          model: 'gpt-4o-mini',
+        ),
+        apiKey: '',
+        existingSourceId: 'custom:empty-ref',
+      );
+      expect(secrets.readKeys, isNot(contains('')));
+
+      // updateCustomSource with new apiKey replaces "" with 'custom:<id>' and writes secret.
+      final updated = await service.updateCustomSource(
+        'custom:empty-ref',
+        TranslateSourceDraft(
+          kind: TranslateSourceKind.openAiCompatible,
+          displayName: 'EmptyRef API Fixed',
+          endpoint: Uri.parse('https://empty-ref.example/v1'),
+          model: 'gpt-4o-mini',
+        ),
+        apiKey: 'sk-repaired',
+      );
+      expect(updated.secretRef, 'custom:custom:empty-ref');
+      expect(await secrets.read(updated.secretRef!), 'sk-repaired');
+    });
+
+    test('7. Disabling after translation transitions active source status to cached (and to notYet after cache clear)', () async {
+      final tempDir = await Directory.systemTemp.createTemp('disable_cached');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final png = _samplePagePng();
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+      final settings = ValueNotifier(
+        const ImageTranslateSettings(
+          longPressDiscovered: true,
+          sourceOrder: ['google', 'system'],
+        ),
+      );
+      addTearDown(settings.dispose);
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelState.dispose);
+
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(
+          onDetect: (_) async => const [
+            DetectedBox(
+              Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+              DetectedClass.bubble,
+              0.92,
+            ),
+            DetectedBox(
+              Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+              DetectedClass.textBubble,
+              0.95,
+            ),
+          ],
+        ),
+        ocr: _FixedOcr('ありがとう'),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'disable-cached-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 1,
+            groupFn: (_) => const [1],
+            resolveFn: (ser, {cancel}) async => TranslateImageRef(
+              ser: ser,
+              imageKey: 'eh:discached1',
+              loadBytes: () async => png,
+            ),
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async {
+          settings.value = fn(settings.value);
+        },
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: InMemorySecretStore(),
+          googleProvider: GoogleProvider(
+            translateFn: (text, {required from, required to}) async => '谢谢',
+          ),
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.setEnabled(true);
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (controller.page(1).value.phase != PageTranslatePhase.ready &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(
+        controller.snapshot.value.sources
+            .singleWhere((s) => s.config.id == 'google')
+            .pageStatus,
+        SourcePageStatus.showing,
+      );
+
+      // Turn OFF translation -> status must refresh to `cached` (so menu shows "当前默认 · 本页已翻过").
+      await controller.setEnabled(false);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(
+        controller.snapshot.value.sources
+            .singleWhere((s) => s.config.id == 'google')
+            .pageStatus,
+        SourcePageStatus.cached,
+      );
+
+      // Clear cache & trigger refresh -> status drops back to `notYet` (no false cached indicator).
+      await repo.deleteAll();
+      settings.value = settings.value.copyWith(showButton: false);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(
+        controller.snapshot.value.sources
+            .singleWhere((s) => s.config.id == 'google')
+            .pageStatus,
+        SourcePageStatus.notYet,
+      );
+    });
+  });
 }
 
 class _GatedParallelProvider extends GoogleProvider {
@@ -1375,9 +2581,127 @@ class _GatedParallelProvider extends GoogleProvider {
     TranslatePageRequest req, {
     CancelToken? cancel,
   }) async* {
+    req.onRequestDispatched?.call();
     await onTranslateEnter(req.ser);
     for (final seg in req.segments) {
       yield TranslateChunk(seg.bubbleId, '并行译:${req.ser}:${seg.text}');
     }
+  }
+}
+
+class _SlowSecretStore implements SecretStore {
+  _SlowSecretStore(this._values, {required this.onFirstRead});
+
+  final Map<String, String> _values;
+  final Future<void> Function() onFirstRead;
+  var _firstDone = false;
+
+  @override
+  Future<String?> read(String key) async {
+    if (!_firstDone) {
+      _firstDone = true;
+      await onFirstRead();
+    }
+    return _values[key];
+  }
+
+  @override
+  Future<void> write(String key, String value) async {
+    _values[key] = value;
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    _values.remove(key);
+  }
+}
+
+class _RecordingSecretStore implements SecretStore {
+  final Map<String, String> _values = {};
+  final List<String> readKeys = [];
+
+  @override
+  Future<String?> read(String key) async {
+    readKeys.add(key);
+    return _values[key];
+  }
+
+  @override
+  Future<void> write(String key, String value) async {
+    _values[key] = value;
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    _values.remove(key);
+  }
+}
+
+class _DynamicOcr implements MangaOcrEngine {
+  _DynamicOcr(this._textFor);
+
+  final String Function(OcrCrop crop) _textFor;
+
+  @override
+  String get id => 'dynamic-ocr';
+
+  @override
+  bool get loaded => true;
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  Future<void> unload() async {}
+
+  @override
+  Stream<OcrLine> recognize(List<OcrCrop> crops, {CancelToken? cancel}) async* {
+    for (final crop in crops) {
+      yield OcrLine(crop.bubbleId, _textFor(crop), 0.95, decoderSteps: 4);
+    }
+  }
+}
+
+class _ToggleFailSettingsStore implements SettingsStore {
+  ImageTranslateSettings _value = const ImageTranslateSettings();
+  bool failNextSave = false;
+
+  @override
+  Future<ImageTranslateSettings> load() async => _value;
+
+  @override
+  Future<void> save(ImageTranslateSettings settings) async {
+    if (failNextSave) {
+      failNextSave = false;
+      throw StateError('disk-full');
+    }
+    _value = settings;
+  }
+}
+
+class _RacingReorderHost extends FakeImageTranslateHost {
+  _RacingReorderHost({required this.staleListCompleter});
+
+  final Completer<void> staleListCompleter;
+  bool holdNextListSources = false;
+  bool failNextReorder = false;
+
+  @override
+  Future<List<SourceMenuEntry>> listSources() async {
+    final snapshot = await super.listSources();
+    if (holdNextListSources) {
+      holdNextListSources = false;
+      await staleListCompleter.future;
+    }
+    return snapshot;
+  }
+
+  @override
+  Future<void> reorderSources(List<String> ids) async {
+    if (failNextReorder) {
+      failNextReorder = false;
+      throw StateError('persist-failed');
+    }
+    await super.reorderSources(ids);
   }
 }

@@ -55,6 +55,7 @@ class ImageTranslateService implements ImageTranslateHost {
 
   final ValueNotifier<ImageTranslateSettings> _settings;
   final Map<String, SimpleCancelToken> _activePrewarms = {};
+  Future<void> _settingsMutationQueue = Future<void>.value();
   SimpleCancelToken? _activeModelDownloadCancel;
   int _customIdSeq = 1;
 
@@ -82,10 +83,14 @@ class ImageTranslateService implements ImageTranslateHost {
   @override
   Future<void> updateSettings(
     ImageTranslateSettings Function(ImageTranslateSettings) update,
-  ) async {
-    final next = update(_settings.value);
-    _settings.value = next;
-    await settingsStore.save(next);
+  ) {
+    final run = _settingsMutationQueue.then((_) async {
+      final next = update(_settings.value);
+      await settingsStore.save(next);
+      _settings.value = next;
+    });
+    _settingsMutationQueue = run.catchError((Object _, StackTrace _) {});
+    return run;
   }
 
   @override
@@ -294,7 +299,9 @@ class ImageTranslateService implements ImageTranslateHost {
     var secretRef = existing.secretRef;
     final trimmedKey = apiKey?.trim();
     if (trimmedKey != null && trimmedKey.isNotEmpty) {
-      secretRef ??= 'custom:$id';
+      if (secretRef == null || secretRef.isEmpty) {
+        secretRef = 'custom:$id';
+      }
       await secretStore.write(secretRef, trimmedKey);
     }
 

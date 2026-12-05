@@ -135,6 +135,7 @@ class GoogleProvider implements TranslateProvider {
     if (req.segments.length > 1) {
       final joined = req.segments.map((s) => s.text).join(_batchDelimiter);
       try {
+        req.onRequestDispatched?.call();
         final raw = await _translateFn(
           joined,
           from: fromCode,
@@ -185,6 +186,7 @@ class GoogleProvider implements TranslateProvider {
         throw const TranslateCancelled();
       }
       try {
+        req.onRequestDispatched?.call();
         final text = await _translateFn(
           segment.text,
           from: fromCode,

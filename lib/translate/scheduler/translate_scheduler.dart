@@ -505,6 +505,7 @@ class TranslateScheduler {
             ],
             context: context,
             requestTimeoutSeconds: requestTimeoutSeconds,
+            onRequestDispatched: notifyDispatched,
           );
 
           final existingTexts =
@@ -530,12 +531,13 @@ class TranslateScheduler {
             provider.translatePage(req, cancel: cancel),
           );
           try {
-            // Synchronously enter the provider's async* body so its request is
-            // initiated before releasing `onRequestDispatched` for the next
-            // page in a double-page spread.
-            var hasNextFuture = iterator.moveNext();
-            notifyDispatched();
-            while (await hasNextFuture) {
+            // Real providers invoke `req.onRequestDispatched` right after
+            // async setup (e.g. secret lookup) and right before issuing their
+            // outbound HTTP/native call. Fall back to notifying on the first
+            // emitted chunk (and in `finally`) for custom/fake providers that
+            // do not call `req.onRequestDispatched`.
+            while (await iterator.moveNext()) {
+              notifyDispatched();
               if (cancel?.isCancelled == true) {
                 throw const TranslateCancelled();
               }
@@ -544,7 +546,6 @@ class TranslateScheduler {
               if (src != null &&
                   src.trim().isNotEmpty &&
                   chunk.text.trim().isEmpty) {
-                hasNextFuture = iterator.moveNext();
                 continue;
               }
               translatedTexts[chunk.bubbleId] = chunk.text;
@@ -552,7 +553,6 @@ class TranslateScheduler {
               received++;
               final progress = 0.60 + (received / targetBubbles.length) * 0.25;
               onChunk?.call(chunk.bubbleId, chunk.text, progress);
-              hasNextFuture = iterator.moveNext();
             }
           } finally {
             await iterator.cancel();

@@ -205,6 +205,14 @@ List<Widget> buildCupertinoTranslateMenuChildren({
             formatTranslateSourceTier(context, entry),
             formatSourcePageStatus(context, entry: entry, snapshot: snap),
           ].where((s) => s.isNotEmpty).join(' · '),
+          style: entry.config.cost == TranslateCostTier.paid
+              ? TextStyle(
+                  color: const CupertinoDynamicColor.withBrightness(
+                    color: Color(0xFFC2780A),
+                    darkColor: Color(0xFFFFC168),
+                  ).resolveFrom(context),
+                )
+              : null,
         ),
         onPressed: () => unawaited(_selectSource(bridge, entry.config.id)),
         child: Text(resolveTranslateSourceDisplayName(context, entry.config)),

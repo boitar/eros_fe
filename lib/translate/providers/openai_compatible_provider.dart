@@ -118,6 +118,7 @@ class OpenAiCompatibleProvider implements TranslateProvider {
     final timeouts = resolveTimeouts(req.requestTimeoutSeconds);
     final dioCancel = dio.CancelToken();
     try {
+      req.onRequestDispatched?.call();
       final response = await _http.postUri<Object?>(
         url,
         data: <String, Object?>{

@@ -86,31 +86,47 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
 
   bool _editingSources = false;
   List<SourceMenuEntry> _sources = const <SourceMenuEntry>[];
-  int _reorderSeq = 0;
+  List<SourceMenuEntry> _lastCommittedSources = const <SourceMenuEntry>[];
+  ImageTranslateHost? _boundHost;
+  int _loadSeq = 0;
+  Future<void> _mutationQueue = Future<void>.value();
   TranslateAvailability? _systemPack;
   CacheUsage _cacheUsage = const CacheUsage(0, 0);
   SimpleCancelToken? _modelDownloadCancel;
 
+  void _bindHost(ImageTranslateHost? nextHost) {
+    if (identical(_boundHost, nextHost)) {
+      return;
+    }
+    _boundHost?.settings.removeListener(_onHostSettingsChanged);
+    _boundHost = nextHost;
+    _boundHost?.settings.addListener(_onHostSettingsChanged);
+  }
+
   @override
   void initState() {
     super.initState();
-    _host?.settings.addListener(_onHostSettingsChanged);
+    _bindHost(_host);
     unawaited(_reloadAsyncData());
   }
 
   @override
   void didUpdateWidget(ImageTranslateSettingPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.hostOverride != widget.hostOverride) {
-      oldWidget.hostOverride?.settings.removeListener(_onHostSettingsChanged);
-      _host?.settings.addListener(_onHostSettingsChanged);
+    final nextHost = _host;
+    if (!identical(_boundHost, nextHost)) {
+      _bindHost(nextHost);
+      _loadSeq++;
+      _sources = const <SourceMenuEntry>[];
+      _lastCommittedSources = const <SourceMenuEntry>[];
       unawaited(_reloadAsyncData());
     }
   }
 
   @override
   void dispose() {
-    _host?.settings.removeListener(_onHostSettingsChanged);
+    _boundHost?.settings.removeListener(_onHostSettingsChanged);
+    _boundHost = null;
     super.dispose();
   }
 
@@ -119,21 +135,27 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
   }
 
   Future<void> _reloadAsyncData() async {
-    final host = _host;
-    if (host == null) {
+    final targetHost = _host;
+    _bindHost(targetHost);
+    if (targetHost == null) {
       return;
     }
-    final targetLang = host.settings.value.targetLang;
+    final seq = ++_loadSeq;
+    final targetLang = targetHost.settings.value.targetLang;
     final results = await Future.wait<Object?>(<Future<Object?>>[
-      host.listSources(),
-      host.languagePack('ja', targetLang),
-      host.cacheUsage(),
+      targetHost.listSources(),
+      targetHost.languagePack('ja', targetLang),
+      targetHost.cacheUsage(),
     ]);
-    if (!mounted) {
+    if (!mounted || seq != _loadSeq || !identical(_boundHost, targetHost)) {
       return;
     }
+    final loadedSources = List<SourceMenuEntry>.of(
+      results[0] as List<SourceMenuEntry>,
+    );
     setState(() {
-      _sources = results[0] as List<SourceMenuEntry>;
+      _sources = loadedSources;
+      _lastCommittedSources = loadedSources;
       _systemPack = results[1] as TranslateAvailability;
       _cacheUsage = results[2] as CacheUsage;
     });
@@ -153,8 +175,9 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
       _reorderSource(index, index + delta);
 
   Future<void> _reorderSource(int oldIndex, int newIndex) async {
-    final host = _host;
-    if (host == null ||
+    final targetHost = _host;
+    _bindHost(targetHost);
+    if (targetHost == null ||
         oldIndex < 0 ||
         oldIndex >= _sources.length ||
         newIndex < 0 ||
@@ -162,38 +185,60 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
         oldIndex == newIndex) {
       return;
     }
-    final previous = List<SourceMenuEntry>.of(_sources);
     final next = List<SourceMenuEntry>.of(_sources);
     final moved = next.removeAt(oldIndex);
     next.insert(newIndex, moved);
     final ids = next.map((e) => e.config.id).toList(growable: false);
+    final seq = ++_loadSeq;
     setState(() {
       _sources = next;
     });
     unawaited(HapticFeedback.selectionClick());
-    final seq = ++_reorderSeq;
-    try {
-      await host.reorderSources(ids);
-      if (mounted && seq == _reorderSeq) {
-        await _reloadAsyncData();
+
+    final op = _mutationQueue.then((_) async {
+      try {
+        await targetHost.reorderSources(ids);
+        if (!mounted || !identical(_boundHost, targetHost)) {
+          return;
+        }
+        _lastCommittedSources = List<SourceMenuEntry>.of(next);
+        if (seq == _loadSeq) {
+          await _reloadAsyncData();
+        }
+      } catch (error, stack) {
+        logger.w('Reorder sources failed: $error', stackTrace: stack);
+        if (mounted && seq == _loadSeq && identical(_boundHost, targetHost)) {
+          // Bump `_loadSeq` so any earlier in-flight reload cannot overwrite
+          // the rolled-back state after this point.
+          _loadSeq++;
+          setState(() {
+            _sources = List<SourceMenuEntry>.of(_lastCommittedSources);
+          });
+        }
       }
-    } catch (error, stack) {
-      logger.w('Reorder sources failed: $error', stackTrace: stack);
-      if (mounted && seq == _reorderSeq) {
-        setState(() {
-          _sources = previous;
-        });
-      }
-    }
+    });
+    _mutationQueue = op.catchError((Object _, StackTrace _) {});
+    await op;
   }
 
   Future<void> _removeSource(TranslateSourceConfig config) async {
-    final host = _host;
-    if (host == null || config.builtin) {
+    final targetHost = _host;
+    _bindHost(targetHost);
+    if (targetHost == null || config.builtin) {
       return;
     }
-    await host.removeCustomSource(config.id);
-    await _reloadAsyncData();
+    final seq = ++_loadSeq;
+    final op = _mutationQueue.then((_) async {
+      await targetHost.removeCustomSource(config.id);
+      if (!mounted || !identical(_boundHost, targetHost)) {
+        return;
+      }
+      if (seq == _loadSeq) {
+        await _reloadAsyncData();
+      }
+    });
+    _mutationQueue = op.catchError((Object _, StackTrace _) {});
+    await op;
   }
 
   bool _canCancelModelDownload(ImageTranslateHost host) {

@@ -372,7 +372,9 @@ class _NoticeCard extends StatelessWidget {
         :final sourceId,
         :final estimateCnyPerPage,
         :final suggestedFreeSourceId,
-        :final isSwitch,
+        :final action,
+        :final ser,
+        :final bubbleId,
       ):
         final srcEntry = bridge.snapshot.sources
             .where((s) => s.config.id == sourceId)
@@ -380,6 +382,10 @@ class _NoticeCard extends StatelessWidget {
         final srcName = srcEntry != null
             ? resolveTranslateSourceDisplayName(context, srcEntry.config)
             : defaultSourceDisplayName(context, sourceId);
+        final fallbackSer = bridge.snapshot.currentSers.isNotEmpty
+            ? bridge.snapshot.currentSers.first
+            : 1;
+        final targetSer = ser ?? fallbackSer;
         message = estimateCnyPerPage != null && estimateCnyPerPage > 0
             ? l10n.img_tr_notice_confirm_paid_enable(
                 srcName,
@@ -389,15 +395,35 @@ class _NoticeCard extends StatelessWidget {
         actionLabel = l10n.img_tr_notice_continue_translate;
         onAction = () {
           bridge.controller.dismissNotice(notice.id);
-          unawaited(
-            isSwitch
-                ? bridge.controller.switchSource(sourceId, confirmed: true)
-                : bridge.controller.setEnabled(
-                    true,
+          switch (action) {
+            case PaidConfirmAction.enable:
+              unawaited(
+                bridge.controller.setEnabled(
+                  true,
+                  sourceId: sourceId,
+                  confirmed: true,
+                ),
+              );
+            case PaidConfirmAction.switchSource:
+              unawaited(
+                bridge.controller.switchSource(sourceId, confirmed: true),
+              );
+            case PaidConfirmAction.retranslatePage:
+              unawaited(
+                bridge.controller.retranslatePage(targetSer, confirmed: true),
+              );
+            case PaidConfirmAction.retranslateBubble:
+              if (bubbleId != null) {
+                unawaited(
+                  bridge.controller.retranslateBubble(
+                    targetSer,
+                    bubbleId,
                     sourceId: sourceId,
                     confirmed: true,
                   ),
-          );
+                );
+              }
+          }
         };
         if (suggestedFreeSourceId != null) {
           final freeEntry = bridge.snapshot.sources
@@ -409,14 +435,41 @@ class _NoticeCard extends StatelessWidget {
           secondaryActionLabel = l10n.img_tr_notice_use_free_source(freeName);
           onSecondaryAction = () {
             bridge.controller.dismissNotice(notice.id);
-            unawaited(
-              isSwitch
-                  ? bridge.controller.switchSource(suggestedFreeSourceId)
-                  : bridge.controller.setEnabled(
+            switch (action) {
+              case PaidConfirmAction.enable:
+                unawaited(
+                  bridge.controller.setEnabled(
+                    true,
+                    sourceId: suggestedFreeSourceId,
+                  ),
+                );
+              case PaidConfirmAction.switchSource:
+                unawaited(
+                  bridge.controller.switchSource(suggestedFreeSourceId),
+                );
+              case PaidConfirmAction.retranslatePage:
+                unawaited(() async {
+                  if (!bridge.snapshot.enabled) {
+                    await bridge.controller.setEnabled(
                       true,
                       sourceId: suggestedFreeSourceId,
+                    );
+                  } else {
+                    await bridge.controller.switchSource(suggestedFreeSourceId);
+                  }
+                  await bridge.controller.retranslatePage(targetSer);
+                }());
+              case PaidConfirmAction.retranslateBubble:
+                if (bubbleId != null) {
+                  unawaited(
+                    bridge.controller.retranslateBubble(
+                      targetSer,
+                      bubbleId,
+                      sourceId: suggestedFreeSourceId,
                     ),
-            );
+                  );
+                }
+            }
           };
         }
       case FirstUseLongPressHint():
