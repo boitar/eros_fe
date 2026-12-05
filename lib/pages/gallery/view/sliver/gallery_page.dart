@@ -13,6 +13,7 @@ import 'package:eros_fe/debug/offline_glass.dart';
 import 'package:eros_fe/index.dart';
 import 'package:eros_fe/network/api.dart';
 import 'package:eros_fe/pages/gallery/comm.dart';
+import 'package:eros_fe/pages/gallery/controller/all_thumbnails_controller.dart';
 import 'package:eros_fe/pages/gallery/controller/gallery_page_controller.dart';
 import 'package:eros_fe/pages/gallery/controller/gallery_page_state.dart';
 import 'package:eros_fe/pages/gallery/view/const.dart';
@@ -144,7 +145,19 @@ class _GalleryPageState extends State<GalleryPage> {
         enableControlFinishLoad: false,
         onLoad: () async {
           if (pageState.images.isNotEmpty) {
-            Get.toNamed(EHRoutes.galleryAllThumbnails, id: detailNavigatorId);
+            final ehSetting = Get.find<EhSettingService>();
+            final continueAfterSer =
+                ehSetting.horizontalThumbnails ||
+                        ehSetting.hideGalleryThumbnails
+                    ? 0
+                    : pageState.lastShownThumbnailSer;
+            Get.toNamed(
+              EHRoutes.galleryAllThumbnails,
+              id: detailNavigatorId,
+              arguments: continueAfterSer > 0
+                  ? AllThumbnailsRouteArgs(continueAfterSer: continueAfterSer)
+                  : null,
+            );
           }
         },
         footer: BezierBounceFooter(
@@ -1030,6 +1043,7 @@ class ThumbTile extends StatelessWidget {
     final pageState = controller.gState;
 
     if (horizontal) {
+      pageState.lastShownThumbnailSer = 0;
       return MultiSliver(
         children: [
           GestureDetector(
@@ -1076,6 +1090,8 @@ class ThumbTile extends StatelessWidget {
               final rows = math.max(2, (9 / columns).ceil());
               final images = pageState.firstPageImage;
               final shown = math.min(images.length, columns * rows);
+              pageState.lastShownThumbnailSer =
+                  shown > 0 ? images[shown - 1].ser : 0;
               final cell = (width - gap * (columns - 1)) / columns;
               return Padding(
                 padding: const EdgeInsets.fromLTRB(inset, 0, inset, 28),
