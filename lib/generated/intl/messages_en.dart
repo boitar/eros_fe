@@ -189,106 +189,115 @@ class MessageLookup extends MessageLookupByLibrary {
 
   static String m81(current, total) => "Version history (${current}/${total})";
 
-  static String m82(cost) =>
+  static String m82(source, tier) => "Default: ${source} · ${tier}";
+
+  static String m83(cost) =>
       "Retranslate the whole gallery with a paid API? Estimated cost: ${cost}";
 
-  static String m83(from, to) => "Language pack needed (${from} → ${to})";
+  static String m84(source, cost) =>
+      "Translate with paid source \"${source}\" (~${cost}/page)?";
 
-  static String m84(size) =>
+  static String m85(source) => "Translate with paid source \"${source}\"?";
+
+  static String m86(from, to) => "Language pack needed (${from} → ${to})";
+
+  static String m87(size) =>
       "Download recognition models (${size}) to translate";
 
-  static String m85(reason) => "Recognition failed: ${reason}";
+  static String m88(reason) => "Recognition failed: ${reason}";
 
-  static String m86(source, reason) => "${source} failed: ${reason}";
+  static String m89(source, reason) => "${source} failed: ${reason}";
 
-  static String m87(source) => "Switch to ${source}";
+  static String m90(source) => "Switch to ${source}";
 
-  static String m88(source, reason) => "${source} failed: ${reason}";
+  static String m91(source, reason) => "${source} failed: ${reason}";
 
-  static String m89(percent) => "On · ${percent}%";
+  static String m92(source) => "Use ${source}";
 
-  static String m90(galleries, size) => "${galleries} galleries · ${size}";
+  static String m93(percent) => "On · ${percent}%";
 
-  static String m91(count) => "${count} pages";
+  static String m94(galleries, size) => "${galleries} galleries · ${size}";
 
-  static String m92(reason) => "Failed: ${reason}";
+  static String m95(count) => "${count} pages";
 
-  static String m93(text) => "Success: ${text}";
+  static String m96(reason) => "Failed: ${reason}";
 
-  static String m94(seconds) => "${seconds}s";
+  static String m97(text) => "Success: ${text}";
 
-  static String m95(count) => "Added ${count}";
+  static String m98(seconds) => "${seconds}s";
 
-  static String m96(gid, reused) =>
+  static String m99(count) => "Added ${count}";
+
+  static String m100(gid, reused) =>
       "Updated to #${gid} locally (${reused} pages reused)";
 
-  static String m97(count) => "${count} to download";
+  static String m101(count) => "${count} to download";
 
-  static String m98(count) => "~${count} revised";
+  static String m102(count) => "~${count} revised";
 
-  static String m99(count) => "Reused ${count}";
+  static String m103(count) => "Reused ${count}";
 
-  static String m100(reused, fetch) =>
+  static String m104(reused, fetch) =>
       "Incremental update started (reused ${reused}, fetching ${fetch})";
 
-  static String m101(count) => "${count} pages total";
+  static String m105(count) => "${count} pages total";
 
-  static String m102(count) => "${count} galleries finished downloading";
+  static String m106(count) => "${count} galleries finished downloading";
 
-  static String m103(title) => "${title} finished downloading";
+  static String m107(title) => "${title} finished downloading";
 
-  static String m104(count) => "Downloading ${count} galleries";
+  static String m108(count) => "Downloading ${count} galleries";
 
-  static String m105(completed, total) => "${completed}/${total} pages";
+  static String m109(completed, total) => "${completed}/${total} pages";
 
-  static String m106(modelName) => "Model ${modelName}";
+  static String m110(modelName) => "Model ${modelName}";
 
-  static String m107(count) => "${count} pages";
+  static String m111(count) => "${count} pages";
 
-  static String m108(seconds) => "${seconds} s";
+  static String m112(seconds) => "${seconds} s";
 
-  static String m109(page, total) => "Page ${page} of ${total}";
+  static String m113(page, total) => "Page ${page} of ${total}";
 
-  static String m110(cost) => "Reset for ${cost} GP";
+  static String m114(cost) => "Reset for ${cost} GP";
 
-  static String m111(rating) => "${rating} ⭐";
+  static String m115(rating) => "${rating} ⭐";
 
-  static String m112(keyword) => "Search \"${keyword}\" as keyword";
+  static String m116(keyword) => "Search \"${keyword}\" as keyword";
 
-  static String m113(query) => "No galleries found for ${query}";
+  static String m117(query) => "No galleries found for ${query}";
 
-  static String m114(ok, total) => "${ok}/${total} reachable";
+  static String m118(ok, total) => "${ok}/${total} reachable";
 
-  static String m115(name) => "Active: ${name}";
+  static String m119(name) => "Active: ${name}";
 
-  static String m116(time) => "· Synced ${time}";
+  static String m120(time) => "· Synced ${time}";
 
-  static String m117(tag) => "Add ${tag}";
+  static String m121(tag) => "Add ${tag}";
 
-  static String m118(count) => "${count} pages";
+  static String m122(count) => "${count} pages";
 
-  static String m119(avg, count) => "Avg ${avg} · ${count} ratings";
+  static String m123(avg, count) => "Avg ${avg} · ${count} ratings";
 
-  static String m120(text) => "Search “${text}”";
+  static String m124(text) => "Search “${text}”";
 
-  static String m121(count) => "${count} added · separate with commas";
+  static String m125(count) => "${count} added · separate with commas";
 
-  static String m122(count, per) => "${count} pages · ${per} per page";
+  static String m126(count, per) => "${count} pages · ${per} per page";
 
-  static String m123(count) => "Torrents · ${count}";
+  static String m127(count) => "Torrents · ${count}";
 
-  static String m124(tagNamespace) =>
+  static String m128(tagNamespace) =>
       "${Intl.select(tagNamespace, {'reclass': 'reclass', 'language': 'language', 'parody': 'parody', 'character': 'character', 'group': 'group', 'artist': 'artist', 'male': 'male', 'female': 'female', 'mixed': 'mixed', 'cosplayer': 'cosplayer', 'other': 'other', 'temp': 'temp'})}";
 
-  static String m125(version) => "Update available: ${version}";
+  static String m129(version) => "Update available: ${version}";
 
-  static String m126(version) => "Ignored ${version}";
+  static String m130(version) => "Ignored ${version}";
 
-  static String m127(date) => "Published ${date}";
+  static String m131(date) => "Published ${date}";
 
-  static String m128(date) => "${date} · View release notes";
+  static String m132(date) => "${date} · View release notes";
 
-  static String m129(version) => "Update to ${version}";
+  static String m133(version) => "Update to ${version}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -1341,9 +1350,21 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_action_switch_source": MessageLookupByLibrary.simpleMessage(
       "Switch source",
     ),
+    "img_tr_api_confirm_paid": MessageLookupByLibrary.simpleMessage(
+      "Confirm before translating",
+    ),
+    "img_tr_api_confirm_paid_desc": MessageLookupByLibrary.simpleMessage(
+      "When on, prompts once per gallery before translating with this paid source. When off, starts translating immediately.",
+    ),
+    "img_tr_api_edit_title": MessageLookupByLibrary.simpleMessage(
+      "Edit Translate API",
+    ),
     "img_tr_api_endpoint": MessageLookupByLibrary.simpleMessage("Endpoint URL"),
     "img_tr_api_estimate_per_page": m78,
     "img_tr_api_key": MessageLookupByLibrary.simpleMessage("API Key"),
+    "img_tr_api_key_keep_hint": MessageLookupByLibrary.simpleMessage(
+      "Leave blank to keep existing",
+    ),
     "img_tr_api_kind_custom": MessageLookupByLibrary.simpleMessage("Custom"),
     "img_tr_api_kind_deepl": MessageLookupByLibrary.simpleMessage("DeepL"),
     "img_tr_api_kind_openai": MessageLookupByLibrary.simpleMessage(
@@ -1399,6 +1420,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Offline · Free",
     ),
     "img_tr_cost_paid": MessageLookupByLibrary.simpleMessage("Paid API"),
+    "img_tr_menu_default_source_subtitle": m82,
     "img_tr_menu_disable_gallery": MessageLookupByLibrary.simpleMessage(
       "Turn off translation for this gallery",
     ),
@@ -1414,21 +1436,27 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_notice_cloud_ocr": MessageLookupByLibrary.simpleMessage(
       "On-device recognition is slow. Switch to Cloud Recognition in settings?",
     ),
-    "img_tr_notice_confirm_paid": m82,
+    "img_tr_notice_confirm_paid": m83,
+    "img_tr_notice_confirm_paid_enable": m84,
+    "img_tr_notice_confirm_paid_enable_unknown": m85,
     "img_tr_notice_confirm_paid_unknown": MessageLookupByLibrary.simpleMessage(
       "Retranslate the whole gallery with a paid API?",
     ),
+    "img_tr_notice_continue_translate": MessageLookupByLibrary.simpleMessage(
+      "Continue",
+    ),
     "img_tr_notice_download": MessageLookupByLibrary.simpleMessage("Download"),
-    "img_tr_notice_lang_pack": m83,
-    "img_tr_notice_model_required": m84,
-    "img_tr_notice_recog_failed": m85,
+    "img_tr_notice_lang_pack": m86,
+    "img_tr_notice_model_required": m87,
+    "img_tr_notice_recog_failed": m88,
     "img_tr_notice_retry": MessageLookupByLibrary.simpleMessage("Retry"),
-    "img_tr_notice_source_failed": m86,
-    "img_tr_notice_switch_action": m87,
-    "img_tr_notice_switch_reason": m88,
+    "img_tr_notice_source_failed": m89,
+    "img_tr_notice_switch_action": m90,
+    "img_tr_notice_switch_reason": m91,
     "img_tr_notice_switch_source": MessageLookupByLibrary.simpleMessage(
       "Source unavailable or rate-limited",
     ),
+    "img_tr_notice_use_free_source": m92,
     "img_tr_off": MessageLookupByLibrary.simpleMessage("Off"),
     "img_tr_pack_downloading": MessageLookupByLibrary.simpleMessage(
       "Downloading language pack…",
@@ -1464,7 +1492,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "img_tr_semantic_off": MessageLookupByLibrary.simpleMessage("Off"),
     "img_tr_semantic_on": MessageLookupByLibrary.simpleMessage("On"),
-    "img_tr_semantic_on_progress": m89,
+    "img_tr_semantic_on_progress": m93,
     "img_tr_service_unavailable": MessageLookupByLibrary.simpleMessage(
       "Image translation service is not initialized yet.",
     ),
@@ -1483,7 +1511,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_set_cache_retention": MessageLookupByLibrary.simpleMessage(
       "Keep cache for",
     ),
-    "img_tr_set_cache_summary": m90,
+    "img_tr_set_cache_summary": m94,
     "img_tr_set_default_badge": MessageLookupByLibrary.simpleMessage("Default"),
     "img_tr_set_fallback_on_timeout": MessageLookupByLibrary.simpleMessage(
       "Auto-switch fallback on timeout",
@@ -1593,7 +1621,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_set_prefetch_header": MessageLookupByLibrary.simpleMessage(
       "Pre-translation",
     ),
-    "img_tr_set_prefetch_pages": m91,
+    "img_tr_set_prefetch_pages": m95,
     "img_tr_set_preview_hold": MessageLookupByLibrary.simpleMessage(
       "Hold to peek original",
     ),
@@ -1631,7 +1659,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "When off, the Translate button is hidden and recognition models will not download.",
     ),
     "img_tr_set_sources_footer": MessageLookupByLibrary.simpleMessage(
-      "The first source is the default. Built-in sources cannot be deleted. Long-press Translate while reading to switch anytime.",
+      "Drag to reorder. The first source is the default (built-in sources cannot be deleted). Long-press Translate while reading to switch anytime.",
     ),
     "img_tr_set_sources_header": MessageLookupByLibrary.simpleMessage(
       "Translation Sources",
@@ -1645,15 +1673,15 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_set_test_translate": MessageLookupByLibrary.simpleMessage(
       "Test Translation",
     ),
-    "img_tr_set_test_translate_fail": m92,
-    "img_tr_set_test_translate_ok": m93,
+    "img_tr_set_test_translate_fail": m96,
+    "img_tr_set_test_translate_ok": m97,
     "img_tr_set_timeout": MessageLookupByLibrary.simpleMessage(
       "Request timeout",
     ),
     "img_tr_set_timeout_footer": MessageLookupByLibrary.simpleMessage(
       "Increase the timeout or choose Unlimited for slower high-quality APIs. When auto-switch on timeout is off, timeouts only prompt to retry without leaving your chosen source.",
     ),
-    "img_tr_set_timeout_seconds": m94,
+    "img_tr_set_timeout_seconds": m98,
     "img_tr_set_timeout_unlimited": MessageLookupByLibrary.simpleMessage(
       "Unlimited (wait forever)",
     ),
@@ -1668,6 +1696,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "img_tr_status_cached": MessageLookupByLibrary.simpleMessage(
       "Cached for this page · instant switch",
+    ),
+    "img_tr_status_current_default": MessageLookupByLibrary.simpleMessage(
+      "Current default",
     ),
     "img_tr_status_failed_retry": MessageLookupByLibrary.simpleMessage(
       "Failed on this page · tap to retry",
@@ -1686,7 +1717,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "import_export": MessageLookupByLibrary.simpleMessage("Import and export"),
     "incremental_update_added": MessageLookupByLibrary.simpleMessage("Added"),
-    "incremental_update_added_pages": m95,
+    "incremental_update_added_pages": m99,
     "incremental_update_all_reused": MessageLookupByLibrary.simpleMessage(
       "All pages reused locally",
     ),
@@ -1702,7 +1733,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_comparing": MessageLookupByLibrary.simpleMessage(
       "Comparing newer pages…",
     ),
-    "incremental_update_completed_locally": m96,
+    "incremental_update_completed_locally": m100,
     "incremental_update_entry": MessageLookupByLibrary.simpleMessage(
       "Incremental update downloaded gallery",
     ),
@@ -1721,13 +1752,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_mode_new_saf_desc": MessageLookupByLibrary.simpleMessage(
       "Downloads the newer version as a new task while keeping the old version.",
     ),
-    "incremental_update_need_download": m97,
+    "incremental_update_need_download": m101,
     "incremental_update_old_version": MessageLookupByLibrary.simpleMessage(
       "Old Version",
     ),
-    "incremental_update_replaced_approx": m98,
+    "incremental_update_replaced_approx": m102,
     "incremental_update_reused": MessageLookupByLibrary.simpleMessage("Reused"),
-    "incremental_update_reused_pages": m99,
+    "incremental_update_reused_pages": m103,
     "incremental_update_saf_inplace_unsupported":
         MessageLookupByLibrary.simpleMessage(
           "SAF storage does not support local reuse or in-place upgrade; all pages will be downloaded as a new task.",
@@ -1744,7 +1775,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_start_saf_full": MessageLookupByLibrary.simpleMessage(
       "Download Full New Version",
     ),
-    "incremental_update_started": m100,
+    "incremental_update_started": m104,
     "incremental_update_subtitle": MessageLookupByLibrary.simpleMessage(
       "Reuse unchanged local pages",
     ),
@@ -1757,7 +1788,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_to_latest": MessageLookupByLibrary.simpleMessage(
       "Update to Latest",
     ),
-    "incremental_update_total_pages": m101,
+    "incremental_update_total_pages": m105,
     "incremental_update_view_newer": MessageLookupByLibrary.simpleMessage(
       "View Newer Details",
     ),
@@ -1768,19 +1799,19 @@ class MessageLookup extends MessageLookupByLibrary {
     "ios_bg_download": MessageLookupByLibrary.simpleMessage(
       "Background download",
     ),
-    "ios_bg_download_complete_multi": m102,
-    "ios_bg_download_complete_single": m103,
+    "ios_bg_download_complete_multi": m106,
+    "ios_bg_download_complete_single": m107,
     "ios_bg_download_complete_title": MessageLookupByLibrary.simpleMessage(
       "Download complete",
     ),
-    "ios_bg_download_multi_title": m104,
+    "ios_bg_download_multi_title": m108,
     "ios_bg_download_notify": MessageLookupByLibrary.simpleMessage(
       "Completion notification",
     ),
     "ios_bg_download_notify_subtitle": MessageLookupByLibrary.simpleMessage(
       "Send a local notification when background downloads finish",
     ),
-    "ios_bg_download_progress_pages": m105,
+    "ios_bg_download_progress_pages": m109,
     "ios_bg_download_subtitle": MessageLookupByLibrary.simpleMessage(
       "Keep gallery downloads running in the background without interrupting music playback",
     ),
@@ -1843,7 +1874,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "login_web": MessageLookupByLibrary.simpleMessage("Sign in on the Web"),
     "max_history": MessageLookupByLibrary.simpleMessage("Maximum History"),
     "min": MessageLookupByLibrary.simpleMessage("min"),
-    "model": m106,
+    "model": m110,
     "more_actions": MessageLookupByLibrary.simpleMessage("More"),
     "more_thumbnails": MessageLookupByLibrary.simpleMessage("More Thumbnails"),
     "multi_download": MessageLookupByLibrary.simpleMessage("Multi download"),
@@ -1900,7 +1931,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "p_Rate": MessageLookupByLibrary.simpleMessage("Rate"),
     "p_Similar": MessageLookupByLibrary.simpleMessage("Similar"),
     "p_Torrent": MessageLookupByLibrary.simpleMessage("Torrent"),
-    "page_count": m107,
+    "page_count": m111,
     "page_range": MessageLookupByLibrary.simpleMessage("Page range"),
     "page_range_error": MessageLookupByLibrary.simpleMessage(
       "Page range error",
@@ -1958,10 +1989,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "reader_fill_portrait": MessageLookupByLibrary.simpleMessage(
       "Fill screen in portrait",
     ),
-    "reader_interval_seconds": m108,
+    "reader_interval_seconds": m112,
     "reader_next_page": MessageLookupByLibrary.simpleMessage("Next page"),
     "reader_page_layout": MessageLookupByLibrary.simpleMessage("Page Layout"),
-    "reader_page_of": m109,
+    "reader_page_of": m113,
     "reader_previous_page": MessageLookupByLibrary.simpleMessage(
       "Previous page",
     ),
@@ -2000,7 +2031,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "reset_image_limits_ellipsis": MessageLookupByLibrary.simpleMessage(
       "Reset Limits…",
     ),
-    "reset_image_limits_for": m110,
+    "reset_image_limits_for": m114,
     "reset_in_browser": MessageLookupByLibrary.simpleMessage(
       "Reset in Browser",
     ),
@@ -2049,7 +2080,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "s_and": MessageLookupByLibrary.simpleMessage("and"),
     "s_pages": MessageLookupByLibrary.simpleMessage("pages"),
-    "s_stars": m111,
+    "s_stars": m115,
     "save": MessageLookupByLibrary.simpleMessage("Save"),
     "save_current_image": MessageLookupByLibrary.simpleMessage(
       "Save current image",
@@ -2069,12 +2100,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "search": MessageLookupByLibrary.simpleMessage("Search"),
     "searchTexts": MessageLookupByLibrary.simpleMessage("Search texts"),
     "search_by_image": MessageLookupByLibrary.simpleMessage("Search by image"),
-    "search_fallback_keyword_action": m112,
+    "search_fallback_keyword_action": m116,
     "search_fallback_keyword_hint": MessageLookupByLibrary.simpleMessage(
       "Replaces the search query and runs a new search",
     ),
     "search_history": MessageLookupByLibrary.simpleMessage("Search history"),
-    "search_tag_empty_subtitle": m113,
+    "search_tag_empty_subtitle": m117,
     "search_tag_empty_title": MessageLookupByLibrary.simpleMessage(
       "No matching tag results",
     ),
@@ -2148,10 +2179,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_diag_section": MessageLookupByLibrary.simpleMessage(
       "Connectivity Diagnostics",
     ),
-    "sni_diag_summary_ok": m114,
+    "sni_diag_summary_ok": m118,
     "sni_diag_tap_to_test": MessageLookupByLibrary.simpleMessage("Tap to test"),
     "sni_doh_auto": MessageLookupByLibrary.simpleMessage("Automatic"),
-    "sni_doh_auto_selected": m115,
+    "sni_doh_auto_selected": m119,
     "sni_doh_polluted": MessageLookupByLibrary.simpleMessage("Polluted"),
     "sni_doh_section": MessageLookupByLibrary.simpleMessage("DoH Servers"),
     "sni_doh_speed_test": MessageLookupByLibrary.simpleMessage("Test"),
@@ -2162,7 +2193,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_doh_sync_success": MessageLookupByLibrary.simpleMessage(
       "DoH server list updated",
     ),
-    "sni_doh_synced_at": m116,
+    "sni_doh_synced_at": m120,
     "sni_doh_syncing": MessageLookupByLibrary.simpleMessage("Syncing…"),
     "sni_doh_testing": MessageLookupByLibrary.simpleMessage("Testing…"),
     "sni_mode_compat": MessageLookupByLibrary.simpleMessage("Compatibility"),
@@ -2190,7 +2221,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_add_quick_search": MessageLookupByLibrary.simpleMessage(
       "Add to quick searches",
     ),
-    "sp_add_tag": m117,
+    "sp_add_tag": m121,
     "sp_all": MessageLookupByLibrary.simpleMessage("All"),
     "sp_all_favcats": MessageLookupByLibrary.simpleMessage("All favorites"),
     "sp_archive_original": MessageLookupByLibrary.simpleMessage(
@@ -2240,7 +2271,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_page_last": MessageLookupByLibrary.simpleMessage("Last"),
     "sp_page_next": MessageLookupByLibrary.simpleMessage("Next"),
     "sp_page_prev": MessageLookupByLibrary.simpleMessage("Prev"),
-    "sp_page_total": m118,
+    "sp_page_total": m122,
     "sp_pick_image": MessageLookupByLibrary.simpleMessage(
       "Tap to choose an image",
     ),
@@ -2248,12 +2279,12 @@ class MessageLookup extends MessageLookupByLibrary {
       "Quick searches",
     ),
     "sp_rate_submit": MessageLookupByLibrary.simpleMessage("Submit rating"),
-    "sp_rating_summary": m119,
+    "sp_rating_summary": m123,
     "sp_recent_searches": MessageLookupByLibrary.simpleMessage("Recent"),
     "sp_refresh": MessageLookupByLibrary.simpleMessage("Refresh"),
     "sp_reset": MessageLookupByLibrary.simpleMessage("Reset"),
     "sp_retry": MessageLookupByLibrary.simpleMessage("Retry"),
-    "sp_search_for": m120,
+    "sp_search_for": m124,
     "sp_search_placeholder": MessageLookupByLibrary.simpleMessage(
       "Search titles, tags or paste a link",
     ),
@@ -2270,14 +2301,14 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_similar_scan": MessageLookupByLibrary.simpleMessage("Similarity scan"),
     "sp_start_search": MessageLookupByLibrary.simpleMessage("Search"),
     "sp_suggestions": MessageLookupByLibrary.simpleMessage("Suggestions"),
-    "sp_tags_added": m121,
+    "sp_tags_added": m125,
     "sp_tags_example": MessageLookupByLibrary.simpleMessage(
       "e.g. female:glasses, full color",
     ),
     "sp_thumbs_jump": MessageLookupByLibrary.simpleMessage(
       "Go to preview page",
     ),
-    "sp_thumbs_per_page": m122,
+    "sp_thumbs_per_page": m126,
     "sp_torrent_completed": MessageLookupByLibrary.simpleMessage("Done"),
     "sp_torrent_download": MessageLookupByLibrary.simpleMessage(
       "Download torrent",
@@ -2288,7 +2319,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_torrent_magnet": MessageLookupByLibrary.simpleMessage("Share magnet"),
     "sp_torrent_peers": MessageLookupByLibrary.simpleMessage("Peers"),
     "sp_torrent_seeds": MessageLookupByLibrary.simpleMessage("Seeds"),
-    "sp_torrent_title": m123,
+    "sp_torrent_title": m127,
     "sp_translate": MessageLookupByLibrary.simpleMessage("Translate"),
     "split_follows_divider": MessageLookupByLibrary.simpleMessage(
       "Split, set by divider",
@@ -2322,7 +2353,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "tab_watched": MessageLookupByLibrary.simpleMessage("Watched"),
     "tabbar_setting": MessageLookupByLibrary.simpleMessage("Tabbar setting"),
     "tablet_layout": MessageLookupByLibrary.simpleMessage("Tablet layout"),
-    "tagNamespace": m124,
+    "tagNamespace": m128,
     "tag_add_to_mytag": MessageLookupByLibrary.simpleMessage("Add to Mytags"),
     "tag_dialog_Default_color": MessageLookupByLibrary.simpleMessage(
       "Default Color",
@@ -2594,7 +2625,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Unlock in Browser",
     ),
     "update_available_badge": MessageLookupByLibrary.simpleMessage("Update"),
-    "update_available_title": m125,
+    "update_available_title": m129,
     "update_banner_subtitle": MessageLookupByLibrary.simpleMessage(
       "Tap to view release notes · Swipe up to dismiss",
     ),
@@ -2622,7 +2653,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "update_ignored_subtitle": MessageLookupByLibrary.simpleMessage(
       "Muted · Tap to view or restore",
     ),
-    "update_ignored_version": m126,
+    "update_ignored_version": m130,
     "update_install": MessageLookupByLibrary.simpleMessage("Open installer"),
     "update_installer_opened": MessageLookupByLibrary.simpleMessage(
       "The system installer has been opened.",
@@ -2640,7 +2671,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "update_on_exit": MessageLookupByLibrary.simpleMessage(
       "The update will be applied when you quit the app.",
     ),
-    "update_published_on": m127,
+    "update_published_on": m131,
     "update_receive_nightly": MessageLookupByLibrary.simpleMessage(
       "Receive Nightly Updates",
     ),
@@ -2658,7 +2689,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "update_release_notes": MessageLookupByLibrary.simpleMessage(
       "Release Notes",
     ),
-    "update_released_subtitle": m128,
+    "update_released_subtitle": m132,
     "update_restart_later": MessageLookupByLibrary.simpleMessage(
       "Restart later",
     ),
@@ -2674,7 +2705,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "update_tap_to_retry": MessageLookupByLibrary.simpleMessage(
       "Could not reach GitHub · Tap to retry",
     ),
-    "update_to_version": m129,
+    "update_to_version": m133,
     "update_unignore_version": MessageLookupByLibrary.simpleMessage("Unignore"),
     "update_up_to_date": MessageLookupByLibrary.simpleMessage("Up to date"),
     "update_up_to_date_nightly_subtitle": MessageLookupByLibrary.simpleMessage(

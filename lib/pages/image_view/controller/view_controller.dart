@@ -540,6 +540,7 @@ class ViewExtController extends GetxController {
       idViewTopBar,
     ]);
     _setPageSliderValue(updateSlider: true);
+    notifyTranslateVisibleGroup(jump: false);
   }
 
   void setColumnPreference(ReaderColumnPreference preference) {
@@ -1888,10 +1889,12 @@ class ViewExtController extends GetxController {
       idIconBar,
       idViewTopBar,
     ]);
+    notifyTranslateVisibleGroup(jump: false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (isClosed || generation != _paginationGeneration) return;
       vState.currentItemIndex = itemIndex;
       changePage(vState.pageIndex, animate: false);
+      notifyTranslateVisibleGroup(jump: false);
     });
   }
 

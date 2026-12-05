@@ -1164,7 +1164,7 @@
   "img_tr_set_on_open_auto": "原文不是目標語言時自動翻譯",
   "img_tr_set_on_open_footer": "「自動翻譯」只在本機系統翻譯或免費來源下生效，自費 API 不會被自動呼叫。",
   "img_tr_set_sources_header": "翻譯來源",
-  "img_tr_set_sources_footer": "排在第一的是預設來源，內建來源不可刪除。閱讀時長按「譯」可隨時切換並按畫廊記住。",
+  "img_tr_set_sources_footer": "可直接拖曳調整順序，排在第一的是預設來源，內建來源不可刪除。閱讀時長按「譯」可隨時切換並按畫廊記住。",
   "img_tr_set_default_badge": "預設",
   "img_tr_set_add_api": "新增 API 來源…",
   "img_tr_set_on_error": "來源出錯時",
@@ -1256,5 +1256,15 @@
   "img_tr_set_free_text": "框外文字",
   "img_tr_set_free_text_off": "關閉",
   "img_tr_set_free_text_dialogue": "僅對話與旁白",
-  "img_tr_set_free_text_all": "全部（含擬聲詞）"
+  "img_tr_set_free_text_all": "全部（含擬聲詞）",
+  "img_tr_api_edit_title": "編輯翻譯 API",
+  "img_tr_api_key_keep_hint": "留空保持不變",
+  "img_tr_api_confirm_paid": "翻譯前確認提示",
+  "img_tr_api_confirm_paid_desc": "開啟後，每本畫廊首次使用該自費來源翻譯前會彈出提示；關閉後點擊翻譯將直接開始。",
+  "img_tr_status_current_default": "目前預設",
+  "img_tr_menu_default_source_subtitle": "預設：{source} · {tier}",
+  "img_tr_notice_confirm_paid_enable": "目前將使用自費翻譯來源「{source}」（約 {cost}/頁），是否開始翻譯？",
+  "img_tr_notice_confirm_paid_enable_unknown": "目前將使用自費翻譯來源「{source}」，是否開始翻譯？",
+  "img_tr_notice_continue_translate": "繼續翻譯",
+  "img_tr_notice_use_free_source": "改用 {source}"
 }

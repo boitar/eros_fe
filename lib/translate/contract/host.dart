@@ -26,12 +26,14 @@ class TranslateSourceDraft {
     required this.endpoint,
     this.model,
     this.priceCnyPer1kTokens,
+    this.confirmBeforeTranslate = true,
   });
   final TranslateSourceKind kind;
   final String displayName;
   final Uri endpoint;
   final String? model;
   final double? priceCnyPer1kTokens;
+  final bool confirmBeforeTranslate;
 }
 
 @immutable
@@ -83,10 +85,16 @@ abstract interface class ImageTranslateHost {
     TranslateSourceDraft draft, {
     required String apiKey,
   });
+  Future<TranslateSourceConfig> updateCustomSource(
+    String id,
+    TranslateSourceDraft draft, {
+    String? apiKey,
+  });
   Future<void> removeCustomSource(String id);
   Future<SourceTestResult> testSource(
     TranslateSourceDraft draft, {
     String? apiKey,
+    String? existingSourceId,
   });
 
   /// Local models are downloaded on demand.

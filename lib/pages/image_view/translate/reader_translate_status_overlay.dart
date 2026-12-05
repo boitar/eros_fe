@@ -45,19 +45,13 @@ class ReaderTranslateStatusOverlay extends StatelessWidget {
           ]),
           builder: (context, _) {
             final snap = bridge.snapshot;
-            final currentSer = snap.currentSers.isNotEmpty
-                ? snap.currentSers.first
-                : 1;
-            final pageState = bridge.controller.page(currentSer).value;
+            final pageState = _selectStatusPageState(bridge, snap);
 
             final showCapsule =
                 !barsVisible &&
                 snap.enabled &&
                 (snap.busy ||
-                    pageState.phase == PageTranslatePhase.detecting ||
-                    pageState.phase == PageTranslatePhase.recognizing ||
-                    pageState.phase == PageTranslatePhase.translating ||
-                    pageState.phase == PageTranslatePhase.rendering ||
+                    _isInProgressPhase(pageState.phase) ||
                     bridge.recentlyCompleted.value);
 
             final notice = snap.notice;
@@ -145,6 +139,32 @@ class ReaderTranslateStatusOverlay extends StatelessWidget {
     );
   }
 
+  static bool _isInProgressPhase(PageTranslatePhase phase) =>
+      phase == PageTranslatePhase.detecting ||
+      phase == PageTranslatePhase.recognizing ||
+      phase == PageTranslatePhase.translating ||
+      phase == PageTranslatePhase.rendering;
+
+  /// Picks the first in-progress page state in reading order (`snap.currentSers`)
+  /// so a spread never shows "ready" prematurely while the second page is still
+  /// translating; falls back to the primary page when all pages are settled.
+  static PageTranslateState _selectStatusPageState(
+    ReaderTranslateBridge bridge,
+    ReaderTranslateSnapshot snap,
+  ) {
+    final sers = snap.currentSers;
+    if (sers.isEmpty) {
+      return bridge.controller.page(1).value;
+    }
+    for (final ser in sers) {
+      final st = bridge.controller.page(ser).value;
+      if (_isInProgressPhase(st.phase)) {
+        return st;
+      }
+    }
+    return bridge.controller.page(sers.first).value;
+  }
+
   String _phaseText(
     BuildContext context, {
     required ReaderTranslateSnapshot snap,
@@ -224,12 +244,22 @@ class _NoticeCard extends StatelessWidget {
   final ReaderTranslateBridge bridge;
   final ReaderTranslateNotice notice;
 
+  static String _formatCnyPerPage(double estimateCny) {
+    final fixed = estimateCny.toStringAsFixed(3);
+    if (fixed.endsWith('0')) {
+      return estimateCny.toStringAsFixed(2);
+    }
+    return fixed;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = L10n.of(context);
     late final String message;
     late final String actionLabel;
     late final VoidCallback onAction;
+    String? secondaryActionLabel;
+    VoidCallback? onSecondaryAction;
 
     switch (notice) {
       case SuggestSwitchSource(
@@ -338,9 +368,89 @@ class _NoticeCard extends StatelessWidget {
           bridge.controller.dismissNotice(notice.id);
           unawaited(bridge.controller.retranslateGallery(confirmed: true));
         };
+      case ConfirmPaidTranslate(
+        :final sourceId,
+        :final estimateCnyPerPage,
+        :final suggestedFreeSourceId,
+        :final isSwitch,
+      ):
+        final srcEntry = bridge.snapshot.sources
+            .where((s) => s.config.id == sourceId)
+            .firstOrNull;
+        final srcName = srcEntry != null
+            ? resolveTranslateSourceDisplayName(context, srcEntry.config)
+            : defaultSourceDisplayName(context, sourceId);
+        message = estimateCnyPerPage != null && estimateCnyPerPage > 0
+            ? l10n.img_tr_notice_confirm_paid_enable(
+                srcName,
+                '¥${_formatCnyPerPage(estimateCnyPerPage)}',
+              )
+            : l10n.img_tr_notice_confirm_paid_enable_unknown(srcName);
+        actionLabel = l10n.img_tr_notice_continue_translate;
+        onAction = () {
+          bridge.controller.dismissNotice(notice.id);
+          unawaited(
+            isSwitch
+                ? bridge.controller.switchSource(sourceId, confirmed: true)
+                : bridge.controller.setEnabled(
+                    true,
+                    sourceId: sourceId,
+                    confirmed: true,
+                  ),
+          );
+        };
+        if (suggestedFreeSourceId != null) {
+          final freeEntry = bridge.snapshot.sources
+              .where((s) => s.config.id == suggestedFreeSourceId)
+              .firstOrNull;
+          final freeName = freeEntry != null
+              ? resolveTranslateSourceDisplayName(context, freeEntry.config)
+              : defaultSourceDisplayName(context, suggestedFreeSourceId);
+          secondaryActionLabel = l10n.img_tr_notice_use_free_source(freeName);
+          onSecondaryAction = () {
+            bridge.controller.dismissNotice(notice.id);
+            unawaited(
+              isSwitch
+                  ? bridge.controller.switchSource(suggestedFreeSourceId)
+                  : bridge.controller.setEnabled(
+                      true,
+                      sourceId: suggestedFreeSourceId,
+                    ),
+            );
+          };
+        }
       case FirstUseLongPressHint():
         return const SizedBox.shrink();
     }
+
+    final primaryButton = CupertinoButton(
+      key: ValueKey<String>('reader-translate-notice-primary-${notice.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      minimumSize: const Size(32, 32),
+      color: const Color(0xFF2F6FE0),
+      borderRadius: BorderRadius.circular(8),
+      onPressed: onAction,
+      child: Text(
+        actionLabel,
+        style: const TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+          color: CupertinoColors.white,
+        ),
+      ),
+    );
+
+    final closeButton = CupertinoButton(
+      key: ValueKey<String>('reader-translate-notice-close-${notice.id}'),
+      padding: const EdgeInsets.all(4),
+      minimumSize: const Size(28, 28),
+      onPressed: () => bridge.controller.dismissNotice(notice.id),
+      child: const Icon(
+        CupertinoIcons.xmark,
+        size: 15,
+        color: Color(0x99FFFFFF),
+      ),
+    );
 
     return DecoratedBox(
       key: ValueKey<String>('reader-translate-notice-${notice.id}'),
@@ -358,47 +468,78 @@ class _NoticeCard extends StatelessWidget {
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                message,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: CupertinoColors.white,
-                  decoration: TextDecoration.none,
-                ),
+        child: secondaryActionLabel != null && onSecondaryAction != null
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          message,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: CupertinoColors.white,
+                            decoration: TextDecoration.none,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      closeButton,
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.end,
+                    children: <Widget>[
+                      CupertinoButton(
+                        key: ValueKey<String>(
+                          'reader-translate-notice-secondary-${notice.id}',
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        minimumSize: const Size(32, 32),
+                        color: const Color(0x29FFFFFF),
+                        borderRadius: BorderRadius.circular(8),
+                        onPressed: onSecondaryAction,
+                        child: Text(
+                          secondaryActionLabel,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: CupertinoColors.white,
+                          ),
+                        ),
+                      ),
+                      primaryButton,
+                    ],
+                  ),
+                ],
+              )
+            : Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      message,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: CupertinoColors.white,
+                        decoration: TextDecoration.none,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  primaryButton,
+                  const SizedBox(width: 4),
+                  closeButton,
+                ],
               ),
-            ),
-            const SizedBox(width: 10),
-            CupertinoButton(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              minimumSize: const Size(32, 32),
-              color: const Color(0xFF2F6FE0),
-              borderRadius: BorderRadius.circular(8),
-              onPressed: onAction,
-              child: Text(
-                actionLabel,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: CupertinoColors.white,
-                ),
-              ),
-            ),
-            const SizedBox(width: 4),
-            CupertinoButton(
-              padding: const EdgeInsets.all(4),
-              minimumSize: const Size(28, 28),
-              onPressed: () => bridge.controller.dismissNotice(notice.id),
-              child: const Icon(
-                CupertinoIcons.xmark,
-                size: 15,
-                color: Color(0x99FFFFFF),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

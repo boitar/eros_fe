@@ -12,32 +12,66 @@ import 'package:sliver_tools/sliver_tools.dart';
 /// Form page to configure, test, and save a custom translation API source
 /// (OpenAI Compatible / DeepL / Custom).
 class AddTranslateApiPage extends StatefulWidget {
-  const AddTranslateApiPage({super.key, required this.host});
+  const AddTranslateApiPage({
+    super.key,
+    required this.host,
+    this.initialConfig,
+  });
 
   final ImageTranslateHost host;
+  final TranslateSourceConfig? initialConfig;
 
   @override
   State<AddTranslateApiPage> createState() => _AddTranslateApiPageState();
 }
 
 class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
-  TranslateSourceKind _kind = TranslateSourceKind.openAiCompatible;
-  final TextEditingController _nameController = TextEditingController();
-  final TextEditingController _endpointController = TextEditingController(
-    text: 'https://api.openai.com/v1',
-  );
+  late TranslateSourceKind _kind;
+  late final TextEditingController _nameController;
+  late final TextEditingController _endpointController;
   final TextEditingController _apiKeyController = TextEditingController();
-  final TextEditingController _modelController = TextEditingController(
-    text: 'gpt-4o-mini',
-  );
-  final TextEditingController _priceController = TextEditingController(
-    text: '0.01',
-  );
+  late final TextEditingController _modelController;
+  late final TextEditingController _priceController;
+  late bool _confirmBeforeTranslate;
 
   bool _testing = false;
   bool _saving = false;
   SourceTestResult? _testResult;
   String? _validationError;
+
+  bool get _isEditing => widget.initialConfig != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialConfig;
+    if (initial != null) {
+      _kind = switch (initial.kind) {
+        TranslateSourceKind.openAiCompatible ||
+        TranslateSourceKind.deepl ||
+        TranslateSourceKind.custom => initial.kind,
+        _ => TranslateSourceKind.custom,
+      };
+      _nameController = TextEditingController(text: initial.displayName);
+      _endpointController = TextEditingController(
+        text: initial.endpoint?.toString() ?? '',
+      );
+      _modelController = TextEditingController(text: initial.model ?? '');
+      _priceController = TextEditingController(
+        text: initial.priceCnyPer1kTokens?.toString() ?? '',
+      );
+      _confirmBeforeTranslate = initial.confirmBeforeTranslate;
+    } else {
+      _kind = TranslateSourceKind.openAiCompatible;
+      _nameController = TextEditingController();
+      _endpointController = TextEditingController(
+        text: 'https://api.openai.com/v1',
+      );
+      _modelController = TextEditingController(text: 'gpt-4o-mini');
+      _priceController = TextEditingController(text: '0.01');
+      _confirmBeforeTranslate = true;
+    }
+  }
 
   @override
   void dispose() {
@@ -106,6 +140,7 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
       endpoint: uri,
       model: model.isEmpty ? null : model,
       priceCnyPer1kTokens: _parsedPrice,
+      confirmBeforeTranslate: _confirmBeforeTranslate,
     );
   }
 
@@ -125,6 +160,7 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
       final res = await widget.host.testSource(
         draft,
         apiKey: _apiKeyController.text.trim(),
+        existingSourceId: widget.initialConfig?.id,
       );
       if (mounted) {
         setState(() => _testResult = res);
@@ -157,10 +193,17 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
     }
     setState(() => _saving = true);
     try {
-      await widget.host.addCustomSource(
-        draft,
-        apiKey: _apiKeyController.text.trim(),
-      );
+      final key = _apiKeyController.text.trim();
+      final initial = widget.initialConfig;
+      if (initial != null) {
+        await widget.host.updateCustomSource(
+          initial.id,
+          draft,
+          apiKey: key.isEmpty ? null : key,
+        );
+      } else {
+        await widget.host.addCustomSource(draft, apiKey: key);
+      }
       if (mounted) {
         Navigator.of(context).pop(true);
       }
@@ -182,7 +225,7 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
     final canSave = _canSave;
 
     return SettingScaffold(
-      title: l10n.img_tr_api_title,
+      title: _isEditing ? l10n.img_tr_api_edit_title : l10n.img_tr_api_title,
       actions: <NativeNavigationAction>[
         NativeNavigationAction(
           id: 'addTranslateApi.save',
@@ -271,7 +314,9 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
                       key: const ValueKey<String>('add-api-key-field'),
                       label: l10n.img_tr_api_key,
                       controller: _apiKeyController,
-                      placeholder: 'sk-…',
+                      placeholder: _isEditing
+                          ? l10n.img_tr_api_key_keep_hint
+                          : 'sk-…',
                       obscureText: true,
                     ),
                     if (_kind != TranslateSourceKind.deepl)
@@ -290,6 +335,18 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
                         decimal: true,
                       ),
                       onChanged: (_) => setState(() {}),
+                    ),
+                    EhCupertinoListTile(
+                      title: Text(l10n.img_tr_api_confirm_paid),
+                      subtitle: Text(l10n.img_tr_api_confirm_paid_desc),
+                      trailing: CupertinoSwitch(
+                        key: const ValueKey<String>(
+                          'add-api-confirm-paid-switch',
+                        ),
+                        value: _confirmBeforeTranslate,
+                        onChanged: (value) =>
+                            setState(() => _confirmBeforeTranslate = value),
+                      ),
                     ),
                   ],
                 ),

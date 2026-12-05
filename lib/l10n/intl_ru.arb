@@ -1164,7 +1164,7 @@
   "img_tr_set_on_open_auto": "Автоперевод других языков",
   "img_tr_set_on_open_footer": "Автоперевод использует только локальные или бесплатные источники, без платных API.",
   "img_tr_set_sources_header": "Источники перевода",
-  "img_tr_set_sources_footer": "Первый источник используется по умолчанию. Встроенные нельзя удалить.",
+  "img_tr_set_sources_footer": "Перетаскивайте для изменения порядка. Первый источник используется по умолчанию (встроенные нельзя удалить).",
   "img_tr_set_default_badge": "По умолч.",
   "img_tr_set_add_api": "Добавить API-источник…",
   "img_tr_set_on_error": "При ошибке источника",
@@ -1256,5 +1256,15 @@
   "img_tr_set_free_text": "Текст вне пузырей",
   "img_tr_set_free_text_off": "Выкл.",
   "img_tr_set_free_text_dialogue": "Только диалоги и закадр",
-  "img_tr_set_free_text_all": "Всё (вкл. звуки)"
+  "img_tr_set_free_text_all": "Всё (вкл. звуки)",
+  "img_tr_api_edit_title": "Редактировать API перевода",
+  "img_tr_api_key_keep_hint": "Оставьте пустым, чтобы сохранить текущий",
+  "img_tr_api_confirm_paid": "Подтверждать перед переводом",
+  "img_tr_api_confirm_paid_desc": "Если включено, перед первым переводом галереи этим платным источником появится запрос. Если выключено — перевод начнётся сразу.",
+  "img_tr_status_current_default": "По умолчанию",
+  "img_tr_menu_default_source_subtitle": "По умолчанию: {source} · {tier}",
+  "img_tr_notice_confirm_paid_enable": "Перевести через платный источник «{source}» (~{cost}/стр.)?",
+  "img_tr_notice_confirm_paid_enable_unknown": "Перевести через платный источник «{source}»?",
+  "img_tr_notice_continue_translate": "Продолжить",
+  "img_tr_notice_use_free_source": "Использовать {source}"
 }

@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
+import 'package:eros_fe/common/service/theme_service.dart';
 import 'package:eros_fe/component/setting/android_setting_group.dart';
 import 'package:eros_fe/component/setting/setting_scaffold.dart';
+import 'package:eros_fe/const/eh_palette.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/pages/setting/setting_items/selector_Item.dart';
 import 'package:eros_fe/route/routes.dart';
@@ -14,6 +16,9 @@ import 'package:eros_fe/utils/logger.dart';
 import 'package:eros_fe/widget/cupertino/list_tile.dart';
 import 'package:eros_fe/widget/cupertino/sliver_list_section.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' show Material, MaterialType;
+import 'package:flutter/services.dart' show HapticFeedback;
+import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:get/get.dart';
 import 'package:sliver_tools/sliver_tools.dart';
 
@@ -81,6 +86,7 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
 
   bool _editingSources = false;
   List<SourceMenuEntry> _sources = const <SourceMenuEntry>[];
+  int _reorderSeq = 0;
   TranslateAvailability? _systemPack;
   CacheUsage _cacheUsage = const CacheUsage(0, 0);
   SimpleCancelToken? _modelDownloadCancel;
@@ -143,20 +149,42 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
     await host.updateSettings(fn);
   }
 
-  Future<void> _moveSource(int index, int delta) async {
+  Future<void> _moveSource(int index, int delta) =>
+      _reorderSource(index, index + delta);
+
+  Future<void> _reorderSource(int oldIndex, int newIndex) async {
     final host = _host;
-    if (host == null) {
+    if (host == null ||
+        oldIndex < 0 ||
+        oldIndex >= _sources.length ||
+        newIndex < 0 ||
+        newIndex >= _sources.length ||
+        oldIndex == newIndex) {
       return;
     }
-    final nextIndex = index + delta;
-    if (nextIndex < 0 || nextIndex >= _sources.length) {
-      return;
+    final previous = List<SourceMenuEntry>.of(_sources);
+    final next = List<SourceMenuEntry>.of(_sources);
+    final moved = next.removeAt(oldIndex);
+    next.insert(newIndex, moved);
+    final ids = next.map((e) => e.config.id).toList(growable: false);
+    setState(() {
+      _sources = next;
+    });
+    unawaited(HapticFeedback.selectionClick());
+    final seq = ++_reorderSeq;
+    try {
+      await host.reorderSources(ids);
+      if (mounted && seq == _reorderSeq) {
+        await _reloadAsyncData();
+      }
+    } catch (error, stack) {
+      logger.w('Reorder sources failed: $error', stackTrace: stack);
+      if (mounted && seq == _reorderSeq) {
+        setState(() {
+          _sources = previous;
+        });
+      }
     }
-    final ids = _sources.map((e) => e.config.id).toList();
-    final item = ids.removeAt(index);
-    ids.insert(nextIndex, item);
-    await host.reorderSources(ids);
-    await _reloadAsyncData();
   }
 
   Future<void> _removeSource(TranslateSourceConfig config) async {
@@ -449,383 +477,338 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                   : defaultSourceDisplayName(context, defaultId);
               final fontLabels = _fontLabels(l10n);
 
-              return CustomScrollView(
-                slivers: <Widget>[
-                  SliverSafeArea(
-                    sliver: MultiSliver(
-                      children: <Widget>[
-                        const SliverSettingCategoryHero(
-                          route: EHRoutes.imageTranslateSetting,
-                        ),
-                        // 1. Master switch.
-                        _section(
-                          footer: l10n.img_tr_set_show_button_footer,
-                          children: <Widget>[
-                            _switchTile(
-                              key: const ValueKey<String>(
-                                'img-tr-show-button-switch',
-                              ),
-                              title: l10n.img_tr_set_show_button,
-                              value: settings.showButton,
-                              onChanged: (v) => unawaited(
-                                _update((old) => old.copyWith(showButton: v)),
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        // 2. On-device recognition models (required offline
-                        // pack, elevated right below master switch so status
-                        // and one-tap download are immediately visible).
-                        _buildModelsTopSection(
-                          context,
-                          host: host,
-                          modelState: modelState,
-                        ),
-
-                        // 3. Target language & open-gallery behavior.
-                        _section(
-                          footer: l10n.img_tr_set_on_open_footer,
-                          children: <Widget>[
-                            SelectorCupertinoListTile<String>(
-                              title: l10n.img_tr_set_target_lang,
-                              actionMap: const <String, String>{
-                                'zh-Hans': '简体中文',
-                                'zh-Hant': '繁體中文',
-                                'en': 'English',
-                              },
-                              initVal: settings.targetLang,
-                              onValueChanged: (v) => unawaited(
-                                _update((old) => old.copyWith(targetLang: v)),
-                              ),
-                            ),
-                            SelectorCupertinoListTile<OpenGalleryBehavior>(
-                              title: l10n.img_tr_set_on_open,
-                              actionMap: <OpenGalleryBehavior, String>{
-                                OpenGalleryBehavior.rememberPerGallery:
-                                    l10n.img_tr_set_on_open_remember,
-                                OpenGalleryBehavior.alwaysOriginal:
-                                    l10n.img_tr_set_on_open_original,
-                                OpenGalleryBehavior.autoWhenNotChinese:
-                                    l10n.img_tr_set_on_open_auto,
-                              },
-                              initVal: settings.onOpen,
-                              onValueChanged: (v) => unawaited(
-                                _update((old) => old.copyWith(onOpen: v)),
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        // 3. Sortable translation sources.
-                        _section(
-                          headerWidget: Row(
+              return SlidableAutoCloseBehavior(
+                child: CustomScrollView(
+                  slivers: <Widget>[
+                    SliverSafeArea(
+                      sliver: MultiSliver(
+                        children: <Widget>[
+                          const SliverSettingCategoryHero(
+                            route: EHRoutes.imageTranslateSetting,
+                          ),
+                          // 1. Master switch.
+                          _section(
+                            footer: l10n.img_tr_set_show_button_footer,
                             children: <Widget>[
-                              Text(l10n.img_tr_set_sources_header),
-                              const Spacer(),
-                              CupertinoButton(
+                              _switchTile(
                                 key: const ValueKey<String>(
-                                  'img-tr-edit-sources-btn',
+                                  'img-tr-show-button-switch',
                                 ),
-                                padding: EdgeInsets.zero,
-                                minimumSize: const Size(44, 24),
-                                onPressed: () => setState(
-                                  () => _editingSources = !_editingSources,
-                                ),
-                                child: Text(
-                                  _editingSources ? l10n.done : l10n.edit,
-                                  style: const TextStyle(fontSize: 13),
+                                title: l10n.img_tr_set_show_button,
+                                value: settings.showButton,
+                                onChanged: (v) => unawaited(
+                                  _update((old) => old.copyWith(showButton: v)),
                                 ),
                               ),
                             ],
                           ),
-                          footer: l10n.img_tr_set_sources_footer,
-                          children: <Widget>[
-                            for (var i = 0; i < _sources.length; i++)
-                              _buildSourceRow(
-                                context,
-                                entry: _sources[i],
-                                index: i,
-                                total: _sources.length,
-                                host: host,
-                                targetLang: settings.targetLang,
-                              ),
-                            EhCupertinoListTile(
-                              key: const ValueKey<String>('img-tr-add-api-row'),
-                              title: Text(
-                                l10n.img_tr_set_add_api,
-                                style: TextStyle(
-                                  color: CupertinoTheme.of(context)
-                                      .primaryColor,
-                                ),
-                              ),
-                              trailing: const CupertinoListTileChevron(),
-                              onTap: () async {
-                                final added = await Navigator.of(context)
-                                    .push<bool>(
-                                      CupertinoPageRoute<bool>(
-                                        builder: (_) =>
-                                            AddTranslateApiPage(host: host),
-                                      ),
-                                    );
-                                if (added == true) {
-                                  await _reloadAsyncData();
-                                }
-                              },
-                            ),
-                          ],
-                        ),
 
-                        // Source error & timeout policy.
-                        _section(
-                          footer: settings.requestTimeoutSeconds == 0
-                              ? l10n.img_tr_set_timeout_unlimited_footer
-                              : l10n.img_tr_set_timeout_footer,
-                          children: <Widget>[
-                            SelectorCupertinoListTile<SourceErrorPolicy>(
-                              title: l10n.img_tr_set_on_error,
-                              actionMap: <SourceErrorPolicy, String>{
-                                SourceErrorPolicy.askToSwitch:
-                                    l10n.img_tr_set_on_error_ask,
-                                SourceErrorPolicy.autoNextFree:
-                                    l10n.img_tr_set_on_error_free,
-                              },
-                              initVal: settings.onSourceError,
-                              onValueChanged: (v) => unawaited(
-                                _update(
-                                  (old) => old.copyWith(onSourceError: v),
+                          // 2. On-device recognition models (required offline
+                          // pack, elevated right below master switch so status
+                          // and one-tap download are immediately visible).
+                          _buildModelsTopSection(
+                            context,
+                            host: host,
+                            modelState: modelState,
+                          ),
+
+                          // 3. Target language & open-gallery behavior.
+                          _section(
+                            footer: l10n.img_tr_set_on_open_footer,
+                            children: <Widget>[
+                              SelectorCupertinoListTile<String>(
+                                title: l10n.img_tr_set_target_lang,
+                                actionMap: const <String, String>{
+                                  'zh-Hans': '简体中文',
+                                  'zh-Hant': '繁體中文',
+                                  'en': 'English',
+                                },
+                                initVal: settings.targetLang,
+                                onValueChanged: (v) => unawaited(
+                                  _update((old) => old.copyWith(targetLang: v)),
                                 ),
                               ),
-                            ),
-                            SelectorCupertinoListTile<int>(
-                              key: const ValueKey<String>(
-                                'img-tr-timeout-selector',
-                              ),
-                              title: l10n.img_tr_set_timeout,
-                              actionMap: <int, String>{
-                                for (final sec
-                                    in ImageTranslateSettings
-                                        .requestTimeoutOptions)
-                                  sec: sec == 0
-                                      ? l10n.img_tr_set_timeout_unlimited
-                                      : l10n.img_tr_set_timeout_seconds(sec),
-                                if (!ImageTranslateSettings
-                                    .requestTimeoutOptions
-                                    .contains(settings.requestTimeoutSeconds))
-                                  settings.requestTimeoutSeconds: l10n
-                                      .img_tr_set_timeout_seconds(
-                                        settings.requestTimeoutSeconds,
-                                      ),
-                              },
-                              initVal: settings.requestTimeoutSeconds,
-                              onValueChanged: (v) => unawaited(
-                                _update(
-                                  (old) =>
-                                      old.copyWith(requestTimeoutSeconds: v),
+                              SelectorCupertinoListTile<OpenGalleryBehavior>(
+                                title: l10n.img_tr_set_on_open,
+                                actionMap: <OpenGalleryBehavior, String>{
+                                  OpenGalleryBehavior.rememberPerGallery:
+                                      l10n.img_tr_set_on_open_remember,
+                                  OpenGalleryBehavior.alwaysOriginal:
+                                      l10n.img_tr_set_on_open_original,
+                                  OpenGalleryBehavior.autoWhenNotChinese:
+                                      l10n.img_tr_set_on_open_auto,
+                                },
+                                initVal: settings.onOpen,
+                                onValueChanged: (v) => unawaited(
+                                  _update((old) => old.copyWith(onOpen: v)),
                                 ),
                               ),
-                            ),
-                            if (settings.requestTimeoutSeconds > 0)
-                              _switchTile(
+                            ],
+                          ),
+
+                          // 3. Sortable translation sources (drag-to-reorder + swipe-to-delete).
+                          _buildSourcesSection(
+                            context,
+                            host: host,
+                            settings: settings,
+                          ),
+
+                          // Source error & timeout policy.
+                          _section(
+                            footer: settings.requestTimeoutSeconds == 0
+                                ? l10n.img_tr_set_timeout_unlimited_footer
+                                : l10n.img_tr_set_timeout_footer,
+                            children: <Widget>[
+                              SelectorCupertinoListTile<SourceErrorPolicy>(
+                                title: l10n.img_tr_set_on_error,
+                                actionMap: <SourceErrorPolicy, String>{
+                                  SourceErrorPolicy.askToSwitch:
+                                      l10n.img_tr_set_on_error_ask,
+                                  SourceErrorPolicy.autoNextFree:
+                                      l10n.img_tr_set_on_error_free,
+                                },
+                                initVal: settings.onSourceError,
+                                onValueChanged: (v) => unawaited(
+                                  _update(
+                                    (old) => old.copyWith(onSourceError: v),
+                                  ),
+                                ),
+                              ),
+                              SelectorCupertinoListTile<int>(
                                 key: const ValueKey<String>(
-                                  'img-tr-fallback-on-timeout-switch',
+                                  'img-tr-timeout-selector',
                                 ),
-                                title: l10n.img_tr_set_fallback_on_timeout,
-                                value: settings.fallbackOnTimeout,
+                                title: l10n.img_tr_set_timeout,
+                                actionMap: <int, String>{
+                                  for (final sec
+                                      in ImageTranslateSettings
+                                          .requestTimeoutOptions)
+                                    sec: sec == 0
+                                        ? l10n.img_tr_set_timeout_unlimited
+                                        : l10n.img_tr_set_timeout_seconds(sec),
+                                  if (!ImageTranslateSettings
+                                      .requestTimeoutOptions
+                                      .contains(settings.requestTimeoutSeconds))
+                                    settings.requestTimeoutSeconds: l10n
+                                        .img_tr_set_timeout_seconds(
+                                          settings.requestTimeoutSeconds,
+                                        ),
+                                },
+                                initVal: settings.requestTimeoutSeconds,
+                                onValueChanged: (v) => unawaited(
+                                  _update(
+                                    (old) =>
+                                        old.copyWith(requestTimeoutSeconds: v),
+                                  ),
+                                ),
+                              ),
+                              if (settings.requestTimeoutSeconds > 0)
+                                _switchTile(
+                                  key: const ValueKey<String>(
+                                    'img-tr-fallback-on-timeout-switch',
+                                  ),
+                                  title: l10n.img_tr_set_fallback_on_timeout,
+                                  value: settings.fallbackOnTimeout,
+                                  onChanged: (v) => unawaited(
+                                    _update(
+                                      (old) =>
+                                          old.copyWith(fallbackOnTimeout: v),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+
+                          // 5. Typesetting + live preview.
+                          _section(
+                            header: l10n.img_tr_set_typeset_header,
+                            children: <Widget>[
+                              Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: ImageTranslatePreviewCard(
+                                  host: host,
+                                  fontFamily: settings.fontFamily,
+                                  sourceId: defaultId,
+                                  sourceDisplayName: defaultName,
+                                  fontLabel:
+                                      fontLabels[settings.fontFamily] ??
+                                      l10n.img_tr_set_font_system,
+                                  fontSizePolicy: settings.fontSize,
+                                  horizontalPolicy: settings.horizontal,
+                                ),
+                              ),
+                              SelectorCupertinoListTile<String>(
+                                title: l10n.img_tr_set_font,
+                                actionMap: fontLabels,
+                                initVal: settings.fontFamily,
+                                onValueChanged: (v) => unawaited(
+                                  _update((old) => old.copyWith(fontFamily: v)),
+                                ),
+                              ),
+                              SelectorCupertinoListTile<FontSizePolicy>(
+                                title: l10n.img_tr_set_font_size,
+                                actionMap: <FontSizePolicy, String>{
+                                  FontSizePolicy.perBubble:
+                                      l10n.img_tr_set_font_size_bubble,
+                                  FontSizePolicy.unifyPage:
+                                      l10n.img_tr_set_font_size_page,
+                                },
+                                initVal: settings.fontSize,
+                                onValueChanged: (v) => unawaited(
+                                  _update((old) => old.copyWith(fontSize: v)),
+                                ),
+                              ),
+                              SelectorCupertinoListTile<FreeTextPolicy>(
+                                key: const ValueKey<String>(
+                                  'img-tr-free-text-row',
+                                ),
+                                title: l10n.img_tr_set_free_text,
+                                actionMap: <FreeTextPolicy, String>{
+                                  FreeTextPolicy.off:
+                                      l10n.img_tr_set_free_text_off,
+                                  FreeTextPolicy.dialogueOnly:
+                                      l10n.img_tr_set_free_text_dialogue,
+                                  FreeTextPolicy.all:
+                                      l10n.img_tr_set_free_text_all,
+                                },
+                                initVal: settings.freeText,
+                                onValueChanged: (v) => unawaited(
+                                  _update((old) => old.copyWith(freeText: v)),
+                                ),
+                              ),
+                              // v1 SFX policy locked to keepOriginal only.
+                              EhCupertinoListTile(
+                                key: const ValueKey<String>('img-tr-sfx-row'),
+                                title: Text(l10n.img_tr_set_sfx),
+                                additionalInfo: Text(l10n.img_tr_set_sfx_keep),
+                              ),
+                              SelectorCupertinoListTile<HorizontalTextPolicy>(
+                                title: l10n.img_tr_set_horizontal,
+                                actionMap: <HorizontalTextPolicy, String>{
+                                  HorizontalTextPolicy.followSource:
+                                      l10n.img_tr_set_horizontal_follow,
+                                  HorizontalTextPolicy.alwaysHorizontal:
+                                      l10n.img_tr_set_horizontal_h,
+                                  HorizontalTextPolicy.alwaysVertical:
+                                      l10n.img_tr_set_horizontal_v,
+                                },
+                                initVal: settings.horizontal,
+                                onValueChanged: (v) => unawaited(
+                                  _update((old) => old.copyWith(horizontal: v)),
+                                ),
+                              ),
+                            ],
+                          ),
+
+                          // 5. Pre-translation.
+                          _section(
+                            header: l10n.img_tr_set_prefetch_header,
+                            footer: l10n.img_tr_set_prefetch_footer,
+                            children: <Widget>[
+                              SelectorCupertinoListTile<PrefetchPolicy>(
+                                title: l10n.img_tr_set_prefetch_ahead,
+                                actionMap: <PrefetchPolicy, String>{
+                                  PrefetchPolicy.auto:
+                                      l10n.img_tr_set_prefetch_auto,
+                                  PrefetchPolicy.p1: l10n
+                                      .img_tr_set_prefetch_pages(1),
+                                  PrefetchPolicy.p2: l10n
+                                      .img_tr_set_prefetch_pages(2),
+                                  PrefetchPolicy.p3: l10n
+                                      .img_tr_set_prefetch_pages(3),
+                                  PrefetchPolicy.p5: l10n
+                                      .img_tr_set_prefetch_pages(5),
+                                },
+                                initVal: settings.prefetch,
+                                onValueChanged: (v) => unawaited(
+                                  _update((old) => old.copyWith(prefetch: v)),
+                                ),
+                              ),
+                              _switchTile(
+                                title: l10n.img_tr_set_wifi_only,
+                                value: settings.wifiOnly,
+                                onChanged: (v) => unawaited(
+                                  _update((old) => old.copyWith(wifiOnly: v)),
+                                ),
+                              ),
+                              _switchTile(
+                                title: l10n.img_tr_set_low_power,
+                                value: settings.pauseOnLowPower,
                                 onChanged: (v) => unawaited(
                                   _update(
-                                    (old) => old.copyWith(fallbackOnTimeout: v),
+                                    (old) => old.copyWith(pauseOnLowPower: v),
                                   ),
                                 ),
                               ),
-                          ],
-                        ),
+                            ],
+                          ),
 
-                        // 5. Typesetting + live preview.
-                        _section(
-                          header: l10n.img_tr_set_typeset_header,
-                          children: <Widget>[
-                            Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: ImageTranslatePreviewCard(
-                                host: host,
-                                fontFamily: settings.fontFamily,
-                                sourceId: defaultId,
-                                sourceDisplayName: defaultName,
-                                fontLabel:
-                                    fontLabels[settings.fontFamily] ??
-                                    l10n.img_tr_set_font_system,
-                                fontSizePolicy: settings.fontSize,
-                                horizontalPolicy: settings.horizontal,
-                              ),
-                            ),
-                            SelectorCupertinoListTile<String>(
-                              title: l10n.img_tr_set_font,
-                              actionMap: fontLabels,
-                              initVal: settings.fontFamily,
-                              onValueChanged: (v) => unawaited(
-                                _update((old) => old.copyWith(fontFamily: v)),
-                              ),
-                            ),
-                            SelectorCupertinoListTile<FontSizePolicy>(
-                              title: l10n.img_tr_set_font_size,
-                              actionMap: <FontSizePolicy, String>{
-                                FontSizePolicy.perBubble:
-                                    l10n.img_tr_set_font_size_bubble,
-                                FontSizePolicy.unifyPage:
-                                    l10n.img_tr_set_font_size_page,
-                              },
-                              initVal: settings.fontSize,
-                              onValueChanged: (v) => unawaited(
-                                _update((old) => old.copyWith(fontSize: v)),
-                              ),
-                            ),
-                            SelectorCupertinoListTile<FreeTextPolicy>(
-                              key: const ValueKey<String>(
-                                'img-tr-free-text-row',
-                              ),
-                              title: l10n.img_tr_set_free_text,
-                              actionMap: <FreeTextPolicy, String>{
-                                FreeTextPolicy.off:
-                                    l10n.img_tr_set_free_text_off,
-                                FreeTextPolicy.dialogueOnly:
-                                    l10n.img_tr_set_free_text_dialogue,
-                                FreeTextPolicy.all:
-                                    l10n.img_tr_set_free_text_all,
-                              },
-                              initVal: settings.freeText,
-                              onValueChanged: (v) => unawaited(
-                                _update((old) => old.copyWith(freeText: v)),
-                              ),
-                            ),
-                            // v1 SFX policy locked to keepOriginal only.
-                            EhCupertinoListTile(
-                              key: const ValueKey<String>('img-tr-sfx-row'),
-                              title: Text(l10n.img_tr_set_sfx),
-                              additionalInfo: Text(l10n.img_tr_set_sfx_keep),
-                            ),
-                            SelectorCupertinoListTile<HorizontalTextPolicy>(
-                              title: l10n.img_tr_set_horizontal,
-                              actionMap: <HorizontalTextPolicy, String>{
-                                HorizontalTextPolicy.followSource:
-                                    l10n.img_tr_set_horizontal_follow,
-                                HorizontalTextPolicy.alwaysHorizontal:
-                                    l10n.img_tr_set_horizontal_h,
-                                HorizontalTextPolicy.alwaysVertical:
-                                    l10n.img_tr_set_horizontal_v,
-                              },
-                              initVal: settings.horizontal,
-                              onValueChanged: (v) => unawaited(
-                                _update((old) => old.copyWith(horizontal: v)),
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        // 5. Pre-translation.
-                        _section(
-                          header: l10n.img_tr_set_prefetch_header,
-                          footer: l10n.img_tr_set_prefetch_footer,
-                          children: <Widget>[
-                            SelectorCupertinoListTile<PrefetchPolicy>(
-                              title: l10n.img_tr_set_prefetch_ahead,
-                              actionMap: <PrefetchPolicy, String>{
-                                PrefetchPolicy.auto:
-                                    l10n.img_tr_set_prefetch_auto,
-                                PrefetchPolicy.p1: l10n
-                                    .img_tr_set_prefetch_pages(1),
-                                PrefetchPolicy.p2: l10n
-                                    .img_tr_set_prefetch_pages(2),
-                                PrefetchPolicy.p3: l10n
-                                    .img_tr_set_prefetch_pages(3),
-                                PrefetchPolicy.p5: l10n
-                                    .img_tr_set_prefetch_pages(5),
-                              },
-                              initVal: settings.prefetch,
-                              onValueChanged: (v) => unawaited(
-                                _update((old) => old.copyWith(prefetch: v)),
-                              ),
-                            ),
-                            _switchTile(
-                              title: l10n.img_tr_set_wifi_only,
-                              value: settings.wifiOnly,
-                              onChanged: (v) => unawaited(
-                                _update((old) => old.copyWith(wifiOnly: v)),
-                              ),
-                            ),
-                            _switchTile(
-                              title: l10n.img_tr_set_low_power,
-                              value: settings.pauseOnLowPower,
-                              onChanged: (v) => unawaited(
-                                _update(
-                                  (old) => old.copyWith(pauseOnLowPower: v),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        // 7. Recognition mode & Storage.
-                        _section(
-                          header: l10n.img_tr_set_recog_header,
-                          footer: settings.recognition == RecognitionMode.cloud
-                              ? '${l10n.img_tr_set_recog_cloud_warning}\n${l10n.img_tr_set_privacy_footer}'
-                              : l10n.img_tr_set_privacy_footer,
-                          children: <Widget>[
-                            SelectorCupertinoListTile<RecognitionMode>(
-                              key: const ValueKey<String>(
-                                'img-tr-recognition-row',
-                              ),
-                              title: l10n.img_tr_set_recog_mode,
-                              actionMap: <RecognitionMode, String>{
-                                RecognitionMode.onDevice:
-                                    l10n.img_tr_set_recog_on_device,
-                                RecognitionMode.cloud:
-                                    l10n.img_tr_set_recog_cloud,
-                              },
-                              initVal: settings.recognition,
-                              onValueChanged: (v) => unawaited(
-                                _update((old) => old.copyWith(recognition: v)),
-                              ),
-                            ),
-                            if (settings.recognition == RecognitionMode.cloud)
-                              EhCupertinoListTile(
+                          // 7. Recognition mode & Storage.
+                          _section(
+                            header: l10n.img_tr_set_recog_header,
+                            footer:
+                                settings.recognition == RecognitionMode.cloud
+                                ? '${l10n.img_tr_set_recog_cloud_warning}\n${l10n.img_tr_set_privacy_footer}'
+                                : l10n.img_tr_set_privacy_footer,
+                            children: <Widget>[
+                              SelectorCupertinoListTile<RecognitionMode>(
                                 key: const ValueKey<String>(
-                                  'img-tr-cloud-upload-warning',
+                                  'img-tr-recognition-row',
                                 ),
-                                leading: const Icon(
-                                  CupertinoIcons.exclamationmark_triangle_fill,
-                                  color: CupertinoColors.systemOrange,
-                                  size: 20,
-                                ),
-                                title: Text(
-                                  l10n.img_tr_set_recog_cloud_warning,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    color: CupertinoColors.systemOrange,
+                                title: l10n.img_tr_set_recog_mode,
+                                actionMap: <RecognitionMode, String>{
+                                  RecognitionMode.onDevice:
+                                      l10n.img_tr_set_recog_on_device,
+                                  RecognitionMode.cloud:
+                                      l10n.img_tr_set_recog_cloud,
+                                },
+                                initVal: settings.recognition,
+                                onValueChanged: (v) => unawaited(
+                                  _update(
+                                    (old) => old.copyWith(recognition: v),
                                   ),
                                 ),
                               ),
-                            EhCupertinoListTile(
-                              key: const ValueKey<String>('img-tr-cache-row'),
-                              title: Text(l10n.img_tr_set_cache),
-                              additionalInfo: Text(
-                                l10n.img_tr_set_cache_summary(
-                                  _cacheUsage.galleries,
-                                  _formatBytes(_cacheUsage.bytes),
+                              if (settings.recognition == RecognitionMode.cloud)
+                                EhCupertinoListTile(
+                                  key: const ValueKey<String>(
+                                    'img-tr-cloud-upload-warning',
+                                  ),
+                                  leading: const Icon(
+                                    CupertinoIcons
+                                        .exclamationmark_triangle_fill,
+                                    color: CupertinoColors.systemOrange,
+                                    size: 20,
+                                  ),
+                                  title: Text(
+                                    l10n.img_tr_set_recog_cloud_warning,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: CupertinoColors.systemOrange,
+                                    ),
+                                  ),
                                 ),
+                              EhCupertinoListTile(
+                                key: const ValueKey<String>('img-tr-cache-row'),
+                                title: Text(l10n.img_tr_set_cache),
+                                additionalInfo: Text(
+                                  l10n.img_tr_set_cache_summary(
+                                    _cacheUsage.galleries,
+                                    _formatBytes(_cacheUsage.bytes),
+                                  ),
+                                ),
+                                trailing: const CupertinoListTileChevron(),
+                                onTap: () =>
+                                    _openCachePage(context, host, settings),
                               ),
-                              trailing: const CupertinoListTileChevron(),
-                              onTap: () =>
-                                  _openCachePage(context, host, settings),
-                            ),
-                          ],
-                        ),
-                        const SliverToBoxAdapter(child: SizedBox(height: 24)),
-                      ],
+                            ],
+                          ),
+                          const SliverToBoxAdapter(child: SizedBox(height: 24)),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               );
             },
           );
@@ -896,6 +879,326 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
     );
   }
 
+  Widget _buildSourcesSection(
+    BuildContext context, {
+    required ImageTranslateHost host,
+    required ImageTranslateSettings settings,
+  }) {
+    final l10n = L10n.of(context);
+    final isAndroid = _useAndroidSettingLayout;
+    final hasTheme = Get.isRegistered<ThemeService>();
+    final Color surfaceColor = hasTheme
+        ? CupertinoDynamicColor.resolve(ehTheme.palette.surface, context)
+        : CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context);
+    final Color raisedColor = hasTheme
+        ? CupertinoDynamicColor.resolve(ehTheme.palette.raised, context)
+        : CupertinoColors.tertiarySystemGroupedBackground.resolveFrom(context);
+    final Color headerFooterColor = hasTheme
+        ? ehTheme.palette.text2.resolveFrom(context)
+        : CupertinoColors.secondaryLabel.resolveFrom(context);
+    final Color hairlineColor = EhPalette.separator.resolveFrom(context);
+    final double hairlineHeight = 1.0 / MediaQuery.devicePixelRatioOf(context);
+    final double sectionRadius = isAndroid ? 16.0 : kInsetGroupedSectionRadius;
+
+    final headerRow = Row(
+      children: <Widget>[
+        Text(
+          l10n.img_tr_set_sources_header,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: isAndroid ? FontWeight.w600 : FontWeight.w400,
+            color: headerFooterColor,
+          ),
+        ),
+        const Spacer(),
+        CupertinoButton(
+          key: const ValueKey<String>('img-tr-edit-sources-btn'),
+          padding: EdgeInsets.zero,
+          minimumSize: const Size(44, 24),
+          onPressed: () => setState(() => _editingSources = !_editingSources),
+          child: Text(
+            _editingSources ? l10n.done : l10n.edit,
+            style: const TextStyle(fontSize: 13),
+          ),
+        ),
+      ],
+    );
+
+    final addApiRow = EhCupertinoListTile(
+      key: const ValueKey<String>('img-tr-add-api-row'),
+      title: Text(
+        l10n.img_tr_set_add_api,
+        style: TextStyle(color: CupertinoTheme.of(context).primaryColor),
+      ),
+      trailing: const CupertinoListTileChevron(),
+      onTap: () async {
+        final added = await Navigator.of(context).push<bool>(
+          CupertinoPageRoute<bool>(
+            builder: (_) => AddTranslateApiPage(host: host),
+          ),
+        );
+        if (added == true) {
+          await _reloadAsyncData();
+        }
+      },
+    );
+
+    final BorderRadius allRadius = BorderRadius.all(
+      Radius.circular(sectionRadius),
+    );
+    final BorderRadius topRadius = BorderRadius.only(
+      topLeft: Radius.circular(sectionRadius),
+      topRight: Radius.circular(sectionRadius),
+    );
+    final BorderRadius bottomRadius = BorderRadius.only(
+      bottomLeft: Radius.circular(sectionRadius),
+      bottomRight: Radius.circular(sectionRadius),
+    );
+
+    Widget clipCorners(BorderRadius radius, Widget child) {
+      if (radius == BorderRadius.zero) {
+        return child;
+      }
+      return isAndroid
+          ? ClipRRect(borderRadius: radius, child: child)
+          : ClipRSuperellipse(borderRadius: radius, child: child);
+    }
+
+    final Widget cardSliver = SliverPadding(
+      padding: isAndroid
+          ? const EdgeInsets.symmetric(horizontal: 16)
+          : const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 8),
+      sliver: DecoratedSliver(
+        decoration: isAndroid
+            ? BoxDecoration(color: surfaceColor, borderRadius: allRadius)
+            : ShapeDecoration(
+                color: surfaceColor,
+                shape: RoundedSuperellipseBorder(borderRadius: allRadius),
+              ),
+        sliver: MultiSliver(
+          children: <Widget>[
+            if (_sources.isNotEmpty)
+              SliverReorderableList(
+                key: const ValueKey<String>('img-tr-sources-reorderable'),
+                itemCount: _sources.length,
+                onReorderStart: (_) => unawaited(HapticFeedback.lightImpact()),
+                onReorderItem: (oldIndex, newIndex) =>
+                    unawaited(_reorderSource(oldIndex, newIndex)),
+                proxyDecorator: (child, index, animation) {
+                  final dragRadius = BorderRadius.circular(18);
+                  return AnimatedBuilder(
+                    animation: animation,
+                    builder: (ctx, itemChild) {
+                      final t = Curves.easeInOut.transform(animation.value);
+                      final scale = 1.0 + 0.02 * t;
+                      return Transform.scale(
+                        scale: scale,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: raisedColor,
+                              borderRadius: dragRadius,
+                              boxShadow: <BoxShadow>[
+                                BoxShadow(
+                                  color: Color.fromRGBO(0, 0, 0, 0.18 * t),
+                                  blurRadius: 16 * t + 4,
+                                  offset: Offset(0, 6 * t),
+                                ),
+                              ],
+                            ),
+                            child: ClipRRect(
+                              borderRadius: dragRadius,
+                              child: CupertinoTheme(
+                                data: CupertinoTheme.of(context),
+                                child: itemChild ?? const SizedBox.shrink(),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                    child: child,
+                  );
+                },
+                itemBuilder: (ctx, index) {
+                  final entry = _sources[index];
+                  final config = entry.config;
+                  final row = ReorderableDelayedDragStartListener(
+                    index: index,
+                    child: _buildSourceRow(
+                      ctx,
+                      entry: entry,
+                      index: index,
+                      total: _sources.length,
+                      host: host,
+                      targetLang: settings.targetLang,
+                    ),
+                  );
+                  final Widget content = !config.builtin
+                      ? Material(
+                          type: MaterialType.transparency,
+                          child: Slidable(
+                            key: ValueKey<String>('slidable-${config.id}'),
+                            endActionPane: ActionPane(
+                              extentRatio: 0.24,
+                              motion: const ScrollMotion(),
+                              children: <Widget>[
+                                SlidableAction(
+                                  onPressed: (_) =>
+                                      unawaited(_removeSource(config)),
+                                  backgroundColor:
+                                      CupertinoDynamicColor.resolve(
+                                        CupertinoColors.systemRed,
+                                        ctx,
+                                      ),
+                                  foregroundColor: CupertinoColors.white,
+                                  icon: CupertinoIcons.delete,
+                                  label: l10n.delete,
+                                ),
+                              ],
+                            ),
+                            child: row,
+                          ),
+                        )
+                      : row;
+                  return Column(
+                    key: ValueKey<String>(config.id),
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (index > 0)
+                        Container(
+                          height: hairlineHeight,
+                          margin: const EdgeInsetsDirectional.only(start: 16),
+                          color: hairlineColor,
+                        ),
+                      clipCorners(
+                        index == 0 ? topRadius : BorderRadius.zero,
+                        content,
+                      ),
+                    ],
+                  );
+                },
+              ),
+            SliverToBoxAdapter(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (_sources.isNotEmpty)
+                    Container(
+                      height: hairlineHeight,
+                      margin: const EdgeInsetsDirectional.only(start: 16),
+                      color: hairlineColor,
+                    ),
+                  clipCorners(
+                    _sources.isEmpty ? allRadius : bottomRadius,
+                    addApiRow,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    return MultiSliver(
+      children: <Widget>[
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: isAndroid
+                ? const EdgeInsets.fromLTRB(20, 14, 16, 4)
+                : const EdgeInsetsDirectional.fromSTEB(32, 20, 32, 8),
+            child: headerRow,
+          ),
+        ),
+        cardSliver,
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: isAndroid
+                ? const EdgeInsets.fromLTRB(20, 6, 20, 4)
+                : const EdgeInsetsDirectional.fromSTEB(32, 0, 32, 8),
+            child: Text(
+              l10n.img_tr_set_sources_footer,
+              style: TextStyle(fontSize: 12.5, color: headerFooterColor),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDragHandle(
+    BuildContext context, {
+    required int index,
+    required String id,
+    required bool prominent,
+  }) {
+    final color = prominent
+        ? CupertinoColors.secondaryLabel.resolveFrom(context)
+        : CupertinoColors.tertiaryLabel.resolveFrom(context);
+    return ReorderableDragStartListener(
+      index: index,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.grab,
+        child: SizedBox(
+          key: ValueKey<String>('img-tr-drag-$id'),
+          width: 28,
+          height: 36,
+          child: Center(
+            child: Icon(
+              CupertinoIcons.line_horizontal_3,
+              size: 16,
+              color: color,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCompactStepCapsule(
+    BuildContext context, {
+    required String id,
+    required int index,
+    required int total,
+  }) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: CupertinoColors.tertiarySystemFill.resolveFrom(context),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          CupertinoButton(
+            key: ValueKey<String>('img-tr-up-$id'),
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(26, 26),
+            onPressed: index == 0
+                ? null
+                : () => unawaited(_moveSource(index, -1)),
+            child: const Icon(CupertinoIcons.chevron_up, size: 13.5),
+          ),
+          Container(
+            width: 0.5,
+            height: 14,
+            color: CupertinoColors.separator.resolveFrom(context),
+          ),
+          CupertinoButton(
+            key: ValueKey<String>('img-tr-down-$id'),
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(26, 26),
+            onPressed: index == total - 1
+                ? null
+                : () => unawaited(_moveSource(index, 1)),
+            child: const Icon(CupertinoIcons.chevron_down, size: 13.5),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSourceRow(
     BuildContext context, {
     required SourceMenuEntry entry,
@@ -921,17 +1224,23 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
 
     return EhCupertinoListTile(
       key: ValueKey<String>('img-tr-source-${config.id}'),
-      leading: _editingSources && !config.builtin
-          ? CupertinoButton(
-              key: ValueKey<String>('img-tr-delete-${config.id}'),
-              padding: EdgeInsets.zero,
-              minimumSize: const Size(28, 28),
-              onPressed: () => unawaited(_removeSource(config)),
-              child: const Icon(
-                CupertinoIcons.minus_circle_fill,
-                color: CupertinoColors.systemRed,
-                size: 22,
-              ),
+      leading: !config.builtin
+          ? AnimatedSize(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeInOut,
+              child: _editingSources
+                  ? CupertinoButton(
+                      key: ValueKey<String>('img-tr-delete-${config.id}'),
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(28, 28),
+                      onPressed: () => unawaited(_removeSource(config)),
+                      child: const Icon(
+                        CupertinoIcons.minus_circle_fill,
+                        color: CupertinoColors.systemRed,
+                        size: 22,
+                      ),
+                    )
+                  : const SizedBox.shrink(),
             )
           : null,
       title: Row(
@@ -967,33 +1276,44 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
         ],
       ),
       subtitle: Text(subtitleParts.join(' · ')),
-      trailing: _editingSources
-          ? Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                CupertinoButton(
-                  key: ValueKey<String>('img-tr-up-${config.id}'),
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  minimumSize: const Size(32, 32),
-                  onPressed: index == 0
-                      ? null
-                      : () => unawaited(_moveSource(index, -1)),
-                  child: const Icon(CupertinoIcons.chevron_up, size: 18),
-                ),
-                CupertinoButton(
-                  key: ValueKey<String>('img-tr-down-${config.id}'),
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  minimumSize: const Size(32, 32),
-                  onPressed: index == total - 1
-                      ? null
-                      : () => unawaited(_moveSource(index, 1)),
-                  child: const Icon(CupertinoIcons.chevron_down, size: 18),
-                ),
-              ],
-            )
-          : (isSystem || isGoogle)
-          ? const CupertinoListTileChevron()
-          : null,
+      trailing: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 180),
+        child: _editingSources
+            ? Row(
+                key: ValueKey<String>('editing-${config.id}'),
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  _buildCompactStepCapsule(
+                    context,
+                    id: config.id,
+                    index: index,
+                    total: total,
+                  ),
+                  const SizedBox(width: 6),
+                  _buildDragHandle(
+                    context,
+                    index: index,
+                    id: config.id,
+                    prominent: true,
+                  ),
+                ],
+              )
+            : Row(
+                key: ValueKey<String>('normal-${config.id}'),
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (isSystem || isGoogle || !config.builtin)
+                    const CupertinoListTileChevron(),
+                  const SizedBox(width: 6),
+                  _buildDragHandle(
+                    context,
+                    index: index,
+                    id: config.id,
+                    prominent: false,
+                  ),
+                ],
+              ),
+      ),
       onTap: _editingSources
           ? null
           : isSystem
@@ -1017,6 +1337,18 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                       _GoogleSourceTestPage(host: host, to: targetLang),
                 ),
               );
+            }
+          : !config.builtin
+          ? () async {
+              final changed = await Navigator.of(context).push<bool>(
+                CupertinoPageRoute<bool>(
+                  builder: (_) =>
+                      AddTranslateApiPage(host: host, initialConfig: config),
+                ),
+              );
+              if (changed == true) {
+                await _reloadAsyncData();
+              }
             }
           : null,
     );

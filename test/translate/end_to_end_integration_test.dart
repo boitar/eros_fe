@@ -594,6 +594,11 @@ void main() {
       // Restore pin so paid retranslate updates text visibly.
       await _awaitInTest(tester, controller.restoreBubble(1, 'b0'));
       await _awaitInTest(tester, controller.switchSource(paidSource.id));
+      expect(controller.snapshot.value.notice, isA<ConfirmPaidTranslate>());
+      await _awaitInTest(
+        tester,
+        controller.switchSource(paidSource.id, confirmed: true),
+      );
       await _pumpUntil(
         tester,
         () =>

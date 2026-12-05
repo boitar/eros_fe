@@ -114,6 +114,20 @@ final class ConfirmPaidBulkRetranslate extends ReaderTranslateNotice {
   final double? estimateCny;
 }
 
+final class ConfirmPaidTranslate extends ReaderTranslateNotice {
+  const ConfirmPaidTranslate({
+    required this.sourceId,
+    this.estimateCnyPerPage,
+    this.suggestedFreeSourceId,
+    this.isSwitch = false,
+  }) : super('confirm-paid-enable');
+
+  final String sourceId;
+  final double? estimateCnyPerPage;
+  final String? suggestedFreeSourceId;
+  final bool isSwitch;
+}
+
 @immutable
 class ReaderTranslateSnapshot {
   const ReaderTranslateSnapshot({
@@ -212,10 +226,10 @@ abstract class ReaderTranslateController {
   Stream<ReaderTranslateEvent> get events;
 
   Future<void> toggle();
-  Future<void> setEnabled(bool on, {String? sourceId});
+  Future<void> setEnabled(bool on, {String? sourceId, bool confirmed = false});
 
   /// Revisited pages may display a cached source while the new one loads.
-  Future<void> switchSource(String sourceId);
+  Future<void> switchSource(String sourceId, {bool confirmed = false});
   Future<void> retranslatePage(int ser);
 
   /// A paid source requires confirmation before starting the batch.

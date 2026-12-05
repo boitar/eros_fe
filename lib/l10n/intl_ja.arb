@@ -1164,7 +1164,7 @@
   "img_tr_set_on_open_auto": "対象言語以外の時自動翻訳",
   "img_tr_set_on_open_footer": "自動翻訳は端末翻訳または無料ソースのみ使用し、有料 API は自動実行しません。",
   "img_tr_set_sources_header": "翻訳ソース",
-  "img_tr_set_sources_footer": "先頭が既定ソースです（内蔵ソースは削除不可）。閲覧中に長押しでいつでも変更できます。",
+  "img_tr_set_sources_footer": "ドラッグで並び替えできます。先頭が既定ソースです（内蔵ソースは削除不可）。閲覧中に長押しでいつでも変更できます。",
   "img_tr_set_default_badge": "既定",
   "img_tr_set_add_api": "API ソースを追加…",
   "img_tr_set_on_error": "ソースエラー時",
@@ -1256,5 +1256,15 @@
   "img_tr_set_free_text": "枠外の文字",
   "img_tr_set_free_text_off": "オフ",
   "img_tr_set_free_text_dialogue": "セリフとナレーションのみ",
-  "img_tr_set_free_text_all": "すべて（擬音含む）"
+  "img_tr_set_free_text_all": "すべて（擬音含む）",
+  "img_tr_api_edit_title": "翻訳 API を編集",
+  "img_tr_api_key_keep_hint": "空欄のままにすると変更しません",
+  "img_tr_api_confirm_paid": "翻訳前に確認を表示",
+  "img_tr_api_confirm_paid_desc": "オンにすると、ギャラリーごとにこの有料ソースで初回翻訳する前に確認を表示します。オフにするとすぐに翻訳を開始します。",
+  "img_tr_status_current_default": "現在のデフォルト",
+  "img_tr_menu_default_source_subtitle": "デフォルト：{source} · {tier}",
+  "img_tr_notice_confirm_paid_enable": "有料翻訳ソース「{source}」（約 {cost}/ページ）で翻訳を開始しますか？",
+  "img_tr_notice_confirm_paid_enable_unknown": "有料翻訳ソース「{source}」で翻訳を開始しますか？",
+  "img_tr_notice_continue_translate": "翻訳を続ける",
+  "img_tr_notice_use_free_source": "{source} に変更"
 }

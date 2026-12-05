@@ -56,10 +56,16 @@ String formatSourcePageStatus(
   required ReaderTranslateSnapshot snapshot,
 }) {
   final l10n = L10n.of(context);
-  if (!snapshot.enabled) {
-    return '';
-  }
   final isActive = entry.config.id == snapshot.activeSourceId;
+  if (!snapshot.enabled) {
+    if (!isActive) {
+      return '';
+    }
+    if (entry.pageStatus == SourcePageStatus.cached) {
+      return '${l10n.img_tr_status_current_default} · ${l10n.img_tr_status_cached}';
+    }
+    return l10n.img_tr_status_current_default;
+  }
   return switch (entry.pageStatus) {
     SourcePageStatus.showing => l10n.img_tr_status_showing,
     SourcePageStatus.cached => l10n.img_tr_status_cached,
@@ -69,6 +75,23 @@ String formatSourcePageStatus(
           ? l10n.img_tr_status_translating_page
           : l10n.img_tr_status_not_yet,
   };
+}
+
+String? _formatEnableActionSubtitle(
+  BuildContext context,
+  ReaderTranslateSnapshot snap,
+) {
+  if (snap.enabled || snap.sources.isEmpty) {
+    return null;
+  }
+  final activeEntry =
+      snap.sources
+          .where((entry) => entry.config.id == snap.activeSourceId)
+          .firstOrNull ??
+      snap.sources.first;
+  final name = resolveTranslateSourceDisplayName(context, activeEntry.config);
+  final tier = formatTranslateSourceTier(context, activeEntry);
+  return L10n.of(context).img_tr_menu_default_source_subtitle(name, tier);
 }
 
 /// Navigates from the reader to the Image Translation settings page while
@@ -97,10 +120,12 @@ Future<bool> showNativeReaderTranslateMenu({
   final items = <Map<String, Object?>>[];
   final actions = <Future<void> Function()>[];
 
+  final enableSubtitle = _formatEnableActionSubtitle(context, snap);
   items.add(<String, Object?>{
     'title': snap.enabled
         ? l10n.img_tr_menu_disable_gallery
         : l10n.img_tr_menu_enable_gallery,
+    if (enableSubtitle != null) 'subtitle': enableSubtitle,
     'symbol': snap.enabled ? 'xmark.circle' : 'translate',
   });
   actions.add(() => bridge.controller.toggle());
@@ -116,7 +141,7 @@ Future<bool> showNativeReaderTranslateMenu({
     items.add(<String, Object?>{
       'title': resolveTranslateSourceDisplayName(context, entry.config),
       'subtitle': subtitle,
-      'checked': snap.enabled && entry.config.id == snap.activeSourceId,
+      'checked': entry.config.id == snap.activeSourceId,
     });
     actions.add(() => _selectSource(bridge, entry.config.id));
   }
@@ -159,8 +184,10 @@ List<Widget> buildCupertinoTranslateMenuChildren({
   final l10n = L10n.of(context);
   final snap = bridge.snapshot;
   final currentSer = snap.currentSers.isNotEmpty ? snap.currentSers.first : 1;
+  final enableSubtitle = _formatEnableActionSubtitle(context, snap);
   return <Widget>[
     CupertinoMenuItem(
+      subtitle: enableSubtitle != null ? Text(enableSubtitle) : null,
       onPressed: () => unawaited(bridge.controller.toggle()),
       child: Text(
         snap.enabled
@@ -170,7 +197,7 @@ List<Widget> buildCupertinoTranslateMenuChildren({
     ),
     for (final entry in snap.sources)
       CupertinoMenuItem(
-        leading: snap.enabled && entry.config.id == snap.activeSourceId
+        leading: entry.config.id == snap.activeSourceId
             ? const Icon(CupertinoIcons.checkmark_alt, size: 16)
             : null,
         subtitle: Text(
@@ -406,6 +433,10 @@ class _ReaderTranslateOverlayMenuWidget extends StatelessWidget {
                                       title: snap.enabled
                                           ? l10n.img_tr_menu_disable_gallery
                                           : l10n.img_tr_menu_enable_gallery,
+                                      subtitle: _formatEnableActionSubtitle(
+                                        context,
+                                        snap,
+                                      ),
                                       onTap: () {
                                         handle.close();
                                         unawaited(bridge.controller.toggle());
@@ -581,6 +612,7 @@ class _ReaderTranslateOverlayMenuWidget extends StatelessWidget {
     required String id,
     required String? hovered,
     required String title,
+    String? subtitle,
     Widget? trailing,
     bool center = false,
     required VoidCallback onTap,
@@ -600,15 +632,35 @@ class _ReaderTranslateOverlayMenuWidget extends StatelessWidget {
               : MainAxisAlignment.start,
           children: <Widget>[
             Flexible(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 14,
-                  color: Color(0xFFF2F3F6),
-                  fontWeight: FontWeight.w500,
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: center
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      color: Color(0xFFF2F3F6),
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  if (subtitle != null && subtitle.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 1),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0x99FFFFFF),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             if (trailing != null) ...<Widget>[const Spacer(), trailing],
@@ -625,7 +677,7 @@ class _ReaderTranslateOverlayMenuWidget extends StatelessWidget {
     required String? hovered,
   }) {
     final id = 'src:${entry.config.id}';
-    final selected = entry.config.id == snap.activeSourceId && snap.enabled;
+    final selected = entry.config.id == snap.activeSourceId;
     final status = formatSourcePageStatus(
       context,
       entry: entry,
@@ -639,12 +691,17 @@ class _ReaderTranslateOverlayMenuWidget extends StatelessWidget {
 
     final key = handle.registerItem(id, onSelect);
     final active = hovered == id;
-    final Color statusColor = switch (entry.pageStatus) {
-      SourcePageStatus.failed => const Color(0xFFFF6B6B),
-      SourcePageStatus.showing ||
-      SourcePageStatus.cached => const Color(0xFF69B4FF),
-      SourcePageStatus.notYet => const Color(0x88FFFFFF),
-    };
+    final Color statusColor = !snap.enabled
+        ? const Color(0xFF69B4FF)
+        : switch (entry.pageStatus) {
+            SourcePageStatus.failed => const Color(0xFFFF6B6B),
+            SourcePageStatus.showing ||
+            SourcePageStatus.cached => const Color(0xFF69B4FF),
+            SourcePageStatus.notYet => const Color(0x88FFFFFF),
+          };
+    final Color tierColor = entry.config.cost == TranslateCostTier.paid
+        ? const Color(0xFFFFC168)
+        : const Color(0x8AFFFFFF);
 
     return GestureDetector(
       key: key,
@@ -675,10 +732,7 @@ class _ReaderTranslateOverlayMenuWidget extends StatelessWidget {
                     tier,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: Color(0x8AFFFFFF),
-                    ),
+                    style: TextStyle(fontSize: 11, color: tierColor),
                   ),
                   if (status.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 1),

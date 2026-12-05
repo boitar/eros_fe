@@ -1164,7 +1164,7 @@
   "img_tr_set_on_open_auto": "Auto-translate non-target language",
   "img_tr_set_on_open_footer": "Auto-translate only uses on-device or free sources and never invokes paid APIs automatically.",
   "img_tr_set_sources_header": "Translation Sources",
-  "img_tr_set_sources_footer": "The first source is the default. Built-in sources cannot be deleted. Long-press Translate while reading to switch anytime.",
+  "img_tr_set_sources_footer": "Drag to reorder. The first source is the default (built-in sources cannot be deleted). Long-press Translate while reading to switch anytime.",
   "img_tr_set_default_badge": "Default",
   "img_tr_set_add_api": "Add API source…",
   "img_tr_set_on_error": "When a source fails",
@@ -1256,5 +1256,15 @@
   "img_tr_set_free_text": "Out-of-bubble Text",
   "img_tr_set_free_text_off": "Off",
   "img_tr_set_free_text_dialogue": "Dialogue & narration",
-  "img_tr_set_free_text_all": "All (incl. SFX)"
+  "img_tr_set_free_text_all": "All (incl. SFX)",
+  "img_tr_api_edit_title": "Edit Translate API",
+  "img_tr_api_key_keep_hint": "Leave blank to keep existing",
+  "img_tr_api_confirm_paid": "Confirm before translating",
+  "img_tr_api_confirm_paid_desc": "When on, prompts once per gallery before translating with this paid source. When off, starts translating immediately.",
+  "img_tr_status_current_default": "Current default",
+  "img_tr_menu_default_source_subtitle": "Default: {source} · {tier}",
+  "img_tr_notice_confirm_paid_enable": "Translate with paid source \"{source}\" (~{cost}/page)?",
+  "img_tr_notice_confirm_paid_enable_unknown": "Translate with paid source \"{source}\"?",
+  "img_tr_notice_continue_translate": "Continue",
+  "img_tr_notice_use_free_source": "Use {source}"
 }

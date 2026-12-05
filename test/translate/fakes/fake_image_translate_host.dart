@@ -107,6 +107,7 @@ class FakeImageTranslateHost implements ImageTranslateHost {
       endpoint: draft.endpoint,
       model: draft.model,
       priceCnyPer1kTokens: draft.priceCnyPer1kTokens,
+      confirmBeforeTranslate: draft.confirmBeforeTranslate,
       secretRef: apiKey.isEmpty ? null : id,
     );
     await updateSettings(
@@ -116,6 +117,40 @@ class FakeImageTranslateHost implements ImageTranslateHost {
       ),
     );
     return source;
+  }
+
+  @override
+  Future<TranslateSourceConfig> updateCustomSource(
+    String id,
+    TranslateSourceDraft draft, {
+    String? apiKey,
+  }) async {
+    calls.add((
+      'updateCustomSource',
+      [id, draft, apiKey != null && apiKey.isNotEmpty],
+    ));
+    final idx = settings.value.customSources.indexWhere((s) => s.id == id);
+    if (idx < 0) {
+      throw StateError('Custom source $id not found');
+    }
+    final existing = settings.value.customSources[idx];
+    final updated = existing.copyWith(
+      kind: draft.kind,
+      displayName: draft.displayName,
+      endpoint: draft.endpoint,
+      model: draft.model,
+      priceCnyPer1kTokens: draft.priceCnyPer1kTokens,
+      confirmBeforeTranslate: draft.confirmBeforeTranslate,
+      secretRef: (apiKey != null && apiKey.trim().isNotEmpty)
+          ? (existing.secretRef ?? 'custom:$id')
+          : existing.secretRef,
+    );
+    await updateSettings((old) {
+      final next = List<TranslateSourceConfig>.of(old.customSources);
+      next[idx] = updated;
+      return old.copyWith(customSources: next);
+    });
+    return updated;
   }
 
   @override
@@ -139,8 +174,9 @@ class FakeImageTranslateHost implements ImageTranslateHost {
   Future<SourceTestResult> testSource(
     TranslateSourceDraft draft, {
     String? apiKey,
+    String? existingSourceId,
   }) async {
-    calls.add(('testSource', [draft]));
+    calls.add(('testSource', [draft, existingSourceId]));
     return sourceTestResult;
   }
 

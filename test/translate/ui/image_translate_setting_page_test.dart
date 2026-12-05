@@ -482,6 +482,150 @@ void main() {
         expect(find.textContaining('已设为不限制超时'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'ImageTranslateSettingPage supports direct drag-to-reorder without edit mode, swipe-to-delete custom only, and custom tap edit',
+      (tester) async {
+        PlatformCapabilities.debugHostPlatformOverride = TargetPlatform.iOS;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(412, 1200);
+        addTearDown(tester.view.reset);
+
+        final host = FakeImageTranslateHost(
+          initialSettings: ImageTranslateSettings(
+            customSources: [
+              TranslateSourceConfig(
+                id: 'custom:mine',
+                kind: TranslateSourceKind.openAiCompatible,
+                displayName: '我的 DeepSeek',
+                builtin: false,
+                cost: TranslateCostTier.paid,
+                endpoint: Uri.parse('https://api.example.com/v1'),
+                model: 'deepseek-chat',
+              ),
+            ],
+            sourceOrder: const ['system', 'google', 'custom:mine'],
+          ),
+        );
+        addTearDown(host.dispose);
+
+        await tester.pumpWidget(
+          app(ImageTranslateSettingPage(hostOverride: host)),
+        );
+        await tester.pumpAndSettle();
+
+        // Scroll sources section cleanly into view.
+        final dragSystem = find.byKey(const ValueKey('img-tr-drag-system'));
+        final dragGoogle = find.byKey(const ValueKey('img-tr-drag-google'));
+        final dragCustom = find.byKey(
+          const ValueKey('img-tr-drag-custom:mine'),
+        );
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('img-tr-edit-sources-btn')),
+          200,
+        );
+        await tester.pumpAndSettle();
+
+        // Normal (non-edit) mode already shows drag handles for all 3 rows,
+        // hides edit-only delete/up/down buttons, and only wraps custom source in Slidable.
+        expect(dragSystem, findsOneWidget);
+        expect(dragGoogle, findsOneWidget);
+        expect(dragCustom, findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('img-tr-delete-custom:mine')),
+          findsNothing,
+        );
+        expect(find.byKey(const ValueKey('img-tr-up-google')), findsNothing);
+        expect(find.byKey(const ValueKey('slidable-system')), findsNothing);
+        expect(find.byKey(const ValueKey('slidable-google')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('slidable-custom:mine')),
+          findsOneWidget,
+        );
+
+        // Drag system (index 0) downward below custom:mine (index 2) via drag handle.
+        final start0 = tester.getCenter(dragSystem);
+        final mid1 = tester.getCenter(dragGoogle);
+        final target2 = tester.getCenter(dragCustom) + const Offset(0, 64);
+        final downGesture = await tester.startGesture(start0);
+        await tester.pump();
+        await downGesture.moveTo(mid1);
+        await tester.pump(const Duration(milliseconds: 50));
+        await downGesture.moveTo(target2);
+        await tester.pump(const Duration(milliseconds: 100));
+        await downGesture.up();
+        await tester.pumpAndSettle();
+
+        expect(
+          host.settings.value.sourceOrder,
+          equals(['google', 'custom:mine', 'system']),
+        );
+        // "默认" badge now sits on google (new index 0).
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('img-tr-source-google')),
+            matching: find.text('默认'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('img-tr-source-system')),
+            matching: find.text('默认'),
+          ),
+          findsNothing,
+        );
+
+        // Drag system (now index 2) upward above google (index 0) via drag handle.
+        final start2 = tester.getCenter(dragSystem);
+        final midUp = tester.getCenter(dragCustom);
+        final target0 = tester.getCenter(dragGoogle) - const Offset(0, 64);
+        final upGesture = await tester.startGesture(start2);
+        await tester.pump();
+        await upGesture.moveTo(midUp);
+        await tester.pump(const Duration(milliseconds: 50));
+        await upGesture.moveTo(target0);
+        await tester.pump(const Duration(milliseconds: 100));
+        await upGesture.up();
+        await tester.pumpAndSettle();
+
+        expect(
+          host.settings.value.sourceOrder,
+          equals(['system', 'google', 'custom:mine']),
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('img-tr-source-system')),
+            matching: find.text('默认'),
+          ),
+          findsOneWidget,
+        );
+
+        // Non-edit tap on custom source opens AddTranslateApiPage in edit mode.
+        await tester.tap(
+          find.byKey(const ValueKey('img-tr-source-custom:mine')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(AddTranslateApiPage), findsOneWidget);
+        expect(find.text('编辑翻译 API'), findsOneWidget);
+        Navigator.of(tester.element(find.byType(AddTranslateApiPage))).pop();
+        await tester.pumpAndSettle();
+
+        // Left-swipe custom source reveals delete SlidableAction and deletes it.
+        await tester.drag(
+          find.byKey(const ValueKey('slidable-custom:mine')),
+          const Offset(-220, 0),
+        );
+        await tester.pumpAndSettle();
+        final deleteAction = find.text('删除');
+        expect(deleteAction, findsOneWidget);
+        await tester.tap(deleteAction);
+        await tester.pumpAndSettle();
+
+        expect(host.settings.value.customSources, isEmpty);
+        expect(host.settings.value.sourceOrder, equals(['system', 'google']));
+      },
+    );
   });
 }
 
@@ -490,6 +634,7 @@ class _ThrowingTranslateHost extends FakeImageTranslateHost {
   Future<SourceTestResult> testSource(
     TranslateSourceDraft draft, {
     String? apiKey,
+    String? existingSourceId,
   }) async {
     throw StateError('test-boom-503');
   }

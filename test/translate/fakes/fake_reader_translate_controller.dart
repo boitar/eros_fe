@@ -108,14 +108,18 @@ class FakeReaderTranslateController extends ReaderTranslateController {
   }
 
   @override
-  Future<void> setEnabled(bool on, {String? sourceId}) async {
-    calls.add(('setEnabled', [on, sourceId]));
+  Future<void> setEnabled(
+    bool on, {
+    String? sourceId,
+    bool confirmed = false,
+  }) async {
+    calls.add(('setEnabled', [on, sourceId, if (confirmed) confirmed]));
     _setEnabled(on, sourceId);
   }
 
   @override
-  Future<void> switchSource(String sourceId) async {
-    calls.add(('switchSource', [sourceId]));
+  Future<void> switchSource(String sourceId, {bool confirmed = false}) async {
+    calls.add(('switchSource', [sourceId, if (confirmed) confirmed]));
     _setEnabled(snapshot.value.enabled, sourceId);
   }
 

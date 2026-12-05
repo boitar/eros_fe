@@ -186,102 +186,111 @@ class MessageLookup extends MessageLookupByLibrary {
 
   static String m81(current, total) => "版本回退（第 ${current}/${total} 版）";
 
-  static String m82(cost) => "确认使用自费 API 重译整本画廊？预计花费约 ${cost}";
+  static String m82(source, tier) => "默认：${source} · ${tier}";
 
-  static String m83(from, to) => "需要先下载系统语言包（${from} → ${to}）";
+  static String m83(cost) => "确认使用自费 API 重译整本画廊？预计花费约 ${cost}";
 
-  static String m84(size) => "需要下载识别模型（约 ${size}）才能开始翻译";
+  static String m84(source, cost) =>
+      "当前将使用自费翻译源「${source}」（约 ${cost}/页），是否开始翻译？";
 
-  static String m85(reason) => "识别失败：${reason}";
+  static String m85(source) => "当前将使用自费翻译源「${source}」，是否开始翻译？";
 
-  static String m86(source, reason) => "${source}失败：${reason}";
+  static String m86(from, to) => "需要先下载系统语言包（${from} → ${to}）";
 
-  static String m87(source) => "改用${source}";
+  static String m87(size) => "需要下载识别模型（约 ${size}）才能开始翻译";
 
-  static String m88(source, reason) => "${source}失败：${reason}";
+  static String m88(reason) => "识别失败：${reason}";
 
-  static String m89(percent) => "已开启 · 本页 ${percent}%";
+  static String m89(source, reason) => "${source}失败：${reason}";
 
-  static String m90(galleries, size) => "${galleries} 本 · ${size}";
+  static String m90(source) => "改用${source}";
 
-  static String m91(count) => "${count} 页";
+  static String m91(source, reason) => "${source}失败：${reason}";
 
-  static String m92(reason) => "失败：${reason}";
+  static String m92(source) => "改用 ${source}";
 
-  static String m93(text) => "成功：${text}";
+  static String m93(percent) => "已开启 · 本页 ${percent}%";
 
-  static String m94(seconds) => "${seconds} 秒";
+  static String m94(galleries, size) => "${galleries} 本 · ${size}";
 
-  static String m95(count) => "新增 ${count}";
+  static String m95(count) => "${count} 页";
 
-  static String m96(gid, reused) => "已本地升级至 #${gid}（全部复用 ${reused} 页）";
+  static String m96(reason) => "失败：${reason}";
 
-  static String m97(count) => "${count} 页需下载";
+  static String m97(text) => "成功：${text}";
 
-  static String m98(count) => "修订约 ${count}";
+  static String m98(seconds) => "${seconds} 秒";
 
-  static String m99(count) => "复用 ${count} 页";
+  static String m99(count) => "新增 ${count}";
 
-  static String m100(reused, fetch) => "已启动增量更新：复用 ${reused} 页，拉取 ${fetch} 页";
+  static String m100(gid, reused) => "已本地升级至 #${gid}（全部复用 ${reused} 页）";
 
-  static String m101(count) => "新版共 ${count} 页";
+  static String m101(count) => "${count} 页需下载";
 
-  static String m102(count) => "已完成 ${count} 个画廊的下载";
+  static String m102(count) => "修订约 ${count}";
 
-  static String m103(title) => "《${title}》已下载完成";
+  static String m103(count) => "复用 ${count} 页";
 
-  static String m104(count) => "正在下载 ${count} 个画廊";
+  static String m104(reused, fetch) => "已启动增量更新：复用 ${reused} 页，拉取 ${fetch} 页";
 
-  static String m105(completed, total) => "已完成 ${completed}/${total} 页";
+  static String m105(count) => "新版共 ${count} 页";
 
-  static String m106(modelName) => "模式 ${modelName}";
+  static String m106(count) => "已完成 ${count} 个画廊的下载";
 
-  static String m107(count) => "${count} 页";
+  static String m107(title) => "《${title}》已下载完成";
 
-  static String m108(seconds) => "${seconds} 秒";
+  static String m108(count) => "正在下载 ${count} 个画廊";
 
-  static String m109(page, total) => "第 ${page} 页，共 ${total} 页";
+  static String m109(completed, total) => "已完成 ${completed}/${total} 页";
 
-  static String m110(cost) => "花 ${cost} GP 重置额度";
+  static String m110(modelName) => "模式 ${modelName}";
 
-  static String m111(rating) => "${rating} ⭐";
+  static String m111(count) => "${count} 页";
 
-  static String m112(keyword) => "改按关键词搜「${keyword}」";
+  static String m112(seconds) => "${seconds} 秒";
 
-  static String m113(query) => "标签 ${query} 下暂无画廊";
+  static String m113(page, total) => "第 ${page} 页，共 ${total} 页";
 
-  static String m114(ok, total) => "${ok}/${total} 可达";
+  static String m114(cost) => "花 ${cost} GP 重置额度";
 
-  static String m115(name) => "当前：${name}";
+  static String m115(rating) => "${rating} ⭐";
 
-  static String m116(time) => "· ${time} 同步";
+  static String m116(keyword) => "改按关键词搜「${keyword}」";
 
-  static String m117(tag) => "添加 ${tag}";
+  static String m117(query) => "标签 ${query} 下暂无画廊";
 
-  static String m118(count) => "共 ${count} 页";
+  static String m118(ok, total) => "${ok}/${total} 可达";
 
-  static String m119(avg, count) => "均分 ${avg} · ${count} 人评分";
+  static String m119(name) => "当前：${name}";
 
-  static String m120(text) => "搜索 “${text}”";
+  static String m120(time) => "· ${time} 同步";
 
-  static String m121(count) => "已添加 ${count} 个 · 用逗号分隔";
+  static String m121(tag) => "添加 ${tag}";
 
-  static String m122(count, per) => "共 ${count} 页 · 每页 ${per} 张";
+  static String m122(count) => "共 ${count} 页";
 
-  static String m123(count) => "种子 · ${count} 个";
+  static String m123(avg, count) => "均分 ${avg} · ${count} 人评分";
 
-  static String m124(tagNamespace) =>
+  static String m124(text) => "搜索 “${text}”";
+
+  static String m125(count) => "已添加 ${count} 个 · 用逗号分隔";
+
+  static String m126(count, per) => "共 ${count} 页 · 每页 ${per} 张";
+
+  static String m127(count) => "种子 · ${count} 个";
+
+  static String m128(tagNamespace) =>
       "${Intl.select(tagNamespace, {'reclass': '重新分类', 'language': '语言', 'parody': '原作', 'character': '角色', 'group': '社团', 'artist': '艺术家', 'male': '男性', 'female': '女性', 'mixed': '混杂', 'cosplayer': '扮演者', 'other': '其它', 'temp': '临时'})}";
 
-  static String m125(version) => "发现新版本 ${version}";
+  static String m129(version) => "发现新版本 ${version}";
 
-  static String m126(version) => "已忽略 ${version}";
+  static String m130(version) => "已忽略 ${version}";
 
-  static String m127(date) => "发布于 ${date}";
+  static String m131(date) => "发布于 ${date}";
 
-  static String m128(date) => "${date} 发布 · 查看日志";
+  static String m132(date) => "${date} 发布 · 查看日志";
 
-  static String m129(version) => "可更新到 ${version}";
+  static String m133(version) => "可更新到 ${version}";
 
   final messages = _notInlinedMessages(_notInlinedMessages);
   static Map<String, Function> _notInlinedMessages(_) => <String, Function>{
@@ -1057,9 +1066,15 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "img_tr_action_settings": MessageLookupByLibrary.simpleMessage("翻译设置…"),
     "img_tr_action_switch_source": MessageLookupByLibrary.simpleMessage("切换来源"),
+    "img_tr_api_confirm_paid": MessageLookupByLibrary.simpleMessage("翻译前确认提示"),
+    "img_tr_api_confirm_paid_desc": MessageLookupByLibrary.simpleMessage(
+      "开启后，每本画廊首次使用该自费来源翻译前会弹出提示；关闭后点击翻译将直接开始。",
+    ),
+    "img_tr_api_edit_title": MessageLookupByLibrary.simpleMessage("编辑翻译 API"),
     "img_tr_api_endpoint": MessageLookupByLibrary.simpleMessage("接口地址"),
     "img_tr_api_estimate_per_page": m78,
     "img_tr_api_key": MessageLookupByLibrary.simpleMessage("API Key"),
+    "img_tr_api_key_keep_hint": MessageLookupByLibrary.simpleMessage("留空保持不变"),
     "img_tr_api_kind_custom": MessageLookupByLibrary.simpleMessage("自定义"),
     "img_tr_api_kind_deepl": MessageLookupByLibrary.simpleMessage("DeepL"),
     "img_tr_api_kind_openai": MessageLookupByLibrary.simpleMessage("OpenAI 兼容"),
@@ -1099,6 +1114,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_cost_free": MessageLookupByLibrary.simpleMessage("免费"),
     "img_tr_cost_offline": MessageLookupByLibrary.simpleMessage("离线 · 免费"),
     "img_tr_cost_paid": MessageLookupByLibrary.simpleMessage("自费"),
+    "img_tr_menu_default_source_subtitle": m82,
     "img_tr_menu_disable_gallery": MessageLookupByLibrary.simpleMessage(
       "关闭本画廊翻译",
     ),
@@ -1112,21 +1128,27 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_notice_cloud_ocr": MessageLookupByLibrary.simpleMessage(
       "本机识别较慢，可在设置中改用云端识别",
     ),
-    "img_tr_notice_confirm_paid": m82,
+    "img_tr_notice_confirm_paid": m83,
+    "img_tr_notice_confirm_paid_enable": m84,
+    "img_tr_notice_confirm_paid_enable_unknown": m85,
     "img_tr_notice_confirm_paid_unknown": MessageLookupByLibrary.simpleMessage(
       "确认使用自费 API 重译整本画廊？",
     ),
+    "img_tr_notice_continue_translate": MessageLookupByLibrary.simpleMessage(
+      "继续翻译",
+    ),
     "img_tr_notice_download": MessageLookupByLibrary.simpleMessage("下载"),
-    "img_tr_notice_lang_pack": m83,
-    "img_tr_notice_model_required": m84,
-    "img_tr_notice_recog_failed": m85,
+    "img_tr_notice_lang_pack": m86,
+    "img_tr_notice_model_required": m87,
+    "img_tr_notice_recog_failed": m88,
     "img_tr_notice_retry": MessageLookupByLibrary.simpleMessage("重试"),
-    "img_tr_notice_source_failed": m86,
-    "img_tr_notice_switch_action": m87,
-    "img_tr_notice_switch_reason": m88,
+    "img_tr_notice_source_failed": m89,
+    "img_tr_notice_switch_action": m90,
+    "img_tr_notice_switch_reason": m91,
     "img_tr_notice_switch_source": MessageLookupByLibrary.simpleMessage(
       "当前来源暂时不可用或限流",
     ),
+    "img_tr_notice_use_free_source": m92,
     "img_tr_off": MessageLookupByLibrary.simpleMessage("关"),
     "img_tr_pack_downloading": MessageLookupByLibrary.simpleMessage("正在下载语言包…"),
     "img_tr_pack_missing": MessageLookupByLibrary.simpleMessage("需要下载语言包"),
@@ -1142,7 +1164,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_phase_translating": MessageLookupByLibrary.simpleMessage("翻译中"),
     "img_tr_semantic_off": MessageLookupByLibrary.simpleMessage("已关闭"),
     "img_tr_semantic_on": MessageLookupByLibrary.simpleMessage("已开启"),
-    "img_tr_semantic_on_progress": m89,
+    "img_tr_semantic_on_progress": m93,
     "img_tr_service_unavailable": MessageLookupByLibrary.simpleMessage(
       "图片翻译引擎尚未接入，接线完成后即可使用。",
     ),
@@ -1155,7 +1177,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_set_cache_retention": MessageLookupByLibrary.simpleMessage(
       "缓存保留时间",
     ),
-    "img_tr_set_cache_summary": m90,
+    "img_tr_set_cache_summary": m94,
     "img_tr_set_default_badge": MessageLookupByLibrary.simpleMessage("默认"),
     "img_tr_set_fallback_on_timeout": MessageLookupByLibrary.simpleMessage(
       "超时后自动切换兜底来源",
@@ -1237,7 +1259,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "暂停时只翻正在看的这一页。",
     ),
     "img_tr_set_prefetch_header": MessageLookupByLibrary.simpleMessage("预翻译"),
-    "img_tr_set_prefetch_pages": m91,
+    "img_tr_set_prefetch_pages": m95,
     "img_tr_set_preview_hold": MessageLookupByLibrary.simpleMessage("按住看原文"),
     "img_tr_set_preview_original": MessageLookupByLibrary.simpleMessage("原文"),
     "img_tr_set_privacy_footer": MessageLookupByLibrary.simpleMessage(
@@ -1259,19 +1281,19 @@ class MessageLookup extends MessageLookupByLibrary {
       "关掉后阅读器里不出现「译」按钮，也不会下载识别模型。",
     ),
     "img_tr_set_sources_footer": MessageLookupByLibrary.simpleMessage(
-      "排在第一的是默认来源，内置来源不可删除。阅读时长按「译」可随时切换并按画廊记住。",
+      "可直接拖动调整顺序，排在第一的是默认来源，内置来源不可删除。阅读时长按「译」可随时切换并按画廊记住。",
     ),
     "img_tr_set_sources_header": MessageLookupByLibrary.simpleMessage("翻译来源"),
     "img_tr_set_storage_header": MessageLookupByLibrary.simpleMessage("存储"),
     "img_tr_set_target_lang": MessageLookupByLibrary.simpleMessage("译成"),
     "img_tr_set_test_translate": MessageLookupByLibrary.simpleMessage("试译测试"),
-    "img_tr_set_test_translate_fail": m92,
-    "img_tr_set_test_translate_ok": m93,
+    "img_tr_set_test_translate_fail": m96,
+    "img_tr_set_test_translate_ok": m97,
     "img_tr_set_timeout": MessageLookupByLibrary.simpleMessage("请求超时时间"),
     "img_tr_set_timeout_footer": MessageLookupByLibrary.simpleMessage(
       "慢速高质量 API 建议调大超时或设为不限制。关闭超时自动切换时，超时仅提示重试，不会强行切换当前来源。",
     ),
-    "img_tr_set_timeout_seconds": m94,
+    "img_tr_set_timeout_seconds": m98,
     "img_tr_set_timeout_unlimited": MessageLookupByLibrary.simpleMessage(
       "不限制（一直等待）",
     ),
@@ -1284,6 +1306,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "img_tr_status_cached": MessageLookupByLibrary.simpleMessage(
       "本页已翻过 · 切过去立即显示",
+    ),
+    "img_tr_status_current_default": MessageLookupByLibrary.simpleMessage(
+      "当前默认",
     ),
     "img_tr_status_failed_retry": MessageLookupByLibrary.simpleMessage(
       "本页翻译失败 · 点一下重试",
@@ -1300,7 +1325,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "import_export": MessageLookupByLibrary.simpleMessage("导入与导出"),
     "incremental_update_added": MessageLookupByLibrary.simpleMessage("新增页面"),
-    "incremental_update_added_pages": m95,
+    "incremental_update_added_pages": m99,
     "incremental_update_all_reused": MessageLookupByLibrary.simpleMessage(
       "全部页面可直接复用",
     ),
@@ -1316,7 +1341,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_comparing": MessageLookupByLibrary.simpleMessage(
       "正在比对新版页面…",
     ),
-    "incremental_update_completed_locally": m96,
+    "incremental_update_completed_locally": m100,
     "incremental_update_entry": MessageLookupByLibrary.simpleMessage(
       "增量更新已下载画廊",
     ),
@@ -1333,13 +1358,13 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "incremental_update_mode_new_saf_desc":
         MessageLookupByLibrary.simpleMessage("会新建一个任务完整下载，旧版保持不变。"),
-    "incremental_update_need_download": m97,
+    "incremental_update_need_download": m101,
     "incremental_update_old_version": MessageLookupByLibrary.simpleMessage(
       "旧版本",
     ),
-    "incremental_update_replaced_approx": m98,
+    "incremental_update_replaced_approx": m102,
     "incremental_update_reused": MessageLookupByLibrary.simpleMessage("直接复用"),
-    "incremental_update_reused_pages": m99,
+    "incremental_update_reused_pages": m103,
     "incremental_update_saf_inplace_unsupported":
         MessageLookupByLibrary.simpleMessage(
           "SAF 存储暂不支持本地文件复用或原位升级，将以新任务方式完整下载。",
@@ -1354,7 +1379,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_start_saf_full": MessageLookupByLibrary.simpleMessage(
       "完整下载新版",
     ),
-    "incremental_update_started": m100,
+    "incremental_update_started": m104,
     "incremental_update_subtitle": MessageLookupByLibrary.simpleMessage(
       "复用本地没有变动的页面",
     ),
@@ -1367,7 +1392,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "incremental_update_to_latest": MessageLookupByLibrary.simpleMessage(
       "增量更新到最新版",
     ),
-    "incremental_update_total_pages": m101,
+    "incremental_update_total_pages": m105,
     "incremental_update_view_newer": MessageLookupByLibrary.simpleMessage(
       "先看看新版详情",
     ),
@@ -1376,17 +1401,17 @@ class MessageLookup extends MessageLookupByLibrary {
     "input_error": MessageLookupByLibrary.simpleMessage("输入格式有误"),
     "instantly": MessageLookupByLibrary.simpleMessage("立即"),
     "ios_bg_download": MessageLookupByLibrary.simpleMessage("后台下载"),
-    "ios_bg_download_complete_multi": m102,
-    "ios_bg_download_complete_single": m103,
+    "ios_bg_download_complete_multi": m106,
+    "ios_bg_download_complete_single": m107,
     "ios_bg_download_complete_title": MessageLookupByLibrary.simpleMessage(
       "下载完成",
     ),
-    "ios_bg_download_multi_title": m104,
+    "ios_bg_download_multi_title": m108,
     "ios_bg_download_notify": MessageLookupByLibrary.simpleMessage("下载完成通知"),
     "ios_bg_download_notify_subtitle": MessageLookupByLibrary.simpleMessage(
       "后台下载完成后发送本地通知提醒",
     ),
-    "ios_bg_download_progress_pages": m105,
+    "ios_bg_download_progress_pages": m109,
     "ios_bg_download_subtitle": MessageLookupByLibrary.simpleMessage(
       "切后台继续下载画廊，不打断音乐播放",
     ),
@@ -1439,7 +1464,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "login_web": MessageLookupByLibrary.simpleMessage("通过网页登录"),
     "max_history": MessageLookupByLibrary.simpleMessage("最大历史记录"),
     "min": MessageLookupByLibrary.simpleMessage("分钟"),
-    "model": m106,
+    "model": m110,
     "more_actions": MessageLookupByLibrary.simpleMessage("更多"),
     "more_thumbnails": MessageLookupByLibrary.simpleMessage("更多缩略图"),
     "multi_download": MessageLookupByLibrary.simpleMessage("同时下载图片数量"),
@@ -1480,7 +1505,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "p_Rate": MessageLookupByLibrary.simpleMessage("评分"),
     "p_Similar": MessageLookupByLibrary.simpleMessage("相似"),
     "p_Torrent": MessageLookupByLibrary.simpleMessage("种子"),
-    "page_count": m107,
+    "page_count": m111,
     "page_range": MessageLookupByLibrary.simpleMessage("跳转范围"),
     "page_range_error": MessageLookupByLibrary.simpleMessage("输入范围有误"),
     "page_view_type": MessageLookupByLibrary.simpleMessage("页面视图类型"),
@@ -1516,10 +1541,10 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "reader_fill_landscape": MessageLookupByLibrary.simpleMessage("横屏铺满全屏"),
     "reader_fill_portrait": MessageLookupByLibrary.simpleMessage("竖屏铺满全屏"),
-    "reader_interval_seconds": m108,
+    "reader_interval_seconds": m112,
     "reader_next_page": MessageLookupByLibrary.simpleMessage("下一页"),
     "reader_page_layout": MessageLookupByLibrary.simpleMessage("页面版式"),
-    "reader_page_of": m109,
+    "reader_page_of": m113,
     "reader_previous_page": MessageLookupByLibrary.simpleMessage("上一页"),
     "reader_single_page": MessageLookupByLibrary.simpleMessage("单页"),
     "reader_surface_standard": MessageLookupByLibrary.simpleMessage("标准"),
@@ -1546,7 +1571,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "reset_image_limits_ellipsis": MessageLookupByLibrary.simpleMessage(
       "重置额度…",
     ),
-    "reset_image_limits_for": m110,
+    "reset_image_limits_for": m114,
     "reset_in_browser": MessageLookupByLibrary.simpleMessage("在网页中重置"),
     "reset_irreversible": MessageLookupByLibrary.simpleMessage(
       "重置后无法撤销，当前页面会直接重载。",
@@ -1581,7 +1606,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "s_and": MessageLookupByLibrary.simpleMessage("到"),
     "s_pages": MessageLookupByLibrary.simpleMessage("页数"),
-    "s_stars": m111,
+    "s_stars": m115,
     "save": MessageLookupByLibrary.simpleMessage("保存"),
     "save_current_image": MessageLookupByLibrary.simpleMessage("保存当前图片"),
     "save_into_album": MessageLookupByLibrary.simpleMessage("保存到相册"),
@@ -1591,12 +1616,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "search": MessageLookupByLibrary.simpleMessage("搜索"),
     "searchTexts": MessageLookupByLibrary.simpleMessage("搜索关键词"),
     "search_by_image": MessageLookupByLibrary.simpleMessage("以图搜图"),
-    "search_fallback_keyword_action": m112,
+    "search_fallback_keyword_action": m116,
     "search_fallback_keyword_hint": MessageLookupByLibrary.simpleMessage(
       "点击后自动替换搜索词并重新检索",
     ),
     "search_history": MessageLookupByLibrary.simpleMessage("搜索历史"),
-    "search_tag_empty_subtitle": m113,
+    "search_tag_empty_subtitle": m117,
     "search_tag_empty_title": MessageLookupByLibrary.simpleMessage(
       "未找到匹配的标签结果",
     ),
@@ -1650,10 +1675,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_diag_eh_nodes": MessageLookupByLibrary.simpleMessage("E 站节点检测"),
     "sni_diag_retest": MessageLookupByLibrary.simpleMessage("重测"),
     "sni_diag_section": MessageLookupByLibrary.simpleMessage("连通性诊断"),
-    "sni_diag_summary_ok": m114,
+    "sni_diag_summary_ok": m118,
     "sni_diag_tap_to_test": MessageLookupByLibrary.simpleMessage("点击检测"),
     "sni_doh_auto": MessageLookupByLibrary.simpleMessage("自动选择"),
-    "sni_doh_auto_selected": m115,
+    "sni_doh_auto_selected": m119,
     "sni_doh_polluted": MessageLookupByLibrary.simpleMessage("疑似污染"),
     "sni_doh_section": MessageLookupByLibrary.simpleMessage("DoH 服务器"),
     "sni_doh_speed_test": MessageLookupByLibrary.simpleMessage("测速"),
@@ -1664,7 +1689,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_doh_sync_success": MessageLookupByLibrary.simpleMessage(
       "已同步最新 DoH 列表",
     ),
-    "sni_doh_synced_at": m116,
+    "sni_doh_synced_at": m120,
     "sni_doh_syncing": MessageLookupByLibrary.simpleMessage("同步中…"),
     "sni_doh_testing": MessageLookupByLibrary.simpleMessage("测速中…"),
     "sni_mode_compat": MessageLookupByLibrary.simpleMessage("兼容模式"),
@@ -1686,7 +1711,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "sni_status_untested": MessageLookupByLibrary.simpleMessage("未测"),
     "sni_switch_to_standard": MessageLookupByLibrary.simpleMessage("切回标准连接"),
     "sp_add_quick_search": MessageLookupByLibrary.simpleMessage("加入快速搜索"),
-    "sp_add_tag": m117,
+    "sp_add_tag": m121,
     "sp_all": MessageLookupByLibrary.simpleMessage("全部"),
     "sp_all_favcats": MessageLookupByLibrary.simpleMessage("全部收藏"),
     "sp_archive_original": MessageLookupByLibrary.simpleMessage("原图归档"),
@@ -1722,16 +1747,16 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_page_last": MessageLookupByLibrary.simpleMessage("末页"),
     "sp_page_next": MessageLookupByLibrary.simpleMessage("下一页"),
     "sp_page_prev": MessageLookupByLibrary.simpleMessage("上一页"),
-    "sp_page_total": m118,
+    "sp_page_total": m122,
     "sp_pick_image": MessageLookupByLibrary.simpleMessage("点击选择图片"),
     "sp_quick_search_list": MessageLookupByLibrary.simpleMessage("快速搜索列表"),
     "sp_rate_submit": MessageLookupByLibrary.simpleMessage("提交评分"),
-    "sp_rating_summary": m119,
+    "sp_rating_summary": m123,
     "sp_recent_searches": MessageLookupByLibrary.simpleMessage("最近搜索"),
     "sp_refresh": MessageLookupByLibrary.simpleMessage("刷新"),
     "sp_reset": MessageLookupByLibrary.simpleMessage("重置"),
     "sp_retry": MessageLookupByLibrary.simpleMessage("重试"),
-    "sp_search_for": m120,
+    "sp_search_for": m124,
     "sp_search_placeholder": MessageLookupByLibrary.simpleMessage(
       "搜索标题、标签或粘贴链接",
     ),
@@ -1746,19 +1771,19 @@ class MessageLookup extends MessageLookupByLibrary {
     "sp_similar_scan": MessageLookupByLibrary.simpleMessage("相似扫描"),
     "sp_start_search": MessageLookupByLibrary.simpleMessage("开始搜索"),
     "sp_suggestions": MessageLookupByLibrary.simpleMessage("建议"),
-    "sp_tags_added": m121,
+    "sp_tags_added": m125,
     "sp_tags_example": MessageLookupByLibrary.simpleMessage(
       "例如 female:glasses, full color",
     ),
     "sp_thumbs_jump": MessageLookupByLibrary.simpleMessage("跳到预览页"),
-    "sp_thumbs_per_page": m122,
+    "sp_thumbs_per_page": m126,
     "sp_torrent_completed": MessageLookupByLibrary.simpleMessage("完成"),
     "sp_torrent_download": MessageLookupByLibrary.simpleMessage("下载种子"),
     "sp_torrent_empty": MessageLookupByLibrary.simpleMessage("没有可用的种子"),
     "sp_torrent_magnet": MessageLookupByLibrary.simpleMessage("分享磁力"),
     "sp_torrent_peers": MessageLookupByLibrary.simpleMessage("下载中"),
     "sp_torrent_seeds": MessageLookupByLibrary.simpleMessage("做种"),
-    "sp_torrent_title": m123,
+    "sp_torrent_title": m127,
     "sp_translate": MessageLookupByLibrary.simpleMessage("翻译"),
     "split_follows_divider": MessageLookupByLibrary.simpleMessage("分栏随分割条"),
     "sync_group": MessageLookupByLibrary.simpleMessage("同步分组"),
@@ -1782,7 +1807,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "tab_watched": MessageLookupByLibrary.simpleMessage("订阅"),
     "tabbar_setting": MessageLookupByLibrary.simpleMessage("主页栏位设置"),
     "tablet_layout": MessageLookupByLibrary.simpleMessage("平板布局"),
-    "tagNamespace": m124,
+    "tagNamespace": m128,
     "tag_add_to_mytag": MessageLookupByLibrary.simpleMessage("管理标签"),
     "tag_dialog_Default_color": MessageLookupByLibrary.simpleMessage("默认颜色"),
     "tag_dialog_Hide": MessageLookupByLibrary.simpleMessage("隐藏"),
@@ -1990,7 +2015,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "unlimited": MessageLookupByLibrary.simpleMessage("不限制"),
     "unlock_in_browser": MessageLookupByLibrary.simpleMessage("在网页中解锁"),
     "update_available_badge": MessageLookupByLibrary.simpleMessage("可更新"),
-    "update_available_title": m125,
+    "update_available_title": m129,
     "update_banner_subtitle": MessageLookupByLibrary.simpleMessage(
       "点按查看更新日志 · 上滑关闭",
     ),
@@ -2010,7 +2035,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "update_ignored_subtitle": MessageLookupByLibrary.simpleMessage(
       "已静音提醒 · 点按查看或恢复",
     ),
-    "update_ignored_version": m126,
+    "update_ignored_version": m130,
     "update_install": MessageLookupByLibrary.simpleMessage("打开安装器"),
     "update_installer_opened": MessageLookupByLibrary.simpleMessage(
       "已打开系统安装器。",
@@ -2024,7 +2049,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "暂无详细更新说明，可前往 GitHub Release 查看完整变更。",
     ),
     "update_on_exit": MessageLookupByLibrary.simpleMessage("退出应用时将安装更新。"),
-    "update_published_on": m127,
+    "update_published_on": m131,
     "update_receive_nightly": MessageLookupByLibrary.simpleMessage(
       "接收测试版（Nightly）更新",
     ),
@@ -2040,7 +2065,7 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "update_recheck": MessageLookupByLibrary.simpleMessage("重新检查"),
     "update_release_notes": MessageLookupByLibrary.simpleMessage("更新日志"),
-    "update_released_subtitle": m128,
+    "update_released_subtitle": m132,
     "update_restart_later": MessageLookupByLibrary.simpleMessage("稍后重启"),
     "update_restart_now": MessageLookupByLibrary.simpleMessage("立即重启"),
     "update_restarting": MessageLookupByLibrary.simpleMessage("正在重启…"),
@@ -2052,7 +2077,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "update_tap_to_retry": MessageLookupByLibrary.simpleMessage(
       "无法连接 GitHub · 点按重试",
     ),
-    "update_to_version": m129,
+    "update_to_version": m133,
     "update_unignore_version": MessageLookupByLibrary.simpleMessage("取消忽略"),
     "update_up_to_date": MessageLookupByLibrary.simpleMessage("已是最新版本"),
     "update_up_to_date_nightly_subtitle": MessageLookupByLibrary.simpleMessage(

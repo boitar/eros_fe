@@ -98,9 +98,19 @@ void main() {
       final reader = _TestReader(state);
       final source = ViewExtReaderImageSource(reader);
 
-      expect(source.groupOf(1), [1, 2]);
-      expect(source.groupOf(2), [1, 2]);
-      expect(source.groupOf(3), [3, 4]);
+      // Both leftToRight and rightToLeft keep [smallSer, largeSer] = [primary, secondary].
+      for (final mode in const [ViewMode.leftToRight, ViewMode.rightToLeft]) {
+        settings.viewMode.value = mode;
+        state.columnMode = ViewColumnMode.oddLeft;
+        expect(source.groupOf(1), [1, 2], reason: 'oddLeft $mode ser=1');
+        expect(source.groupOf(2), [1, 2], reason: 'oddLeft $mode ser=2');
+        expect(source.groupOf(3), [3, 4], reason: 'oddLeft $mode ser=3');
+
+        state.columnMode = ViewColumnMode.evenLeft;
+        expect(source.groupOf(1), [1], reason: 'evenLeft $mode cover');
+        expect(source.groupOf(2), [2, 3], reason: 'evenLeft $mode ser=2');
+        expect(source.groupOf(3), [2, 3], reason: 'evenLeft $mode ser=3');
+      }
 
       settings.viewMode.value = ViewMode.topToBottom;
       expect(source.groupOf(3), [3]);

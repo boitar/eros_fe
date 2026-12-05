@@ -1164,7 +1164,7 @@
   "img_tr_set_on_open_auto": "대상 언어가 아닐 때 자동 번역",
   "img_tr_set_on_open_footer": "자동 번역은 기기 번역 또는 무료 소스만 사용하며 유료 API는 자동 호출하지 않습니다.",
   "img_tr_set_sources_header": "번역 소스",
-  "img_tr_set_sources_footer": "첫 번째 항목이 기본 소스입니다(기본 내장 소스는 삭제 불가). 읽기 중 길게 눌러 언제든 전환할 수 있습니다.",
+  "img_tr_set_sources_footer": "드래그하여 순서를 변경할 수 있습니다. 첫 번째 항목이 기본 소스입니다(기본 내장 소스는 삭제 불가). 읽기 중 길게 눌러 언제든 전환할 수 있습니다.",
   "img_tr_set_default_badge": "기본",
   "img_tr_set_add_api": "API 소스 추가…",
   "img_tr_set_on_error": "소스 오류 시",
@@ -1256,5 +1256,15 @@
   "img_tr_set_free_text": "말풍선 밖 텍스트",
   "img_tr_set_free_text_off": "끄기",
   "img_tr_set_free_text_dialogue": "대사 및 나레이션만",
-  "img_tr_set_free_text_all": "전체(효과음 포함)"
+  "img_tr_set_free_text_all": "전체(효과음 포함)",
+  "img_tr_api_edit_title": "번역 API 편집",
+  "img_tr_api_key_keep_hint": "비워 두면 기존 키 유지",
+  "img_tr_api_confirm_paid": "번역 전 확인 표시",
+  "img_tr_api_confirm_paid_desc": "켜면 갤러리별로 이 유료 소스를 처음 사용할 때 확인 메시지를 표시합니다. 끄면 바로 번역을 시작합니다.",
+  "img_tr_status_current_default": "현재 기본값",
+  "img_tr_menu_default_source_subtitle": "기본값: {source} · {tier}",
+  "img_tr_notice_confirm_paid_enable": "유료 번역 소스 \"{source}\"(약 {cost}/페이지)로 번역을 시작할까요?",
+  "img_tr_notice_confirm_paid_enable_unknown": "유료 번역 소스 \"{source}\"로 번역을 시작할까요?",
+  "img_tr_notice_continue_translate": "계속 번역",
+  "img_tr_notice_use_free_source": "{source} 사용"
 }

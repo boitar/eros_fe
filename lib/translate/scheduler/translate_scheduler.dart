@@ -438,8 +438,25 @@ class TranslateScheduler {
     List<String> context = const [],
     List<String>? onlyBubbleIds,
     CancelToken? cancel,
+    void Function()? onRequestDispatched,
     void Function(String bubbleId, String text, double progress)? onChunk,
   }) async {
+    var dispatched = false;
+    void notifyDispatched() {
+      if (dispatched) {
+        return;
+      }
+      dispatched = true;
+      final cb = onRequestDispatched;
+      if (cb != null) {
+        try {
+          cb();
+        } catch (_) {
+          // Dispatch handoff callbacks must never abort translation.
+        }
+      }
+    }
+
     final resultKey = provider.resultKeyFor(targetLang);
     final visibleBubbles = visibleBubblesFor(layer, freeTextPolicy);
     final visibleIds = <String>{for (final b in visibleBubbles) b.id};
@@ -455,6 +472,7 @@ class TranslateScheduler {
         onlyBubbleIds: visibleIds,
       );
       if (staleIds.isEmpty) {
+        notifyDispatched();
         return layer;
       }
       targetBubbles = visibleBubbles
@@ -464,6 +482,7 @@ class TranslateScheduler {
       targetBubbles = visibleBubbles;
     }
     if (targetBubbles.isEmpty) {
+      notifyDispatched();
       return layer;
     }
 
@@ -471,95 +490,116 @@ class TranslateScheduler {
       priority: priority,
       tag: tag,
       action: () async {
-        if (cancel?.isCancelled == true) {
-          throw const TranslateCancelled();
-        }
-        final req = TranslatePageRequest(
-          gid: layer.gid,
-          ser: layer.ser,
-          from: layer.sourceLang,
-          to: targetLang,
-          segments: [
-            for (final b in targetBubbles)
-              SourceSegment(b.id, b.sourceText, b.kind),
-          ],
-          context: context,
-          requestTimeoutSeconds: requestTimeoutSeconds,
-        );
-
-        final existingTexts =
-            layer.results[resultKey]?.currentVersion.texts ?? const {};
-        final existingRevs =
-            layer.results[resultKey]?.currentVersion.ocrRevisions ?? const {};
-        final translatedTexts = Map<String, String>.from(existingTexts);
-        final ocrRevisions = Map<String, int>.from(existingRevs);
-        for (final b in targetBubbles) {
-          ocrRevisions[b.id] = b.ocrRevision;
-        }
-
-        final sourceById = {for (final b in targetBubbles) b.id: b.sourceText};
-        final updatedThisRun = <String, String>{};
-        final costCny = await provider.estimateCostCny(req);
-        if (cancel?.isCancelled == true) {
-          throw const TranslateCancelled();
-        }
-        var received = 0;
-        await for (final chunk in provider.translatePage(req, cancel: cancel)) {
+        try {
           if (cancel?.isCancelled == true) {
             throw const TranslateCancelled();
           }
-          final src = sourceById[chunk.bubbleId];
-          if (src != null &&
-              src.trim().isNotEmpty &&
-              chunk.text.trim().isEmpty) {
-            continue;
+          final req = TranslatePageRequest(
+            gid: layer.gid,
+            ser: layer.ser,
+            from: layer.sourceLang,
+            to: targetLang,
+            segments: [
+              for (final b in targetBubbles)
+                SourceSegment(b.id, b.sourceText, b.kind),
+            ],
+            context: context,
+            requestTimeoutSeconds: requestTimeoutSeconds,
+          );
+
+          final existingTexts =
+              layer.results[resultKey]?.currentVersion.texts ?? const {};
+          final existingRevs =
+              layer.results[resultKey]?.currentVersion.ocrRevisions ?? const {};
+          final translatedTexts = Map<String, String>.from(existingTexts);
+          final ocrRevisions = Map<String, int>.from(existingRevs);
+          for (final b in targetBubbles) {
+            ocrRevisions[b.id] = b.ocrRevision;
           }
-          translatedTexts[chunk.bubbleId] = chunk.text;
-          updatedThisRun[chunk.bubbleId] = chunk.text;
-          received++;
-          final progress = 0.60 + (received / targetBubbles.length) * 0.25;
-          onChunk?.call(chunk.bubbleId, chunk.text, progress);
-        }
 
-        if (cancel?.isCancelled == true) {
-          throw const TranslateCancelled();
-        }
+          final sourceById = {
+            for (final b in targetBubbles) b.id: b.sourceText,
+          };
+          final updatedThisRun = <String, String>{};
+          final costCny = await provider.estimateCostCny(req);
+          if (cancel?.isCancelled == true) {
+            throw const TranslateCancelled();
+          }
+          var received = 0;
+          final iterator = StreamIterator<TranslateChunk>(
+            provider.translatePage(req, cancel: cancel),
+          );
+          try {
+            // Synchronously enter the provider's async* body so its request is
+            // initiated before releasing `onRequestDispatched` for the next
+            // page in a double-page spread.
+            var hasNextFuture = iterator.moveNext();
+            notifyDispatched();
+            while (await hasNextFuture) {
+              if (cancel?.isCancelled == true) {
+                throw const TranslateCancelled();
+              }
+              final chunk = iterator.current;
+              final src = sourceById[chunk.bubbleId];
+              if (src != null &&
+                  src.trim().isNotEmpty &&
+                  chunk.text.trim().isEmpty) {
+                hasNextFuture = iterator.moveNext();
+                continue;
+              }
+              translatedTexts[chunk.bubbleId] = chunk.text;
+              updatedThisRun[chunk.bubbleId] = chunk.text;
+              received++;
+              final progress = 0.60 + (received / targetBubbles.length) * 0.25;
+              onChunk?.call(chunk.bubbleId, chunk.text, progress);
+              hasNextFuture = iterator.moveNext();
+            }
+          } finally {
+            await iterator.cancel();
+          }
 
-        for (final b in targetBubbles) {
-          if (b.sourceText.trim().isNotEmpty) {
-            final translated = updatedThisRun[b.id];
-            if (translated == null || translated.trim().isEmpty) {
-              throw const SourceUnavailable(
-                'Translation provider returned empty translation',
-              );
+          if (cancel?.isCancelled == true) {
+            throw const TranslateCancelled();
+          }
+
+          for (final b in targetBubbles) {
+            if (b.sourceText.trim().isNotEmpty) {
+              final translated = updatedThisRun[b.id];
+              if (translated == null || translated.trim().isEmpty) {
+                throw const SourceUnavailable(
+                  'Translation provider returned empty translation',
+                );
+              }
             }
           }
-        }
 
-        final version = TranslationVersion(
-          texts: translatedTexts,
-          createdAt: DateTime.now().toUtc(),
-          ocrRevisions: ocrRevisions,
-          costCny: costCny,
-          model: provider.config.model,
-        );
-        if (cancel?.isCancelled == true) {
-          throw const TranslateCancelled();
+          final version = TranslationVersion(
+            texts: translatedTexts,
+            createdAt: DateTime.now().toUtc(),
+            ocrRevisions: ocrRevisions,
+            costCny: costCny,
+            model: provider.config.model,
+          );
+          if (cancel?.isCancelled == true) {
+            throw const TranslateCancelled();
+          }
+          final saved = await repository.upsertSourceVersion(
+            layer.imageKey,
+            resultKey: resultKey,
+            sourceId: provider.config.id,
+            version: version,
+            expectedDetectionGeneration: layer.detectionGeneration,
+          );
+          if (saved == null) {
+            // Detection generation moved forward or the layer was cleared while
+            // this network call was in flight; abort so callers (e.g. single-
+            // bubble source switch / retranslate) never pin or publish stale IDs.
+            throw const TranslateCancelled();
+          }
+          return saved;
+        } finally {
+          notifyDispatched();
         }
-        final saved = await repository.upsertSourceVersion(
-          layer.imageKey,
-          resultKey: resultKey,
-          sourceId: provider.config.id,
-          version: version,
-          expectedDetectionGeneration: layer.detectionGeneration,
-        );
-        if (saved == null) {
-          // Detection generation moved forward or the layer was cleared while
-          // this network call was in flight; abort so callers (e.g. single-
-          // bubble source switch / retranslate) never pin or publish stale IDs.
-          throw const TranslateCancelled();
-        }
-        return saved;
       },
     );
 

@@ -10349,10 +10349,10 @@ class L10n {
     );
   }
 
-  /// `The first source is the default. Built-in sources cannot be deleted. Long-press Translate while reading to switch anytime.`
+  /// `Drag to reorder. The first source is the default (built-in sources cannot be deleted). Long-press Translate while reading to switch anytime.`
   String get img_tr_set_sources_footer {
     return Intl.message(
-      'The first source is the default. Built-in sources cannot be deleted. Long-press Translate while reading to switch anytime.',
+      'Drag to reorder. The first source is the default (built-in sources cannot be deleted). Long-press Translate while reading to switch anytime.',
       name: 'img_tr_set_sources_footer',
       desc: '',
       args: [],
@@ -11251,6 +11251,106 @@ class L10n {
       name: 'img_tr_set_free_text_all',
       desc: '',
       args: [],
+    );
+  }
+
+  /// `Edit Translate API`
+  String get img_tr_api_edit_title {
+    return Intl.message(
+      'Edit Translate API',
+      name: 'img_tr_api_edit_title',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Leave blank to keep existing`
+  String get img_tr_api_key_keep_hint {
+    return Intl.message(
+      'Leave blank to keep existing',
+      name: 'img_tr_api_key_keep_hint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Confirm before translating`
+  String get img_tr_api_confirm_paid {
+    return Intl.message(
+      'Confirm before translating',
+      name: 'img_tr_api_confirm_paid',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `When on, prompts once per gallery before translating with this paid source. When off, starts translating immediately.`
+  String get img_tr_api_confirm_paid_desc {
+    return Intl.message(
+      'When on, prompts once per gallery before translating with this paid source. When off, starts translating immediately.',
+      name: 'img_tr_api_confirm_paid_desc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Current default`
+  String get img_tr_status_current_default {
+    return Intl.message(
+      'Current default',
+      name: 'img_tr_status_current_default',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Default: {source} · {tier}`
+  String img_tr_menu_default_source_subtitle(Object source, Object tier) {
+    return Intl.message(
+      'Default: $source · $tier',
+      name: 'img_tr_menu_default_source_subtitle',
+      desc: '',
+      args: [source, tier],
+    );
+  }
+
+  /// `Translate with paid source "{source}" (~{cost}/page)?`
+  String img_tr_notice_confirm_paid_enable(Object source, Object cost) {
+    return Intl.message(
+      'Translate with paid source "$source" (~$cost/page)?',
+      name: 'img_tr_notice_confirm_paid_enable',
+      desc: '',
+      args: [source, cost],
+    );
+  }
+
+  /// `Translate with paid source "{source}"?`
+  String img_tr_notice_confirm_paid_enable_unknown(Object source) {
+    return Intl.message(
+      'Translate with paid source "$source"?',
+      name: 'img_tr_notice_confirm_paid_enable_unknown',
+      desc: '',
+      args: [source],
+    );
+  }
+
+  /// `Continue`
+  String get img_tr_notice_continue_translate {
+    return Intl.message(
+      'Continue',
+      name: 'img_tr_notice_continue_translate',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Use {source}`
+  String img_tr_notice_use_free_source(Object source) {
+    return Intl.message(
+      'Use $source',
+      name: 'img_tr_notice_use_free_source',
+      desc: '',
+      args: [source],
     );
   }
 }

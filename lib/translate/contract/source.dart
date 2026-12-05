@@ -14,6 +14,8 @@ enum TranslateSourceKind {
 
 enum TranslateCostTier { offline, free, paid }
 
+const Object _sourceConfigUnset = Object();
+
 @immutable
 class TranslateSourceConfig {
   const TranslateSourceConfig({
@@ -28,6 +30,7 @@ class TranslateSourceConfig {
     this.promptVersion,
     this.secretRef,
     this.priceCnyPer1kTokens,
+    this.confirmBeforeTranslate = true,
     this.extra = const {},
   });
 
@@ -50,6 +53,7 @@ class TranslateSourceConfig {
         promptVersion: json['promptVersion'] as String?,
         secretRef: json['secretRef'] as String?,
         priceCnyPer1kTokens: (json['priceCnyPer1kTokens'] as num?)?.toDouble(),
+        confirmBeforeTranslate: json['confirmBeforeTranslate'] as bool? ?? true,
         extra: json['extra'] as Map<String, Object?>? ?? const {},
       );
 
@@ -67,9 +71,54 @@ class TranslateSourceConfig {
   final String? secretRef;
   final double? priceCnyPer1kTokens;
 
+  /// When `true` (default) on a paid source, prompts once per gallery before
+  /// starting translation or switching into this source.
+  final bool confirmBeforeTranslate;
+
   /// Non-secret, JSON-encodable provider options.
   final Map<String, Object?> extra;
   bool get autoAllowed => cost != TranslateCostTier.paid;
+
+  /// Returns a copy with specified fields updated. Nullable fields accept
+  /// explicit `null` to clear them.
+  TranslateSourceConfig copyWith({
+    String? id,
+    TranslateSourceKind? kind,
+    String? displayName,
+    bool? builtin,
+    TranslateCostTier? cost,
+    bool? enabled,
+    Object? endpoint = _sourceConfigUnset,
+    Object? model = _sourceConfigUnset,
+    Object? promptVersion = _sourceConfigUnset,
+    Object? secretRef = _sourceConfigUnset,
+    Object? priceCnyPer1kTokens = _sourceConfigUnset,
+    bool? confirmBeforeTranslate,
+    Map<String, Object?>? extra,
+  }) => TranslateSourceConfig(
+    id: id ?? this.id,
+    kind: kind ?? this.kind,
+    displayName: displayName ?? this.displayName,
+    builtin: builtin ?? this.builtin,
+    cost: cost ?? this.cost,
+    enabled: enabled ?? this.enabled,
+    endpoint: identical(endpoint, _sourceConfigUnset)
+        ? this.endpoint
+        : endpoint as Uri?,
+    model: identical(model, _sourceConfigUnset) ? this.model : model as String?,
+    promptVersion: identical(promptVersion, _sourceConfigUnset)
+        ? this.promptVersion
+        : promptVersion as String?,
+    secretRef: identical(secretRef, _sourceConfigUnset)
+        ? this.secretRef
+        : secretRef as String?,
+    priceCnyPer1kTokens: identical(priceCnyPer1kTokens, _sourceConfigUnset)
+        ? this.priceCnyPer1kTokens
+        : priceCnyPer1kTokens as double?,
+    confirmBeforeTranslate:
+        confirmBeforeTranslate ?? this.confirmBeforeTranslate,
+    extra: extra ?? this.extra,
+  );
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -83,6 +132,7 @@ class TranslateSourceConfig {
     'promptVersion': promptVersion,
     'secretRef': secretRef,
     'priceCnyPer1kTokens': priceCnyPer1kTokens,
+    'confirmBeforeTranslate': confirmBeforeTranslate,
     'extra': extra,
   };
 
@@ -103,6 +153,7 @@ class TranslateSourceConfig {
         other.promptVersion == promptVersion &&
         other.secretRef == secretRef &&
         other.priceCnyPer1kTokens == priceCnyPer1kTokens &&
+        other.confirmBeforeTranslate == confirmBeforeTranslate &&
         _jsonValueEquals(other.extra, extra);
   }
 
@@ -119,6 +170,7 @@ class TranslateSourceConfig {
     promptVersion,
     secretRef,
     priceCnyPer1kTokens,
+    confirmBeforeTranslate,
     _jsonValueHash(extra),
   );
 }

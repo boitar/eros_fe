@@ -6040,7 +6040,11 @@ void main() {
       );
       addTearDown(controllerA.dispose);
 
-      await controllerA.setEnabled(true, sourceId: 'custom:slow-llm');
+      await controllerA.setEnabled(
+        true,
+        sourceId: 'custom:slow-llm',
+        confirmed: true,
+      );
       final deadlineA = DateTime.now().add(const Duration(seconds: 3));
       while (controllerA.snapshot.value.notice is! TranslateErrorNotice &&
           DateTime.now().isBefore(deadlineA)) {
@@ -6095,7 +6099,11 @@ void main() {
       );
       addTearDown(controllerB.dispose);
 
-      await controllerB.setEnabled(true, sourceId: 'custom:slow-llm');
+      await controllerB.setEnabled(
+        true,
+        sourceId: 'custom:slow-llm',
+        confirmed: true,
+      );
       final deadlineB = DateTime.now().add(const Duration(seconds: 3));
       while ((controllerB.snapshot.value.activeSourceId != 'google' ||
               controllerB.page(1).value.phase != PageTranslatePhase.ready) &&
@@ -6228,7 +6236,11 @@ void main() {
       );
       addTearDown(controller.dispose);
 
-      await controller.setEnabled(true, sourceId: 'custom:unlimited-llm');
+      await controller.setEnabled(
+        true,
+        sourceId: 'custom:unlimited-llm',
+        confirmed: true,
+      );
       final deadline = DateTime.now().add(const Duration(seconds: 3));
       while (controller.page(1).value.phase != PageTranslatePhase.failed &&
           DateTime.now().isBefore(deadline)) {

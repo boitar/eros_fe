@@ -264,6 +264,7 @@ class ImageTranslateService implements ImageTranslateHost {
       model: draft.model,
       secretRef: secretRef,
       priceCnyPer1kTokens: draft.priceCnyPer1kTokens,
+      confirmBeforeTranslate: draft.confirmBeforeTranslate,
     );
 
     await updateSettings(
@@ -273,6 +274,51 @@ class ImageTranslateService implements ImageTranslateHost {
       ),
     );
     return config;
+  }
+
+  @override
+  Future<TranslateSourceConfig> updateCustomSource(
+    String id,
+    TranslateSourceDraft draft, {
+    String? apiKey,
+  }) async {
+    if (registry.isBuiltinId(id)) {
+      throw StateError('Cannot edit built-in source $id');
+    }
+    final currentSources = _settings.value.customSources;
+    final idx = currentSources.indexWhere((s) => s.id == id);
+    if (idx < 0) {
+      throw StateError('Custom source $id not found');
+    }
+    final existing = currentSources[idx];
+    var secretRef = existing.secretRef;
+    final trimmedKey = apiKey?.trim();
+    if (trimmedKey != null && trimmedKey.isNotEmpty) {
+      secretRef ??= 'custom:$id';
+      await secretStore.write(secretRef, trimmedKey);
+    }
+
+    final updated = existing.copyWith(
+      kind: draft.kind,
+      displayName: draft.displayName,
+      builtin: false,
+      endpoint: draft.endpoint,
+      model: draft.model,
+      secretRef: secretRef,
+      priceCnyPer1kTokens: draft.priceCnyPer1kTokens,
+      confirmBeforeTranslate: draft.confirmBeforeTranslate,
+    );
+
+    await updateSettings((old) {
+      final list = List<TranslateSourceConfig>.of(old.customSources);
+      final targetIdx = list.indexWhere((s) => s.id == id);
+      if (targetIdx < 0) {
+        throw StateError('Custom source $id not found');
+      }
+      list[targetIdx] = updated;
+      return old.copyWith(customSources: list);
+    });
+    return updated;
   }
 
   @override
@@ -298,7 +344,19 @@ class ImageTranslateService implements ImageTranslateHost {
   Future<SourceTestResult> testSource(
     TranslateSourceDraft draft, {
     String? apiKey,
+    String? existingSourceId,
   }) async {
+    var effectiveApiKey = apiKey?.trim();
+    if ((effectiveApiKey == null || effectiveApiKey.isEmpty) &&
+        existingSourceId != null) {
+      final existing = _settings.value.customSources
+          .where((s) => s.id == existingSourceId)
+          .firstOrNull;
+      final ref = existing?.secretRef;
+      if (ref != null && ref.isNotEmpty) {
+        effectiveApiKey = await secretStore.read(ref);
+      }
+    }
     final tempConfig = TranslateSourceConfig(
       id: 'test-probe',
       kind: draft.kind,
@@ -308,6 +366,7 @@ class ImageTranslateService implements ImageTranslateHost {
       endpoint: draft.endpoint,
       model: draft.model,
       priceCnyPer1kTokens: draft.priceCnyPer1kTokens,
+      confirmBeforeTranslate: draft.confirmBeforeTranslate,
     );
     final targetLang = _settings.value.targetLang;
     final requestTimeoutSeconds = _settings.value.requestTimeoutSeconds;
@@ -319,7 +378,7 @@ class ImageTranslateService implements ImageTranslateHost {
           config: tempConfig,
           secretStore: secretStore,
           httpClient: httpClient,
-          ephemeralApiKey: apiKey,
+          ephemeralApiKey: effectiveApiKey,
         );
         return provider.testConnection(
           to: targetLang,
@@ -330,7 +389,7 @@ class ImageTranslateService implements ImageTranslateHost {
           config: tempConfig,
           secretStore: secretStore,
           httpClient: httpClient,
-          ephemeralApiKey: apiKey,
+          ephemeralApiKey: effectiveApiKey,
         );
         return provider.testConnection(
           to: targetLang,

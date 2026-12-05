@@ -44,6 +44,15 @@ class ViewExtReaderImageSource implements ReaderImageSource {
   @override
   int get fileCount => controller.vState.fileCount;
 
+  /// Returns the 1-based page serials visible in the same spread/group as [ser],
+  /// strictly ordered as `[primaryReadingPage, secondaryReadingPage]`.
+  ///
+  /// Both `leftToRight` and `rightToLeft` double-page views place the first item
+  /// of `pagination.imagesForPage(pageIndex)` (the smaller page number) on the
+  /// first-read side (`DoublePageView` + `ReaderSpreadLayout(reverse: viewMode
+  /// == ViewMode.rightToLeft)` puts the smaller serial on the right screen in
+  /// RTL and on the left screen in LTR). Therefore `[smallSer, largeSer]` is
+  /// already in reading order under BOTH directions — NEVER reverse it for RTL.
   @override
   List<int> groupOf(int ser) {
     final total = fileCount;
