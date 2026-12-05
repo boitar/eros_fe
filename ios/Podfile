@@ -29,11 +29,12 @@ end
 
 require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
 
-# iOS uses native CoreML for on-device translation; replace flutter_onnxruntime
-# with our zero-dependency stub pod so onnxruntime-c/objc are omitted from the IPA.
+# iOS uses native CoreML and Apple Translation.framework for on-device translation;
+# replace flutter_onnxruntime and google_mlkit_translation with zero-dependency stub pods
+# so onnxruntime-c/objc and MLKitTranslate/TFLite are omitted from the IPA (Android retains both).
 def flutter_get_plugins_list(dependencies_hash, platform)
   super(dependencies_hash, platform).reject do |plugin|
-    plugin['name'] == 'flutter_onnxruntime'
+    %w[flutter_onnxruntime google_mlkit_translation].include?(plugin['name'])
   end
 end
 
@@ -46,6 +47,7 @@ target 'Runner' do
   use_modular_headers!
 
   pod 'flutter_onnxruntime', :path => 'Runner/Podspecs/flutter_onnxruntime_stub'
+  pod 'google_mlkit_translation', :path => 'Runner/Podspecs/google_mlkit_translation_stub'
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
 end
@@ -58,7 +60,6 @@ post_install do |installer|
     MLKitCommon
     MLKitLanguageID
     MLKitNaturalLanguage
-    MLKitTranslate
     MLKitVision
     google_mlkit_barcode_scanning
     google_mlkit_commons

@@ -71,10 +71,8 @@ PODS:
     - Flutter
     - google_mlkit_commons
     - GoogleMLKit/LanguageID (~> 7.0.0)
-  - google_mlkit_translation (0.13.0):
+  - google_mlkit_translation (0.0.1):
     - Flutter
-    - google_mlkit_commons
-    - GoogleMLKit/Translate (~> 7.0.0)
   - GoogleDataTransport (10.1.0):
     - nanopb (~> 3.30910.0)
     - PromisesObjC (~> 2.4)
@@ -86,9 +84,6 @@ PODS:
     - MLKitLanguageID (~> 7.0.0)
   - GoogleMLKit/MLKitCore (7.0.0):
     - MLKitCommon (~> 12.0.0)
-  - GoogleMLKit/Translate (7.0.0):
-    - GoogleMLKit/MLKitCore
-    - MLKitTranslate (~> 6.0.0)
   - GoogleToolboxForMac/Defines (4.2.1)
   - GoogleToolboxForMac/Logger (4.2.1):
     - GoogleToolboxForMac/Defines (= 4.2.1)
@@ -136,9 +131,6 @@ PODS:
     - GoogleToolboxForMac/StringEncoding (< 5.0, >= 4.2.1)
     - GTMSessionFetcher/Core (< 4.0, >= 3.3.2)
     - MLKitCommon (~> 12.0)
-  - MLKitTranslate (6.0.0):
-    - MLKitNaturalLanguage (~> 8.0)
-    - SSZipArchive (< 3.0, >= 2.5.5)
   - MLKitVision (8.0.0):
     - GoogleToolboxForMac/Logger (< 5.0, >= 4.2.1)
     - "GoogleToolboxForMac/NSData+zlib (< 5.0, >= 4.2.1)"
@@ -183,7 +175,6 @@ PODS:
   - sqflite_darwin (0.0.4):
     - Flutter
     - FlutterMacOS
-  - SSZipArchive (2.6.0)
   - SwiftyGif (5.4.5)
   - system_network_proxy (0.0.1):
     - Flutter
@@ -213,7 +204,7 @@ DEPENDENCIES:
   - google_mlkit_barcode_scanning (from `.symlinks/plugins/google_mlkit_barcode_scanning/ios`)
   - google_mlkit_commons (from `.symlinks/plugins/google_mlkit_commons/ios`)
   - google_mlkit_language_id (from `.symlinks/plugins/google_mlkit_language_id/ios`)
-  - google_mlkit_translation (from `.symlinks/plugins/google_mlkit_translation/ios`)
+  - google_mlkit_translation (from `Runner/Podspecs/google_mlkit_translation_stub`)
   - image_gallery_saver_plus (from `.symlinks/plugins/image_gallery_saver_plus/ios`)
   - image_picker_ios (from `.symlinks/plugins/image_picker_ios/ios`)
   - isar_community_flutter_libs (from `.symlinks/plugins/isar_community_flutter_libs/ios`)
@@ -251,14 +242,12 @@ SPEC REPOS:
     - MLKitCommon
     - MLKitLanguageID
     - MLKitNaturalLanguage
-    - MLKitTranslate
     - MLKitVision
     - nanopb
     - OrderedSet
     - PromisesObjC
     - SDWebImage
     - Sentry
-    - SSZipArchive
     - SwiftyGif
 
 EXTERNAL SOURCES:
@@ -291,7 +280,7 @@ EXTERNAL SOURCES:
   google_mlkit_language_id:
     :path: ".symlinks/plugins/google_mlkit_language_id/ios"
   google_mlkit_translation:
-    :path: ".symlinks/plugins/google_mlkit_translation/ios"
+    :path: Runner/Podspecs/google_mlkit_translation_stub
   image_gallery_saver_plus:
     :path: ".symlinks/plugins/image_gallery_saver_plus/ios"
   image_picker_ios:
@@ -354,7 +343,7 @@ SPEC CHECKSUMS:
   google_mlkit_barcode_scanning: 8f5987f244a43fe1167689c548342a5174108159
   google_mlkit_commons: 2abe6a70e1824e431d16a51085cb475b672c8aab
   google_mlkit_language_id: cbee6db1778d8e28a1eceb32548e8cad4e1bcef7
-  google_mlkit_translation: 0af4cf99ea8459b5864e4c89e36a7c45a1300ef6
+  google_mlkit_translation: f05bf66b4e4733b8db439bd61fd26752471a059a
   GoogleDataTransport: aae35b7ea0c09004c3797d53c8c41f66f219d6a7
   GoogleMLKit: eff9e23ec1d90ea4157a1ee2e32a4f610c5b3318
   GoogleToolboxForMac: d1a2cbf009c453f4d6ded37c105e2f67a32206d8
@@ -370,7 +359,6 @@ SPEC CHECKSUMS:
   MLKitCommon: 07c2c33ae5640e5380beaaa6e4b9c249a205542d
   MLKitLanguageID: f52e378d875f1a5e67ac0f259ebddaab95faa1c7
   MLKitNaturalLanguage: 1faece38017b0cf8eb49ac69cff10cb419f68c01
-  MLKitTranslate: 2082cce437292f2f7477bfef02022ef69d8e77aa
   MLKitVision: 45e79d68845a2de77e2dd4d7f07947f0ed157b0e
   nanopb: fad817b59e0457d11a5dfbde799381cd727c1275
   objective_c: 89e720c30d716b036faf9c9684022048eee1eee2
@@ -388,7 +376,6 @@ SPEC CHECKSUMS:
   share_plus: 50da8cb520a8f0f65671c6c6a99b3617ed10a58a
   shared_preferences_foundation: 9e1978ff2562383bd5676f64ec4e9aa8fa06a6f7
   sqflite_darwin: 20b2a3a3b70e43edae938624ce550a3cbf66a3d0
-  SSZipArchive: 8a6ee5677c8e304bebc109e39cf0da91ccef22ea
   SwiftyGif: 706c60cf65fa2bc5ee0313beece843c8eb8194d4
   system_network_proxy: c0b2ba3a6d877b4861e22300ecfb60df4d200382
   system_proxy: df8f85da9db052f93da22ceb2a8f87b3058c2eb3
@@ -397,6 +384,6 @@ SPEC CHECKSUMS:
   wakelock_plus: e29112ab3ef0b318e58cfa5c32326458be66b556
   webview_cookie_manager_plus: 12fb24c0f41106698164b53accddee92d4570cf8
 
-PODFILE CHECKSUM: be4950bd07feb6ebb1351a909af1f65c15d7cf73
+PODFILE CHECKSUM: 008f00c5949674850f42e6513769cb4b2b898ab7
 
 COCOAPODS: 1.16.2
