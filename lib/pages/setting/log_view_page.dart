@@ -225,7 +225,7 @@ class _LogViewPageState extends State<LogViewPage> {
     Future<void> share() =>
         ShareService.shareFiles([XFile(logFile.path)], context: context);
 
-    return SettingScaffold(
+    final Widget scaffold = SettingScaffold(
       title: widget.title,
       actions: <NativeNavigationAction>[
         NativeNavigationAction(
@@ -321,6 +321,12 @@ class _LogViewPageState extends State<LogViewPage> {
           },
         ),
       ),
+    );
+
+    return PrimaryScrollController(
+      controller: _scrollController,
+      automaticallyInheritForPlatforms: const <TargetPlatform>{},
+      child: scaffold,
     );
   }
 }

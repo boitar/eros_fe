@@ -50,6 +50,8 @@ class DownloadTab extends StatefulWidget {
 class _DownloadTabState extends State<DownloadTab> {
   final DownloadViewController controller = Get.find();
   late PageController pageController;
+  final ScrollController _galleryScrollController = ScrollController();
+  final ScrollController _archiverScrollController = ScrollController();
   final _nativeEdgeProgress = ScrollEdgeProgressController(
     revealDistance: LiquidGlassEdgeTokens.reveal,
   );
@@ -65,6 +67,8 @@ class _DownloadTabState extends State<DownloadTab> {
   @override
   void dispose() {
     pageController.dispose();
+    _galleryScrollController.dispose();
+    _archiverScrollController.dispose();
     _nativeEdgeProgress.dispose();
     super.dispose();
   }
@@ -79,12 +83,14 @@ class _DownloadTabState extends State<DownloadTab> {
       ScrollEdgeProgressListener(
         controller: _nativeEdgeProgress,
         page: 0,
-        child: const DownloadGalleryView(),
+        child: DownloadGalleryView(scrollController: _galleryScrollController),
       ),
       ScrollEdgeProgressListener(
         controller: _nativeEdgeProgress,
         page: 1,
-        child: const DownloadArchiverView(),
+        child: DownloadArchiverView(
+          scrollController: _archiverScrollController,
+        ),
       ),
     ];
 
@@ -127,6 +133,14 @@ class _DownloadTabState extends State<DownloadTab> {
     );
     return Obx(() {
       final settings = Get.find<EhSettingService>();
+      final activeScrollController = currIndex == 1
+          ? _archiverScrollController
+          : _galleryScrollController;
+      Widget wrapPrimary(Widget child) => PrimaryScrollController(
+        controller: activeScrollController,
+        automaticallyInheritForPlatforms: const <TargetPlatform>{},
+        child: child,
+      );
       void select(int index) => pageController.animateToPage(
         index,
         duration: MediaQuery.disableAnimationsOf(context)
@@ -135,7 +149,8 @@ class _DownloadTabState extends State<DownloadTab> {
         curve: Curves.easeOutCubic,
       );
       if (native) {
-        return NativeNavigationPage(
+        return wrapPrimary(
+          NativeNavigationPage(
           tabId: EHRoutes.download,
           chrome: NativePageChrome(
             title: _title,
@@ -185,6 +200,7 @@ class _DownloadTabState extends State<DownloadTab> {
               child: pages,
             ),
           ),
+        ),
         );
       }
       if (settings.liquidGlass &&
@@ -192,7 +208,8 @@ class _DownloadTabState extends State<DownloadTab> {
               GlassMode.off)) {
         final layout = settings.liquidGlassTopBarLayout;
         final safeTop = MediaQuery.paddingOf(context).top;
-        return DownloadGlassScaffold(
+        return wrapPrimary(
+          DownloadGlassScaffold(
           edgeProgress: _nativeEdgeProgress,
           header: DownloadGlassHeader(
             title: _title,
@@ -215,9 +232,11 @@ class _DownloadTabState extends State<DownloadTab> {
             activePage: currIndex,
             child: pages,
           ),
+        ),
         );
       }
-      return CupertinoPageScaffold(
+      return wrapPrimary(
+        CupertinoPageScaffold(
         navigationBar: CupertinoNavigationBar(
           padding: const EdgeInsetsDirectional.only(end: 16),
           middle: middle,
@@ -259,6 +278,7 @@ class _DownloadTabState extends State<DownloadTab> {
           ),
         ),
         child: pages,
+      ),
       );
     });
   }
@@ -562,7 +582,9 @@ class DownloadGlassHeader extends StatelessWidget {
 }
 
 class DownloadArchiverView extends StatefulWidget {
-  const DownloadArchiverView({super.key});
+  const DownloadArchiverView({super.key, this.scrollController});
+
+  final ScrollController? scrollController;
 
   @override
   State<DownloadArchiverView> createState() => _DownloadArchiverViewState();
@@ -581,6 +603,7 @@ class _DownloadArchiverViewState extends State<DownloadArchiverView>
       bottom: false,
       child: AnimatedList(
         key: controller.animatedArchiverListKey,
+        controller: widget.scrollController,
         padding: EdgeInsets.only(
           // Download cards already contribute a 5pt top margin.
           top:
@@ -603,7 +626,9 @@ class _DownloadArchiverViewState extends State<DownloadArchiverView>
 }
 
 class DownloadGalleryView extends StatefulWidget {
-  const DownloadGalleryView({super.key});
+  const DownloadGalleryView({super.key, this.scrollController});
+
+  final ScrollController? scrollController;
 
   @override
   State<DownloadGalleryView> createState() => _DownloadGalleryViewState();
@@ -705,6 +730,7 @@ class _DownloadGalleryViewState extends State<DownloadGalleryView>
                           key: const ValueKey<String>(
                             'download-gallery-filtered-list',
                           ),
+                          controller: widget.scrollController,
                           padding: EdgeInsets.only(
                             top: showUpdateStrip ? 2 : topPadding,
                             bottom: context.mediaQueryPadding.bottom,
@@ -724,6 +750,7 @@ class _DownloadGalleryViewState extends State<DownloadGalleryView>
                         )
                       : AnimatedList(
                           key: controller.animatedGalleryListKey,
+                          controller: widget.scrollController,
                           padding: EdgeInsets.only(
                             top: showUpdateStrip ? 2 : topPadding,
                             bottom: context.mediaQueryPadding.bottom,

@@ -328,7 +328,11 @@ class _FavoriteTabTabBarPageState extends State<FavoriteTabTabBarPage>
                       ),
                     ],
                   ),
-            child: _buildPage(context),
+            child: PrimaryScrollController(
+              controller: _headerScrollController,
+              automaticallyInheritForPlatforms: const <TargetPlatform>{},
+              child: _buildPage(context),
+            ),
           ),
         );
       },

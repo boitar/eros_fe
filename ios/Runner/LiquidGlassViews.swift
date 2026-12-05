@@ -701,6 +701,7 @@ private final class LiquidGlassCategoryCore: NSObject,
             root.addSubview(effect)
         }
         controls.accessibilityIdentifier = "liquid-glass-category-scroll"
+        controls.scrollsToTop = false
         controls.hideEdgeEffects()
         controls.showsHorizontalScrollIndicator = false
         controls.alwaysBounceHorizontal = false
