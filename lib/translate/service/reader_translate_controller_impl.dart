@@ -216,6 +216,15 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final enabledChanged = on != old.enabled;
     if (sourceChanged) {
       _sourceGeneration++;
+      _cancelStaleGenerationFlights(
+        prefetchOnly: true,
+        currentSourceGeneration: _sourceGeneration,
+      );
+      _cancelStaleGenerationFlights(
+        sourceId: nextSourceId,
+        targetLang: _settings.targetLang,
+        currentSourceGeneration: _sourceGeneration,
+      );
     }
 
     ReaderTranslateNotice? notice = old.notice;
@@ -231,7 +240,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         notice = const FirstUseLongPressHint();
       }
     } else {
-      // Turning off cancels queued (not-started) prefetch tasks.
+      // Turning off cancels queued tasks and in-flight prefetches.
+      _cancelStaleGenerationFlights(
+        prefetchOnly: true,
+        currentSourceGeneration: -1,
+      );
       scheduler.lanes.cancelQueuedWhere(_isReaderTag);
     }
 
@@ -277,8 +290,19 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       return;
     }
 
-    // Cancel queued prefetch tasks for the previous source.
+    // Cancel queued prefetch tasks, in-flight prefetches from previous
+    // generations, and any stale same-(sourceId, targetLang) flights so a late
+    // A1 from an earlier generation can never overwrite A2 on A -> B -> A.
     _sourceGeneration++;
+    _cancelStaleGenerationFlights(
+      prefetchOnly: true,
+      currentSourceGeneration: _sourceGeneration,
+    );
+    _cancelStaleGenerationFlights(
+      sourceId: sourceId,
+      targetLang: _settings.targetLang,
+      currentSourceGeneration: _sourceGeneration,
+    );
     scheduler.lanes.cancelQueuedWhere(_isPrefetchTag);
 
     _updateSnapshot(
@@ -763,6 +787,41 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       _snapshot.value.activeSourceId == sourceId &&
       _settings.targetLang == targetLang;
 
+  /// Cancels stale in-flight page pipelines from earlier `_sourceGeneration`
+  /// values matching the optional filters, also removing queued prefetch tasks.
+  void _cancelStaleGenerationFlights({
+    int? ser,
+    String? sourceId,
+    String? targetLang,
+    bool prefetchOnly = false,
+    required int currentSourceGeneration,
+  }) {
+    for (final entry in _inFlightPages.entries.toList()) {
+      final key = entry.key;
+      final flight = entry.value;
+      if (key.$4 == currentSourceGeneration) {
+        continue;
+      }
+      if (prefetchOnly && !flight.isPrefetch) {
+        continue;
+      }
+      if (ser != null && key.$1 != ser) {
+        continue;
+      }
+      if (sourceId != null && key.$2 != sourceId) {
+        continue;
+      }
+      if (targetLang != null && key.$3 != targetLang) {
+        continue;
+      }
+      flight.cancel.cancel();
+      if (flight.isPrefetch) {
+        final prefetchTag = _prefetchTag(key.$1);
+        scheduler.lanes.cancelQueuedWhere((tag) => tag == prefetchTag);
+      }
+    }
+  }
+
   Future<void> _translatePageInternal(
     int ser, {
     required int priority,
@@ -792,6 +851,14 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         scheduler.lanes.cancelQueuedWhere((tag) => tag == prefetchTag);
       }
     }
+    // Also cancel any lingering earlier-generation flight for the exact same
+    // (ser, sourceId, targetLang) so a late completion from A1 never reverts A2.
+    _cancelStaleGenerationFlights(
+      ser: ser,
+      sourceId: jobSourceId,
+      targetLang: jobTargetLang,
+      currentSourceGeneration: jobSourceGeneration,
+    );
     final jobId = _allocatePageJobId(ser);
     final cancel = SimpleCancelToken();
     final future = _runPagePipeline(
@@ -1619,6 +1686,15 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       _lastFontSize = _settings.fontSize;
       _lastHorizontal = _settings.horizontal;
       _sourceGeneration++;
+      _cancelStaleGenerationFlights(
+        prefetchOnly: true,
+        currentSourceGeneration: _sourceGeneration,
+      );
+      _cancelStaleGenerationFlights(
+        sourceId: _snapshot.value.activeSourceId,
+        targetLang: _settings.targetLang,
+        currentSourceGeneration: _sourceGeneration,
+      );
       scheduler.lanes.cancelQueuedWhere(_isPrefetchTag);
       if (_snapshot.value.enabled) {
         _scheduleCurrentAndPrefetch(jump: false);

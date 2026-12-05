@@ -5279,6 +5279,159 @@ void main() {
       );
       expect(controller.page(2).value.failure, isNull);
     });
+
+    test('A -> B -> A rapid switch cancels earlier-generation A1 so late successful V_A1 never overwrites V_A2 in cache or UI', () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'phase1_aba_late_ok',
+      );
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final sample = _drawColoredBubble(
+        bg: img.ColorRgba8(248, 248, 248, 255),
+        ink: img.ColorRgba8(20, 20, 20, 255),
+      );
+      final pngBytes = Uint8List.fromList(img.encodePng(sample.image));
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      // Pre-seed v3 detection cache without translations so source A & B enter
+      // provider translation directly on page 1.
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:aba-ok-p1',
+          gid: '255',
+          ser: 1,
+          imageWidth: 320,
+          imageHeight: 420,
+          detectorId: 'det',
+          ocrId: 'ocr',
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          detectionGeneration: 1,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          bubbles: [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: sample.textBox,
+              bubbleBox: sample.bubbleBox,
+              orientation: TextOrientation.vertical,
+              sourceText: '测试台词',
+            ),
+          ],
+          results: const {},
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+
+      final a1Entered = Completer<void>();
+      final a1Release = Completer<void>();
+      final bEntered = Completer<void>();
+      final bRelease = Completer<void>();
+      var aSeq = 0;
+
+      final bridge = _CallbackNativeTranslateBridge((texts) async {
+        final seq = ++aSeq;
+        if (seq == 1) {
+          a1Entered.complete();
+          await a1Release.future;
+          // Late SUCCESS return (not an error) from stale A1.
+          return [for (final t in texts) 'V_A1:$t'];
+        }
+        return [for (final t in texts) 'V_A2:$t'];
+      });
+      final googleProvider = GoogleProvider(
+        translateFn: (text, {required from, required to}) async {
+          if (!bEntered.isCompleted) {
+            bEntered.complete();
+          }
+          await bRelease.future;
+          return 'V_B:$text';
+        },
+      );
+      final registry = ProviderRegistry(
+        nativeBridge: bridge,
+        secretStore: InMemorySecretStore(),
+        googleProvider: googleProvider,
+        isWindowsOverride: false,
+      );
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _CountingBoxDetector(const []),
+        ocr: _StepReportingOcr(stepsPerCrop: 3),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final settingsNotifier = ValueNotifier(
+        const ImageTranslateSettings(prefetch: PrefetchPolicy.p1),
+      );
+      addTearDown(settingsNotifier.dispose);
+      final modelNotifier = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelNotifier.dispose);
+
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: '255',
+          galleryLanguage: 'japanese',
+          images: _SinglePageImageSource('eh:aba-ok-p1', pngBytes),
+        ),
+        settingsListenable: settingsNotifier,
+        updateSettings: (fn) async {
+          settingsNotifier.value = fn(settingsNotifier.value);
+        },
+        repository: repo,
+        patchStore: patchStore,
+        registry: registry,
+        scheduler: scheduler,
+        deviceCondition: _StubDeviceConditionProbe(),
+        modelStateListenable: modelNotifier,
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller.dispose);
+
+      // 1. Start A1 on 'system' -> blocks in provider.translate.
+      await controller.setEnabled(true);
+      await a1Entered.future;
+
+      // 2. Switch A -> B ('google') -> B blocks in provider.translate.
+      await controller.switchSource('google');
+      await bEntered.future;
+
+      // 3. Switch B -> A ('system') -> cancels stale A1, runs A2, writes V_A2.
+      await controller.switchSource('system');
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (controller.page(1).value.phase != PageTranslatePhase.ready &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(controller.page(1).value.phase, equals(PageTranslatePhase.ready));
+      expect(controller.page(1).value.bubbles.first.text, equals('V_A2:测试台词'));
+
+      // 4. Release stale A1 (returning V_A1 cleanly) and B (returning V_B).
+      a1Release.complete();
+      bRelease.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      // A1 must be blocked from persisting so cached `current` & UI stay V_A2,
+      // while distinct-source B is still silently cached under google's key.
+      final cached = (await repo.getLayer('eh:aba-ok-p1'))!;
+      final sysResult = cached.results['system:v1:-:zh-Hans']!;
+      expect(sysResult.versions, hasLength(1));
+      expect(sysResult.currentVersion.texts['b0'], equals('V_A2:测试台词'));
+      expect(
+        cached.results['google:v1:-:zh-Hans']?.currentVersion.texts['b0'],
+        equals('V_B:测试台词'),
+      );
+      expect(controller.page(1).value.bubbles.first.text, equals('V_A2:测试台词'));
+      expect(controller.page(1).value.failure, isNull);
+    });
   });
 }
 
