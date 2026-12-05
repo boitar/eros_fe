@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:eros_fe/adaptive/native_navigation.dart';
 import 'package:eros_fe/component/setting/setting_scaffold.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/translate/translate.dart';
@@ -65,6 +66,15 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
     });
   }
 
+  bool get _canSave {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) {
+      return false;
+    }
+    final uri = Uri.tryParse(_endpointController.text.trim());
+    return uri != null && uri.hasScheme && uri.host.isNotEmpty;
+  }
+
   double? get _parsedPrice => double.tryParse(_priceController.text.trim());
 
   double? get _estimatedPageCost {
@@ -100,8 +110,11 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
   }
 
   Future<void> _testConnection() async {
+    if (_testing) {
+      return;
+    }
     final draft = _buildDraft();
-    if (draft == null || _testing) {
+    if (draft == null) {
       return;
     }
     setState(() {
@@ -116,6 +129,17 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
       if (mounted) {
         setState(() => _testResult = res);
       }
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _testResult = SourceTestResult(
+            ok: false,
+            failure: error is TranslateFailure
+                ? error
+                : SourceUnavailable(error.toString()),
+          ),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() => _testing = false);
@@ -124,8 +148,11 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
   }
 
   Future<void> _save() async {
+    if (_saving) {
+      return;
+    }
     final draft = _buildDraft();
-    if (draft == null || _saving) {
+    if (draft == null) {
       return;
     }
     setState(() => _saving = true);
@@ -136,6 +163,10 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
       );
       if (mounted) {
         Navigator.of(context).pop(true);
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _validationError = error.toString());
       }
     } finally {
       if (mounted) {
@@ -148,17 +179,31 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
   Widget build(BuildContext context) {
     final l10n = L10n.of(context);
     final est = _estimatedPageCost;
+    final canSave = _canSave;
 
     return SettingScaffold(
       title: l10n.img_tr_api_title,
+      actions: <NativeNavigationAction>[
+        NativeNavigationAction(
+          id: 'addTranslateApi.save',
+          title: l10n.save,
+          symbol: 'checkmark',
+          enabled: !_saving,
+          prominent: canSave && !_saving,
+          onPressed: _saving ? null : _save,
+        ),
+      ],
       trailing: CupertinoButton(
         key: const ValueKey<String>('add-api-save-button'),
         padding: const EdgeInsets.symmetric(horizontal: 8),
         minimumSize: const Size(44, 32),
         onPressed: _saving ? null : () => unawaited(_save()),
-        child: Text(l10n.save),
+        child: _saving
+            ? const CupertinoActivityIndicator(radius: 9)
+            : Text(l10n.save),
       ),
       child: CustomScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         slivers: <Widget>[
           SliverSafeArea(
             sliver: MultiSliver(
@@ -212,6 +257,7 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
                       label: l10n.img_tr_api_name,
                       controller: _nameController,
                       placeholder: 'My API',
+                      onChanged: (_) => setState(() => _validationError = null),
                     ),
                     _fieldRow(
                       key: const ValueKey<String>('add-api-endpoint-field'),
@@ -219,6 +265,7 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
                       controller: _endpointController,
                       placeholder: 'https://api.example.com/v1',
                       keyboardType: TextInputType.url,
+                      onChanged: (_) => setState(() => _validationError = null),
                     ),
                     _fieldRow(
                       key: const ValueKey<String>('add-api-key-field'),
@@ -284,6 +331,25 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
                           : () => unawaited(_testConnection()),
                     ),
                   ],
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                  sliver: SliverToBoxAdapter(
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: CupertinoButton.filled(
+                        key: const ValueKey<String>(
+                          'add-api-inline-save-button',
+                        ),
+                        onPressed: _saving ? null : () => unawaited(_save()),
+                        child: _saving
+                            ? const CupertinoActivityIndicator(
+                                color: CupertinoColors.white,
+                              )
+                            : Text(l10n.save),
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),

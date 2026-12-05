@@ -1,3 +1,4 @@
+import 'package:eros_fe/adaptive/native_navigation.dart';
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/pages/setting/image_translate/add_translate_api_page.dart';
@@ -233,7 +234,7 @@ void main() {
         expect(host.calls.any((c) => c.$1 == 'testSource'), isTrue);
         expect(find.textContaining('连接成功'), findsOneWidget);
 
-        // Save custom source.
+        // Save custom source via Flutter trailing bar button.
         await tester.tap(find.byKey(const ValueKey('add-api-save-button')));
         await tester.pumpAndSettle();
         expect(host.settings.value.customSources, hasLength(1));
@@ -243,5 +244,190 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'AddTranslateApiPage exposes native Liquid Glass save action, prominent state, validation, and pop(true)',
+      (tester) async {
+        final host = FakeImageTranslateHost();
+        addTearDown(host.dispose);
+        bool? poppedResult;
+
+        await tester.pumpWidget(
+          app(
+            NativeNavigationScope(
+              child: Builder(
+                builder: (context) => CupertinoPageScaffold(
+                  child: Center(
+                    child: CupertinoButton(
+                      key: const ValueKey('open-add-api'),
+                      onPressed: () async {
+                        poppedResult = await Navigator.of(context).push<bool>(
+                          CupertinoPageRoute<bool>(
+                            builder: (_) => AddTranslateApiPage(host: host),
+                          ),
+                        );
+                      },
+                      child: const Text('Open'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('open-add-api')));
+        await tester.pumpAndSettle();
+
+        // Native Liquid Glass bar exposes `addTranslateApi.save` action (enabled, not prominent yet).
+        NativeNavigationAction getSaveAction() {
+          final navPage = tester.widget<NativeNavigationPage>(
+            find.byType(NativeNavigationPage),
+          );
+          return navPage.chrome.actions.singleWhere(
+            (a) => a.id == 'addTranslateApi.save',
+          );
+        }
+
+        final initialAction = getSaveAction();
+        expect(initialAction.enabled, isTrue);
+        expect(initialAction.prominent, isFalse);
+        expect(initialAction.symbol, 'checkmark');
+
+        // Tapping native save without name shows validation error and does NOT pop.
+        await initialAction.onPressed!.call();
+        await tester.pumpAndSettle();
+        expect(poppedResult, isNull);
+        expect(host.settings.value.customSources, isEmpty);
+        expect(find.byType(AddTranslateApiPage), findsOneWidget);
+
+        // Filling name makes native action prominent immediately.
+        await tester.enterText(
+          find.byKey(const ValueKey('add-api-name-field')),
+          'Native Save API',
+        );
+        await tester.pumpAndSettle();
+        final readyAction = getSaveAction();
+        expect(readyAction.enabled, isTrue);
+        expect(readyAction.prominent, isTrue);
+
+        // Invoking native save persists source and pops with `true`.
+        await readyAction.onPressed!.call();
+        await tester.pumpAndSettle();
+        expect(poppedResult, isTrue);
+        expect(host.settings.value.customSources, hasLength(1));
+        expect(
+          host.settings.value.customSources.single.displayName,
+          'Native Save API',
+        );
+      },
+    );
+
+    testWidgets(
+      'AddTranslateApiPage bottom inline save button saves and pops(true)',
+      (tester) async {
+        final host = FakeImageTranslateHost();
+        addTearDown(host.dispose);
+        bool? poppedResult;
+
+        await tester.pumpWidget(
+          app(
+            Builder(
+              builder: (context) => CupertinoPageScaffold(
+                child: Center(
+                  child: CupertinoButton(
+                    key: const ValueKey('open-add-api-inline'),
+                    onPressed: () async {
+                      poppedResult = await Navigator.of(context).push<bool>(
+                        CupertinoPageRoute<bool>(
+                          builder: (_) => AddTranslateApiPage(host: host),
+                        ),
+                      );
+                    },
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('open-add-api-inline')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey('add-api-name-field')),
+          'Inline Save API',
+        );
+        await tester.pumpAndSettle();
+
+        final inlineSave = find.byKey(
+          const ValueKey('add-api-inline-save-button'),
+        );
+        expect(inlineSave, findsOneWidget);
+        await tester.ensureVisible(inlineSave);
+        await tester.tap(inlineSave);
+        await tester.pumpAndSettle();
+
+        expect(poppedResult, isTrue);
+        expect(host.settings.value.customSources, hasLength(1));
+        expect(
+          host.settings.value.customSources.single.displayName,
+          'Inline Save API',
+        );
+      },
+    );
+
+    testWidgets(
+      'AddTranslateApiPage catches exceptions from testSource and addCustomSource and renders red errors',
+      (tester) async {
+        final host = _ThrowingTranslateHost();
+        addTearDown(host.dispose);
+
+        await tester.pumpWidget(app(AddTranslateApiPage(host: host)));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey('add-api-name-field')),
+          'Broken API',
+        );
+        await tester.pumpAndSettle();
+
+        // testSource throws -> caught and rendered in test failure footer without uncaught exception.
+        await tester.tap(find.byKey(const ValueKey('add-api-test-button')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.textContaining('test-boom-503'), findsOneWidget);
+
+        // addCustomSource throws -> caught and rendered in red validation footer without popping.
+        await tester.tap(
+          find.byKey(const ValueKey('add-api-inline-save-button')),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.textContaining('save-boom-keychain'), findsOneWidget);
+        expect(find.byType(AddTranslateApiPage), findsOneWidget);
+      },
+    );
   });
+}
+
+class _ThrowingTranslateHost extends FakeImageTranslateHost {
+  @override
+  Future<SourceTestResult> testSource(
+    TranslateSourceDraft draft, {
+    String? apiKey,
+  }) async {
+    throw StateError('test-boom-503');
+  }
+
+  @override
+  Future<TranslateSourceConfig> addCustomSource(
+    TranslateSourceDraft draft, {
+    required String apiKey,
+  }) async {
+    throw StateError('save-boom-keychain');
+  }
 }
