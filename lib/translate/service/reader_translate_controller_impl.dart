@@ -347,6 +347,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       clearNotice: !on || (clearOldConfirm && notice == null),
     );
 
+    final expectedSourceGen = _sourceGeneration;
+    final expectedEnableGen = _enableGeneration;
     await repository.saveGalleryPref(
       GalleryTranslatePref(
         gid: session.gid,
@@ -355,6 +357,14 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         updatedAt: DateTime.now().toUtc(),
       ),
     );
+    if (_disposed ||
+        _sourceGeneration != expectedSourceGen ||
+        _enableGeneration != expectedEnableGen ||
+        _snapshot.value.activeSourceId != nextSourceId ||
+        _snapshot.value.enabled != on ||
+        (on && registry.findById(nextSourceId, _settings) == null)) {
+      return;
+    }
 
     if (sourceChanged) {
       _emit(SourceSwitched(old.activeSourceId, nextSourceId));
@@ -426,6 +436,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           old.notice is LanguagePackRequired,
     );
 
+    final expectedSourceGen = _sourceGeneration;
     await repository.saveGalleryPref(
       GalleryTranslatePref(
         gid: session.gid,
@@ -434,6 +445,12 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         updatedAt: DateTime.now().toUtc(),
       ),
     );
+    if (_disposed ||
+        _sourceGeneration != expectedSourceGen ||
+        _snapshot.value.activeSourceId != sourceId ||
+        registry.findById(sourceId, _settings) == null) {
+      return;
+    }
 
     _emit(SourceSwitched(old.activeSourceId, sourceId));
 
@@ -505,6 +522,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             old.notice is TranslateErrorNotice ||
             old.notice is LanguagePackRequired,
       );
+      final expectedSourceGen = _sourceGeneration;
       await repository.saveGalleryPref(
         GalleryTranslatePref(
           gid: session.gid,
@@ -513,6 +531,12 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           updatedAt: DateTime.now().toUtc(),
         ),
       );
+      if (_disposed ||
+          _sourceGeneration != expectedSourceGen ||
+          _snapshot.value.activeSourceId != targetSourceId ||
+          registry.findById(targetSourceId, _settings) == null) {
+        return;
+      }
       _emit(SourceSwitched(old.activeSourceId, targetSourceId));
 
       final current = _snapshot.value;
@@ -577,7 +601,13 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
 
     if (provider.config.cost == TranslateCostTier.paid && !confirmed) {
+      final expectedSourceGen = _sourceGeneration;
       final estimate = await _estimateGalleryCostCny(provider);
+      if (_disposed ||
+          _sourceGeneration != expectedSourceGen ||
+          _snapshot.value.activeSourceId != snap.activeSourceId) {
+        return;
+      }
       _updateSnapshot(notice: ConfirmPaidBulkRetranslate(estimate));
       return;
     }
@@ -622,6 +652,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       return;
     }
     final old = _snapshot.value;
+    final hasExplicitSource = sourceId != null;
+    final expectedSourceGen = _sourceGeneration;
     final targetSourceId = sourceId ?? old.activeSourceId;
     final provider = registry.findById(targetSourceId, _settings);
     if (provider == null) {
@@ -645,16 +677,25 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       _updateSnapshot(clearNotice: true);
     }
     final layer = await _loadLayerForSer(ser);
-    if (layer == null) {
+    if (layer == null || _disposed) {
+      return;
+    }
+    if (!hasExplicitSource &&
+        (_sourceGeneration != expectedSourceGen ||
+            _snapshot.value.activeSourceId != targetSourceId)) {
+      return;
+    }
+    final freshProvider = registry.findById(targetSourceId, _settings);
+    if (freshProvider == null) {
       return;
     }
     final targetLang = _settings.targetLang;
-    final resultKey = provider.resultKeyFor(targetLang);
+    final resultKey = freshProvider.resultKeyFor(targetLang);
 
     try {
       var updated = await scheduler.translateLayer(
         layer: layer,
-        provider: provider,
+        provider: freshProvider,
         targetLang: targetLang,
         priority: TranslateScheduler.priorityVisible,
         tag: _visibleTag(ser),
@@ -687,7 +728,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       // Layer generation was superseded or cleared in flight; abort cleanly.
       return;
     } on TranslateFailure catch (failure) {
-      _handleProviderFailure(ser, provider.config.id, failure);
+      _handleProviderFailure(ser, freshProvider.config.id, failure);
     }
   }
 
@@ -702,6 +743,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       return;
     }
     final old = _snapshot.value;
+    final hasExplicitSource = sourceId != null;
+    final expectedSourceGen = _sourceGeneration;
     final targetSourceId = sourceId ?? old.activeSourceId;
     final provider = registry.findById(targetSourceId, _settings);
     if (provider == null) {
@@ -721,12 +764,22 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     if (confirmed && provider.config.cost == TranslateCostTier.paid) {
       _confirmedPaidSourceIds.add(targetSourceId);
     }
+    final targetAuthorized =
+        confirmed || _confirmedPaidSourceIds.contains(targetSourceId);
     if (old.notice is ConfirmPaidTranslate) {
       _updateSnapshot(clearNotice: true);
     }
     final layer = await _loadLayerForSer(ser);
     final imageRef = await session.images.resolve(ser);
-    if (layer == null || imageRef == null) {
+    if (_disposed || layer == null || imageRef == null) {
+      return;
+    }
+    if (registry.findById(targetSourceId, _settings) == null) {
+      return;
+    }
+    if (!hasExplicitSource &&
+        (_sourceGeneration != expectedSourceGen ||
+            _snapshot.value.activeSourceId != targetSourceId)) {
       return;
     }
     final updated = await scheduler.rerecognizeSingleBubble(
@@ -735,10 +788,23 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       imageRef: imageRef,
       tag: _visibleTag(ser),
     );
-    if (updated == null || identical(updated, layer)) {
+    if (_disposed || updated == null || identical(updated, layer)) {
       return;
     }
-    await retranslateBubble(ser, bubbleId, sourceId: sourceId, confirmed: true);
+    if (registry.findById(targetSourceId, _settings) == null) {
+      return;
+    }
+    if (!hasExplicitSource &&
+        (_sourceGeneration != expectedSourceGen ||
+            _snapshot.value.activeSourceId != targetSourceId)) {
+      return;
+    }
+    await retranslateBubble(
+      ser,
+      bubbleId,
+      sourceId: targetSourceId,
+      confirmed: targetAuthorized,
+    );
   }
 
   @override

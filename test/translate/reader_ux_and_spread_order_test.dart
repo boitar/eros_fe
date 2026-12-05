@@ -3569,6 +3569,581 @@ void main() {
       expect(detectedSers, equals([2]));
     });
   });
+
+  group('R3 cross-await source ownership regression', () {
+    test('R3-1. rerecognizeBubble without explicit sourceId never transfers confirmation to fallback unconfirmed paid source B when source A is deleted during OCR await', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r3_reocr');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final png = _samplePagePng();
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+      final secrets = InMemorySecretStore();
+      await secrets.write('custom:paid-a', 'sk-a');
+      await secrets.write('custom:paid-b', 'sk-b');
+
+      var paidBCalls = 0;
+      final httpClient = dio.Dio()
+        ..httpClientAdapter = _RecordingAdapter((options) async {
+          if (options.uri.host == 'paid-b.example') {
+            paidBCalls++;
+          }
+          final msg =
+              ((options.data as Map<Object?, Object?>)['messages']
+                          as List<Object?>)
+                      .cast<Map<Object?, Object?>>()[1]['content']!
+                  as String;
+          final map = jsonDecode(msg) as Map<String, Object?>;
+          return dio.ResponseBody.fromString(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {
+                    'content': jsonEncode({
+                      for (final k in map.keys) k: '已译:$k',
+                    }),
+                  },
+                },
+              ],
+            }),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+
+      final paidA = TranslateSourceConfig(
+        id: 'custom:paid-a',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Paid A',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://paid-a.example/v1'),
+        model: 'm-a',
+        secretRef: 'custom:paid-a',
+        priceCnyPer1kTokens: 0.01,
+        confirmBeforeTranslate: true,
+      );
+      final paidB = TranslateSourceConfig(
+        id: 'custom:paid-b',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Paid B',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://paid-b.example/v1'),
+        model: 'm-b',
+        secretRef: 'custom:paid-b',
+        priceCnyPer1kTokens: 0.02,
+        confirmBeforeTranslate: true,
+      );
+
+      final settings = ValueNotifier(
+        ImageTranslateSettings(
+          longPressDiscovered: true,
+          customSources: [paidA, paidB],
+          sourceOrder: const ['custom:paid-b', 'custom:paid-a', 'google'],
+        ),
+      );
+      addTearDown(settings.dispose);
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelState.dispose);
+
+      var ocrCount = 0;
+      final secondOcrEntered = Completer<void>();
+      final releaseSecondOcr = Completer<void>();
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(
+          onDetect: (_) async => const [
+            DetectedBox(
+              Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+              DetectedClass.bubble,
+              0.92,
+            ),
+            DetectedBox(
+              Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+              DetectedClass.textBubble,
+              0.95,
+            ),
+          ],
+        ),
+        ocr: _GatedOcr((_) async {
+          ocrCount++;
+          if (ocrCount == 1) {
+            return '初回文本';
+          }
+          if (!secondOcrEntered.isCompleted) {
+            secondOcrEntered.complete();
+          }
+          await releaseSecondOcr.future;
+          return '重识新文本';
+        }),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'r3-reocr-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 1,
+            groupFn: (_) => const [1],
+            resolveFn: (ser, {cancel}) async => TranslateImageRef(
+              ser: ser,
+              imageKey: 'eh:r3reocr001',
+              loadBytes: () async => png,
+            ),
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async {
+          settings.value = fn(settings.value);
+        },
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: secrets,
+          httpClient: httpClient,
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller.dispose);
+
+      // Confirm and translate with Paid A.
+      await controller.setEnabled(
+        true,
+        sourceId: 'custom:paid-a',
+        confirmed: true,
+      );
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (controller.page(1).value.phase != PageTranslatePhase.ready &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      final layer = await repo.getLayer('eh:r3reocr001');
+      expect(layer, isNotNull);
+      final bubbleId = layer!.bubbles.first.id;
+
+      // Start rerecognizeBubble without explicit sourceId (authorized for Paid A).
+      final reocrFuture = controller.rerecognizeBubble(1, bubbleId);
+      await secondOcrEntered.future.timeout(const Duration(seconds: 3));
+
+      // While OCR is in flight, delete Paid A -> controller falls back to unconfirmed Paid B.
+      settings.value = settings.value.copyWith(
+        customSources: [paidB],
+        sourceOrder: const ['custom:paid-b', 'google'],
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      // Release OCR -> must NOT call Paid B and must NOT authorize Paid B!
+      releaseSecondOcr.complete();
+      await reocrFuture;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(paidBCalls, 0);
+      // Verify Paid B is still NOT in _confirmedPaidSourceIds.
+      await controller.setEnabled(true, sourceId: 'custom:paid-b');
+      expect(paidBCalls, 0);
+      expect(
+        controller.snapshot.value.notice,
+        isA<ConfirmPaidTranslate>().having(
+          (n) => n.sourceId,
+          'sourceId',
+          'custom:paid-b',
+        ),
+      );
+    });
+
+    test('R3-2. retranslatePage(sourceId: B) deleted during saveGalleryPref await never dispatches unconfirmed paid fallback C', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r3_ret_pref');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final png = _samplePagePng();
+      final savePrefEntered = Completer<void>();
+      final releaseSavePref = Completer<void>();
+      final repo = _GatedSavePrefRepository(
+        onSavePref: () async {
+          if (!savePrefEntered.isCompleted) {
+            savePrefEntered.complete();
+            await releaseSavePref.future;
+          }
+        },
+      );
+      final patchStore = PatchStore('${tempDir.path}/patches');
+      final secrets = InMemorySecretStore();
+      await secrets.write('custom:paid-b', 'sk-b');
+      await secrets.write('custom:paid-c', 'sk-c');
+
+      var paidCCalls = 0;
+      final httpClient = dio.Dio()
+        ..httpClientAdapter = _RecordingAdapter((options) async {
+          if (options.uri.host == 'paid-c.example') {
+            paidCCalls++;
+          }
+          return dio.ResponseBody.fromString(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': '{"b0":"译"}'},
+                },
+              ],
+            }),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+
+      final paidB = TranslateSourceConfig(
+        id: 'custom:paid-b',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Paid B',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://paid-b.example/v1'),
+        model: 'm-b',
+        secretRef: 'custom:paid-b',
+        confirmBeforeTranslate: false,
+      );
+      final paidC = TranslateSourceConfig(
+        id: 'custom:paid-c',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Paid C',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://paid-c.example/v1'),
+        model: 'm-c',
+        secretRef: 'custom:paid-c',
+        priceCnyPer1kTokens: 0.03,
+        confirmBeforeTranslate: true,
+      );
+
+      final settings = ValueNotifier(
+        ImageTranslateSettings(
+          longPressDiscovered: true,
+          customSources: [paidB, paidC],
+          sourceOrder: const ['custom:paid-c', 'google', 'custom:paid-b'],
+        ),
+      );
+      addTearDown(settings.dispose);
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelState.dispose);
+
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(
+          onDetect: (_) async => const [
+            DetectedBox(
+              Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+              DetectedClass.bubble,
+              0.92,
+            ),
+            DetectedBox(
+              Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+              DetectedClass.textBubble,
+              0.95,
+            ),
+          ],
+        ),
+        ocr: _FixedOcr('テスト'),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'r3-ret-pref-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 1,
+            groupFn: (_) => const [1],
+            resolveFn: (ser, {cancel}) async => TranslateImageRef(
+              ser: ser,
+              imageKey: 'eh:r3retpref1',
+              loadBytes: () async => png,
+            ),
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async {
+          settings.value = fn(settings.value);
+        },
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: secrets,
+          httpClient: httpClient,
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller.dispose);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // Call retranslatePage switching to Paid B while disabled (starts saveGalleryPref).
+      final retransFuture = controller.retranslatePage(
+        1,
+        sourceId: 'custom:paid-b',
+      );
+      await savePrefEntered.future.timeout(const Duration(seconds: 3));
+
+      // Delete Paid B during saveGalleryPref -> _onSettingsChanged falls back to unconfirmed Paid C.
+      settings.value = settings.value.copyWith(
+        customSources: [paidC],
+        sourceOrder: const ['custom:paid-c', 'google'],
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      // Resume saveGalleryPref -> must abort without dispatching Paid C!
+      releaseSavePref.complete();
+      await retransFuture;
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      expect(paidCCalls, 0);
+      expect(controller.snapshot.value.activeSourceId, 'custom:paid-c');
+    });
+
+    test('R3-3. setEnabled(true, sourceId: B) and switchSource(B) deleted during saveGalleryPref await never dispatch unconfirmed paid fallback C', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r3_en_sw_pref');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final png = _samplePagePng();
+      for (final mode in ['setEnabled', 'switchSource']) {
+        var saveGateArmed = false;
+        final savePrefEntered = Completer<void>();
+        final releaseSavePref = Completer<void>();
+        final repo = _GatedSavePrefRepository(
+          onSavePref: () async {
+            if (saveGateArmed && !savePrefEntered.isCompleted) {
+              savePrefEntered.complete();
+              await releaseSavePref.future;
+            }
+          },
+        );
+        final patchStore = PatchStore('${tempDir.path}/patches_$mode');
+        final secrets = InMemorySecretStore();
+        await secrets.write('custom:paid-b', 'sk-b');
+        await secrets.write('custom:paid-c', 'sk-c');
+
+        var paidCCalls = 0;
+        final httpClient = dio.Dio()
+          ..httpClientAdapter = _RecordingAdapter((options) async {
+            if (options.uri.host == 'paid-c.example') {
+              paidCCalls++;
+            }
+            return dio.ResponseBody.fromString(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {'content': '{"b0":"译"}'},
+                  },
+                ],
+              }),
+              200,
+              headers: {
+                dio.Headers.contentTypeHeader: ['application/json'],
+              },
+            );
+          });
+
+        final paidB = TranslateSourceConfig(
+          id: 'custom:paid-b',
+          kind: TranslateSourceKind.openAiCompatible,
+          displayName: 'Paid B',
+          builtin: false,
+          cost: TranslateCostTier.paid,
+          endpoint: Uri.parse('https://paid-b.example/v1'),
+          model: 'm-b',
+          secretRef: 'custom:paid-b',
+          confirmBeforeTranslate: false,
+        );
+        final paidC = TranslateSourceConfig(
+          id: 'custom:paid-c',
+          kind: TranslateSourceKind.openAiCompatible,
+          displayName: 'Paid C',
+          builtin: false,
+          cost: TranslateCostTier.paid,
+          endpoint: Uri.parse('https://paid-c.example/v1'),
+          model: 'm-c',
+          secretRef: 'custom:paid-c',
+          priceCnyPer1kTokens: 0.03,
+          confirmBeforeTranslate: true,
+        );
+
+        final settings = ValueNotifier(
+          ImageTranslateSettings(
+            longPressDiscovered: true,
+            customSources: [paidB, paidC],
+            sourceOrder: const ['custom:paid-c', 'google', 'custom:paid-b'],
+          ),
+        );
+        final modelState = ValueNotifier(
+          const ModelDownloadState(ModelPhase.ready),
+        );
+        final scheduler = TranslateScheduler(
+          lanes: TranslateLanePool(),
+          repository: repo,
+          patchStore: patchStore,
+          detector: _RecordingDetector(
+            onDetect: (_) async => const [
+              DetectedBox(
+                Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+                DetectedClass.bubble,
+                0.92,
+              ),
+              DetectedBox(
+                Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+                DetectedClass.textBubble,
+                0.95,
+              ),
+            ],
+          ),
+          ocr: _FixedOcr('テスト'),
+          layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+        );
+
+        final controller = ReaderTranslateControllerImpl(
+          session: ReaderTranslateSession(
+            gid: 'r3-$mode-gid',
+            galleryLanguage: 'japanese',
+            images: _CustomSourceImageSource(
+              fileCount: 1,
+              groupFn: (_) => const [1],
+              resolveFn: (ser, {cancel}) async => TranslateImageRef(
+                ser: ser,
+                imageKey: 'eh:r3${mode}1',
+                loadBytes: () async => png,
+              ),
+            ),
+          ),
+          settingsListenable: settings,
+          updateSettings: (fn) async {
+            settings.value = fn(settings.value);
+          },
+          modelStateListenable: modelState,
+          registry: ProviderRegistry(
+            nativeBridge: _StubNativeBridge(),
+            secretStore: secrets,
+            httpClient: httpClient,
+            googleProvider: GoogleProvider(
+              translateFn: (text, {required from, required to}) async => '免',
+            ),
+            isWindowsOverride: false,
+          ),
+          repository: repo,
+          patchStore: patchStore,
+          scheduler: scheduler,
+          deviceCondition: _StubProbe(),
+          shouldShowButton: true,
+          modelExpectedBytes: 0,
+          requireModelsReadyOnDevice: false,
+        );
+
+        try {
+          if (mode == 'switchSource') {
+            await controller.setEnabled(true, sourceId: 'google');
+            final d = DateTime.now().add(const Duration(seconds: 3));
+            while (controller.page(1).value.phase != PageTranslatePhase.ready &&
+                DateTime.now().isBefore(d)) {
+              await Future<void>.delayed(const Duration(milliseconds: 20));
+            }
+          }
+          saveGateArmed = true;
+          final actionFuture = mode == 'setEnabled'
+              ? controller.setEnabled(true, sourceId: 'custom:paid-b')
+              : controller.switchSource('custom:paid-b');
+          await savePrefEntered.future.timeout(const Duration(seconds: 3));
+
+          // Delete Paid B during saveGalleryPref -> falls back to unconfirmed Paid C and disables.
+          settings.value = settings.value.copyWith(
+            customSources: [paidC],
+            sourceOrder: const ['custom:paid-c', 'google'],
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+
+          releaseSavePref.complete();
+          await actionFuture;
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+
+          expect(paidCCalls, 0, reason: 'mode=$mode must never bill C');
+          expect(controller.snapshot.value.enabled, isFalse);
+          expect(controller.snapshot.value.activeSourceId, 'custom:paid-c');
+          expect(
+            controller.snapshot.value.notice,
+            isA<ConfirmPaidTranslate>().having(
+              (n) => n.sourceId,
+              'sourceId',
+              'custom:paid-c',
+            ),
+          );
+        } finally {
+          await controller.dispose();
+          settings.dispose();
+          modelState.dispose();
+        }
+      }
+    });
+  });
+}
+
+class _GatedOcr implements MangaOcrEngine {
+  _GatedOcr(this._recognize);
+
+  final Future<String> Function(OcrCrop crop) _recognize;
+
+  @override
+  String get id => 'gated-ocr';
+
+  @override
+  bool get loaded => true;
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  Future<void> unload() async {}
+
+  @override
+  Stream<OcrLine> recognize(List<OcrCrop> crops, {CancelToken? cancel}) async* {
+    for (final crop in crops) {
+      final text = await _recognize(crop);
+      yield OcrLine(crop.bubbleId, text, 0.95, decoderSteps: 4);
+    }
+  }
+}
+
+class _GatedSavePrefRepository extends InMemoryLayerRepository {
+  _GatedSavePrefRepository({required this.onSavePref});
+
+  final Future<void> Function() onSavePref;
+
+  @override
+  Future<void> saveGalleryPref(GalleryTranslatePref pref) async {
+    await onSavePref();
+    await super.saveGalleryPref(pref);
+  }
 }
 
 class _SlowEstimateProvider extends GoogleProvider {
