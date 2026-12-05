@@ -5,7 +5,7 @@ A cross-platform unofficial E-Hentai / ExHentai client built with Flutter, nativ
 
 This repository is a deeply reworked personal fork of [erosTeam/eros_fe](https://github.com/erosTeam/eros_fe). The `custom` branch systematically rebuilds the app around a modern Liquid Glass design system, native multi-platform interactions, built-in Direct Connection (SNI bypass / DoH), end-to-end favorites & gallery management, account assets & quota UX, and dual-channel automated releases.
 
-- **Current Stable Release:** [`v1.12.0`](https://github.com/boitar/eros_fe/releases/latest)
+- **Current Stable Release:** [`v1.12.2`](https://github.com/boitar/eros_fe/releases/latest)
 - **Latest Nightly Build:** [GitHub Releases](https://github.com/boitar/eros_fe/releases) (switch channels anytime in **Settings › About**)
 - **iOS Bundle ID:** `cn.honjow.fehv`
 
@@ -64,12 +64,13 @@ The native vertical bars sit on the right edge.
 - **Galleries & Downloads:** Rebuilt gallery metadata page with collapsed-by-default on-demand **Gallery Statistics** (4-period rankings & interactive visit charts); unified version lineage sheet and crash-safe incremental updates for downloaded galleries; iOS background download keep-alive with live progress notifications, complete fix for the 1000× Dio timeout bug causing 0 B/s stalls, and automatic H@H node switching with missing-page auto-fill.
 
 **Dual-channel updates & automated releases**
-- Redesigned About page displaying build-time injected full SemVer version, release channel (`Stable` / `Nightly` / `Dev`), build number, and commit summary; in-app Stable / Nightly update checks, cold-start top banners, and update detail sheets.
+- Redesigned About page displaying build-time injected full SemVer version, release channel (`Stable` / `Nightly` / `Dev`), build number, and commit summary; in-app Stable / Nightly update checks, cold-start top banners, update detail sheets, and in-app download & install on Android, macOS (Sparkle 2), and Windows (Velopack).
 
 ## Release History
 
 | Version | Date | Key Highlights |
 | --- | --- | --- |
+| [**v1.12.2**](https://github.com/boitar/eros_fe/releases/tag/v1.12.2) | 2026-12-06 | In-app update download/install (Android / macOS / Windows), All Thumbnails pull-up continuation fix (#33), iOS status bar tap-to-top fix (#34), iPhone Duo group button safe-area fix & 4-stage gallery byline parsing |
 | [**v1.12.0**](https://github.com/boitar/eros_fe/releases/tag/v1.12.0) | 2026-12-01 | Direct Connection (SNI bypass / DoH), account assets & 3-state image quota, daily login rewards, favorite rules/batch/notes, gallery info & lineage redesign, 0 B/s download stall fix, dual-channel updates, flicker-free avatars & iOS top-banner/search flicker fixes |
 | [**v1.11.2**](https://github.com/boitar/eros_fe/releases/tag/v1.11.2) | 2026-11-26 | Mobile & narrow-window blank login fix, iOS background download keep-alive & notifications, initial gallery version lineage & incremental updates |
 | [**v1.11.1**](https://github.com/boitar/eros_fe/releases/tag/v1.11.1) | 2026-11-24 | Web sign-in stale cookie cleanup race & verification retry fixes, Windows portable package launch |
@@ -77,6 +78,15 @@ The native vertical bars sit on the right edge.
 | [**v1.10.1**](https://github.com/boitar/eros_fe/releases/tag/v1.10.1) | 2026-11-11 | "Show Full Title" mode displaying event/circle prefix, main title, and subtitle on separate lines |
 | **v1.10.0-nightly** | 2026-11-10 | First cross-platform launch of the redesigned UI & Liquid Glass system on Android and desktop (macOS / Windows) |
 | **v1.9.2+566 (custom)** | 2026-10-16 – 11-03 | Integrated 11 foundational fix modules from upstream `master`, built iOS 27.1 native shell, iPhone Duo adaptive layout & UI P1–P5 redesign |
+
+### 2026-12-06: v1.12.2, in-app update install, thumbnail continuation & iOS status bar scroll-to-top fixes, 4-stage byline parsing & Duo bar safe areas
+
+Tag: `v1.12.2` ([release](https://github.com/boitar/eros_fe/releases/tag/v1.12.2)).
+
+- **In-app update download & install ([#32](https://github.com/boitar/eros_fe/pull/32)):** Adds live download progress, retry on failure, and desktop install-on-exit to the update sheet, wired to verified architecture-matched APK installs on Android, Sparkle 2 on macOS, and Velopack on Windows x64 portable builds (iOS keeps opening the Release page).
+- **All Thumbnails pull-up continuation fix (Fixes [#33](https://github.com/boitar/eros_fe/issues/33), [#35](https://github.com/boitar/eros_fe/pull/35)):** Keeps detail previews at 9 thumbnails and measures actual grid columns/stride on pull-up to land precisely on #10 without skipping unseen images (also fixing repeated pull-ups jumping to #16, 40+ thumbnails/page, and split-pane offsets), while tapping the header always starts at #1.
+- **iOS status bar tap-to-scroll-to-top fix (Fixes [#34](https://github.com/boitar/eros_fe/issues/34), [#36](https://github.com/boitar/eros_fe/pull/36)):** Restores status bar scroll-to-top on Gallery, Favorites, Search, All Thumbnails, Top List, and Log View; isolates Download Gallery/Archiver controllers; sets `scrollsToTop = false` on the native iOS horizontal category rail. Reading page is intentionally excluded to prevent accidental progress loss.
+- **iPhone Duo group bar & 4-stage byline parsing ([#31](https://github.com/boitar/eros_fe/pull/31), [#30](https://github.com/boitar/eros_fe/pull/30), [#29](https://github.com/boitar/eros_fe/pull/29)):** Prevents the native vertical system bar on folded/unfolded iPhone Duo from occluding the group editor Done button and aligns the 24pt dual-pane top inset; adds 4-stage creator byline parsing, Liquid Glass long-press menu, and zero-result local keyword fallback.
 
 ### 2026-12-01: v1.12.0, Direct Connection, account assets & quota, favorite rules & batch management, gallery lineage/stats, dual-channel updates, download stall & search flicker fixes
 

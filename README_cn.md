@@ -5,7 +5,7 @@
 
 本仓库是 [erosTeam/eros_fe](https://github.com/erosTeam/eros_fe) 的个人深度增强 fork。`custom` 分支围绕现代液态玻璃视觉体系、多端原生交互、内置网络直连、收藏与画廊全链路管理、账号资产与配额体验以及双渠道自动化发布进行了系统重构。
 
-- **当前正式版（Stable）**：[`v1.12.0`](https://github.com/boitar/eros_fe/releases/latest)
+- **当前正式版（Stable）**：[`v1.12.2`](https://github.com/boitar/eros_fe/releases/latest)
 - **最新预览版（Nightly）**：见 [GitHub Releases](https://github.com/boitar/eros_fe/releases)（可在应用内「设置 › 关于」切换接收 Nightly 更新）
 - **iOS Bundle ID**：`cn.honjow.fehv`
 
@@ -61,12 +61,13 @@
 - **画廊与下载**：重构画廊元数据详情页与沉底按需展开的画廊统计（四周期榜单与交互柱状图）；新增版本血缘总览与已下载画廊增量更新；新增 iOS 后台下载保活与实时进度通知，彻底修复 Dio 超时单位放大导致的 0 B/s 卡死与 H@H 死节点自动换源补下。
 
 **双渠道更新与自动化发布**
-- 全新关于页展示编译期注入的完整版本、发布渠道（Stable / Nightly / Dev）与提交信息，应用内支持 Stable / Nightly 双渠道 SemVer 更新检测、冷启动提醒浮条与更新详情弹层。
+- 全新关于页展示编译期注入的完整版本、发布渠道（Stable / Nightly / Dev）与提交信息，应用内支持 Stable / Nightly 双渠道 SemVer 更新检测、冷启动提醒浮条、更新详情弹层，以及 Android / macOS（Sparkle 2）/ Windows（Velopack）应用内下载与安装更新。
 
 ## 版本更新迭代
 
 | 版本 | 日期 | 核心迭代内容 |
 | --- | --- | --- |
+| [**v1.12.2**](https://github.com/boitar/eros_fe/releases/tag/v1.12.2) | 2026-12-06 | Android / macOS / Windows 应用内下载安装更新、详情页上拉缩略图续滚对齐修复（#33）、iOS 多页点击状态栏回顶修复（#34）、iPhone Duo 分组完成按钮避让与画廊作者 4 级解析/零结果兜底 |
 | [**v1.12.0**](https://github.com/boitar/eros_fe/releases/tag/v1.12.0) | 2026-12-01 | 网络直连（SNI 绕过 / DoH）、账号全资产与三态图片配额、每日登录奖励、规则/批量/备注收藏、画廊信息与版本血缘重设计、0 B/s 下载卡死修复、双渠道更新检测、防闪烁头像与 iOS 浮条/搜索闪烁修复 |
 | [**v1.11.2**](https://github.com/boitar/eros_fe/releases/tag/v1.11.2) | 2026-11-26 | 移动端与窄窗登录页空白修复、iOS 后台画廊下载保活与通知、画廊版本血缘与增量更新初版 |
 | [**v1.11.1**](https://github.com/boitar/eros_fe/releases/tag/v1.11.1) | 2026-11-24 | 网页登录旧 Cookie 清理竞速与安全验证状态修复、Windows 便携包正式上线 |
@@ -74,6 +75,15 @@
 | [**v1.10.1**](https://github.com/boitar/eros_fe/releases/tag/v1.10.1) | 2026-11-11 | 新增「显示完整标题」模式，分行展示活动/社团前缀、主标题与副标题 |
 | **v1.10.0-nightly** | 2026-11-10 | 整套新版 UI 与液态玻璃架构首次跨平台落地 Android 与桌面端（macOS / Windows） |
 | **v1.9.2+566 (custom)** | 2026-10-16 ~ 11-03 | 从上游 `master` 起步整合 11 个基础修复模块，完成 iOS 27.1 原生壳、iPhone Duo 与 UI P1–P5 重构 |
+
+### 2026-12-06：v1.12.2，应用内更新安装、缩略图续滚与 iOS 状态栏回顶修复、作者 4 级解析与 Duo 顶栏避让
+
+Tag：`v1.12.2`（[Release](https://github.com/boitar/eros_fe/releases/tag/v1.12.2)）。
+
+- **应用内下载与安装更新（[#32](https://github.com/boitar/eros_fe/pull/32)）：** 更新弹窗新增下载进度、安装状态、失败重试与桌面端退出后安装；Android 按架构自动匹配校验签名 APK 并调起安装器，macOS 接入 Sparkle 2，Windows x64 便携版接入 Velopack，iOS 保留发布页入口。
+- **缩略图上拉续滚对齐修复（修复 [#33](https://github.com/boitar/eros_fe/issues/33)，[#35](https://github.com/boitar/eros_fe/pull/35)）：** 详情页保持 9 张预览；底部上拉改按实际最后渲染序号与真实网格列宽向下取整续滚（3 列精准衔接 #10，修复二次上拉跳 #16、单页 40 张错位与分栏失真），点击标题始终从 #1 开始，并移除强解包与负偏移隐患。
+- **iOS 点击状态栏回顶修复（修复 [#34](https://github.com/boitar/eros_fe/issues/34)，[#36](https://github.com/boitar/eros_fe/pull/36)）：** 恢复主页、收藏、搜索、所有缩略图、排行榜与日志页的状态栏点击回顶，隔离下载页「画廊 / 归档」双子页滚动状态，并为原生水平分类条关闭 `scrollsToTop`；阅读页为防误触丢进度有意不接入。
+- **iPhone Duo 分组完成按钮避让与作者 4 级解析（[#31](https://github.com/boitar/eros_fe/pull/31)、[#30](https://github.com/boitar/eros_fe/pull/30)、[#29](https://github.com/boitar/eros_fe/pull/29)）：** 修复折叠态与横向展开态新建/编辑画廊分组完成按钮被竖排系统栏遮挡并统一双栏 24pt 顶栏带；重构详情页标题作者 4 级解析、长按液态玻璃菜单与零结果本地关键词兜底，并刷新双语文档。
 
 ### 2026-12-01：v1.12.0，网络直连、账号全资产与配额、规则与批量收藏、画廊血缘统计、双渠道更新、下载卡死与搜索闪烁修复
 

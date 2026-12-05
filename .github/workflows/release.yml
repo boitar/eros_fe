@@ -772,9 +772,12 @@ jobs:
 
           shopt -s nullglob
           assets=("$stage_dir"/*.apk "$stage_dir"/*.ipa "$stage_dir"/*.dmg "$stage_dir"/*.zip "$stage_dir"/*.nupkg "$stage_dir"/releases.win-x64.json "$stage_dir"/SHA256SUMS.txt)
-          expected_assets=11
+          # Without Sparkle signing keys, neither *-macos.zip nor appcast.xml is generated:
+          # 4 APKs + 1 IPA + 1 DMG + 1 Windows portable ZIP + 1 full nupkg + 1 win feed JSON + SHA256SUMS.txt = 10.
+          expected_assets=10
           if [ -f "$stage_dir/appcast.xml" ]; then
             assets+=("$stage_dir/appcast.xml")
+            # Sparkle adds both *-macos.zip (matched by *.zip above) and appcast.xml.
             expected_assets=12
           fi
           if [ ${#assets[@]} -ne "$expected_assets" ]; then
