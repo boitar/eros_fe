@@ -129,9 +129,18 @@ class TranslateScheduler {
       onMetrics != null || (kDebugMode && debugLogMetrics);
 
   void _emitMetrics(PageTranslateMetrics metrics) {
-    onMetrics?.call(metrics);
+    final cb = onMetrics;
+    if (cb != null) {
+      try {
+        cb(metrics);
+      } catch (_) {
+        // Telemetry callbacks must never abort or disrupt pipeline results.
+      }
+    }
     if (kDebugMode && debugLogMetrics) {
-      debugPrint(metrics.toLogLine());
+      try {
+        debugPrint(metrics.toLogLine());
+      } catch (_) {}
     }
   }
 
@@ -221,7 +230,8 @@ class TranslateScheduler {
             final height = decoded.height;
             final rgba = decoded.rgba;
 
-            final detectSw = Stopwatch()..start();
+            final collectMetrics = _shouldCollectMetrics;
+            final detectSw = collectMetrics ? (Stopwatch()..start()) : null;
             final detection = await detector.detect(
               DetectorInput(rgba, width, height),
             );
@@ -231,7 +241,7 @@ class TranslateScheduler {
               imageWidth: width,
               imageHeight: height,
             );
-            detectSw.stop();
+            detectSw?.stop();
             onStage?.call(
               PageTranslatePhase.recognizing,
               progress: 0.35,
@@ -258,7 +268,7 @@ class TranslateScheduler {
             final confidences = <String, double>{};
             var doneCount = 0;
             var ocrDecoderSteps = 0;
-            final ocrSw = Stopwatch()..start();
+            final ocrSw = collectMetrics ? (Stopwatch()..start()) : null;
             const ocrChunkSize = 4;
             for (
               var start = 0;
@@ -292,7 +302,7 @@ class TranslateScheduler {
                 }
               }
             }
-            ocrSw.stop();
+            ocrSw?.stop();
 
             final bubbles = <TranslationBubble>[];
             var sfxFilteredCount = 0;
@@ -352,7 +362,7 @@ class TranslateScheduler {
             // `editedText` pins are migrated against the latest persisted pins
             // via strict 1-to-1 mutual-best IoU matching.
             final committed = await repository.commitDetectedLayer(draftLayer);
-            if (_shouldCollectMetrics) {
+            if (collectMetrics || _shouldCollectMetrics) {
               var bubbleCount = 0;
               var textBubbleCount = 0;
               var textFreeRawCount = 0;
@@ -387,8 +397,8 @@ class TranslateScheduler {
                   sfxFilteredCount: sfxFilteredCount,
                   ocrCropCount: selected.length,
                   ocrDecoderSteps: ocrDecoderSteps,
-                  detectMs: detectSw.elapsedMilliseconds,
-                  ocrMs: ocrSw.elapsedMilliseconds,
+                  detectMs: detectSw?.elapsedMilliseconds ?? 0,
+                  ocrMs: ocrSw?.elapsedMilliseconds ?? 0,
                 ),
               );
             }
@@ -836,7 +846,8 @@ class TranslateScheduler {
               );
             }
 
-            final layoutSw = Stopwatch()..start();
+            final collectMetrics = _shouldCollectMetrics;
+            final layoutSw = collectMetrics ? (Stopwatch()..start()) : null;
             final shouldAttemptEncodedDecode =
                 rgba == null && bytes != null && bytes.isNotEmpty;
             var hasSourcePixels =
@@ -1031,7 +1042,7 @@ class TranslateScheduler {
                 }
               }
             }
-            layoutSw.stop();
+            layoutSw?.stop();
 
             // Compute post-analysis page layout signature using each bubble's
             // final `sourceEmNorm` and resolved image dimensions so the very
@@ -1322,7 +1333,7 @@ class TranslateScheduler {
               );
             }
 
-            if (_shouldCollectMetrics) {
+            if (collectMetrics || _shouldCollectMetrics) {
               _emitMetrics(
                 PageTranslateMetrics(
                   gid: finalLayer.gid,
@@ -1330,7 +1341,7 @@ class TranslateScheduler {
                   imageKey: finalLayer.imageKey,
                   stage: 'render',
                   isPrefetch: isPrefetch,
-                  layoutMs: layoutSw.elapsedMilliseconds,
+                  layoutMs: layoutSw?.elapsedMilliseconds ?? 0,
                   patchWriteCount: writtenPatchFiles.length,
                   unifyPageSecondPass: unifyPageSecondPass,
                   usedNativeDecodeFallback: usedNativeDecodeFallback,

@@ -298,29 +298,30 @@ class DetectorOgkalu implements BubbleDetector {
 
   /// Conservative OCR pre-filter thresholds for standalone `text_free`
   /// detections (verified against real `mha_crop`, `mha_left`, `mha_right`, and
-  /// `p024` samples so real hand-written dialogue like `麗日さん！`,
-  /// `…とファンの人かな`, `きをつけてね〜`, `いや…！？`, `行くよ!` (0.371+) is
-  /// 100% preserved while low-score SFX/noise like `ソッ` (0.325) and `...`
-  /// (0.356) is pruned before 128-step autoregressive OCR).
+  /// `p024` samples: real hand-written dialogues span area `0.00109..0.10886`,
+  /// min side `>= 0.018`, and score `0.371..0.837` including `麗日さん！`,
+  /// `…とファンの人かな`, `きをつけてね〜`, `いや…！？`, `行くよ!`, so 100% of
+  /// real dialogue is preserved while low-score SFX/noise like `ソッ` (0.325),
+  /// `...` (0.356), micro speckles (`< 0.00030` / side `< 0.008`), and giant
+  /// background overlays (`> 0.28`) are pruned before 128-step OCR).
   static const double freeTextDialogueMinScore = 0.36;
   static const double freeTextAllMinScore = 0.30;
   static const int freeTextDialogueMaxCount = 18;
   static const int freeTextAllMaxCount = 36;
-  static const double _freeTextDialogueMinSide = 0.012;
-  static const double _freeTextAllMinSide = 0.010;
-  static const double _freeTextDialogueMinArea = 0.00025;
-  static const double _freeTextAllMinArea = 0.00018;
-  static const double _freeTextDialogueMaxArea = 0.55;
-  static const double _freeTextAllMaxArea = 0.60;
-  static const double _freeTextDialogueMaxPixelAspect = 14.0;
-  static const double _freeTextAllMaxPixelAspect = 16.0;
+  static const double freeTextMinSide = 0.008;
+  static const double freeTextMinArea = 0.00030;
+  static const double freeTextMaxArea = 0.28;
+  static const double freeTextDialogueMaxPixelAspect = 14.0;
+  static const double freeTextAllMaxPixelAspect = 16.0;
 
   /// Filters and matches detections according to [freeTextPolicy]:
   /// - `off`: dialogue bubbles & `text_bubble` boxes only.
   /// - `dialogueOnly`: includes standalone `text_free` boxes passing
-  ///   conservative score (`>= 0.36`), area/side, pixel-aspect (`[1/14, 14]`),
-  ///   and per-page top-18 score cap so low-score SFX/speckles skip OCR.
-  /// - `all`: keeps low `0.30` recall with micro-noise & top-36 safety cap.
+  ///   conservative score (`>= 0.36`), side (`>= 0.008`), area
+  ///   (`[0.00030, 0.28]`), pixel-aspect (`[1/14, 14]`), and per-page top-18
+  ///   score cap so low-score SFX/speckles skip OCR.
+  /// - `all`: keeps low `0.30` recall with side (`>= 0.008`), area
+  ///   (`[0.00030, 0.28]`), pixel-aspect (`[1/16, 16]`), and top-36 safety cap.
   static List<
     ({Rect textBox, Rect? bubbleBox, BubbleKind kind, bool isFreeText})
   >
@@ -397,18 +398,12 @@ class DetectorOgkalu implements BubbleDetector {
       final minScore =
           freeTextMinScore ??
           (isDialogueOnly ? freeTextDialogueMinScore : freeTextAllMinScore);
-      final minSide = isDialogueOnly
-          ? _freeTextDialogueMinSide
-          : _freeTextAllMinSide;
-      final minArea = isDialogueOnly
-          ? _freeTextDialogueMinArea
-          : _freeTextAllMinArea;
-      final maxArea = isDialogueOnly
-          ? _freeTextDialogueMaxArea
-          : _freeTextAllMaxArea;
+      const minSide = freeTextMinSide;
+      const minArea = freeTextMinArea;
+      const maxArea = freeTextMaxArea;
       final maxAspect = isDialogueOnly
-          ? _freeTextDialogueMaxPixelAspect
-          : _freeTextAllMaxPixelAspect;
+          ? freeTextDialogueMaxPixelAspect
+          : freeTextAllMaxPixelAspect;
       final maxCount = isDialogueOnly
           ? freeTextDialogueMaxCount
           : freeTextAllMaxCount;

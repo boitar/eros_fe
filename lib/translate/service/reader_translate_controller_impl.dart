@@ -91,7 +91,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   final PatchImageLruCache _patchCache;
   final Map<int, ValueNotifier<PageTranslateState>> _pages = {};
   final Map<int, ImageKey> _serToImageKey = {};
-  final Map<(int, String, String, int), Future<void>> _inFlightPages = {};
+  final Map<
+    (int, String, String, int),
+    ({Future<void> future, bool isPrefetch})
+  >
+  _inFlightPages = {};
   final Map<int, int> _activePageJobId = {};
   final Set<int> _readSers = {};
   final StreamController<ReaderTranslateEvent> _events =
@@ -772,7 +776,15 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final flightKey = (ser, jobSourceId, jobTargetLang, jobSourceGeneration);
     final existingFlight = _inFlightPages[flightKey];
     if (existingFlight != null && !forceRetranslate) {
-      return existingFlight;
+      if (isPrefetch || !existingFlight.isPrefetch) {
+        return existingFlight.future;
+      }
+      // Visible request supersedes an in-flight prefetch: cancel any queued
+      // prefetch work for this page and launch a visible-priority job instead
+      // of joining a prefetch future that may early-return on legacy v1/v2
+      // cache without upgrading or publishing UI.
+      final prefetchTag = _prefetchTag(ser);
+      scheduler.lanes.cancelQueuedWhere((tag) => tag == prefetchTag);
     }
     final jobId = _allocatePageJobId(ser);
     final future = _runPagePipeline(
@@ -786,11 +798,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       forceRetranslate: forceRetranslate,
       allowCachedFallback: allowCachedFallback,
     );
-    _inFlightPages[flightKey] = future;
+    _inFlightPages[flightKey] = (future: future, isPrefetch: isPrefetch);
     try {
       await future;
     } finally {
-      if (identical(_inFlightPages[flightKey], future)) {
+      if (identical(_inFlightPages[flightKey]?.future, future)) {
         _inFlightPages.remove(flightKey);
       }
     }

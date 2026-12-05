@@ -4534,6 +4534,378 @@ void main() {
       expect(loadedBytes, isFalse);
       expect(detector.detectCount, equals(0));
     });
+
+    test('detector_ogkalu text_free geometry guards match exact constants (minSide=0.008, area=[0.00030, 0.28])', () {
+      expect(DetectorOgkalu.freeTextMinSide, equals(0.008));
+      expect(DetectorOgkalu.freeTextMinArea, equals(0.00030));
+      expect(DetectorOgkalu.freeTextMaxArea, equals(0.28));
+
+      const boxes = <DetectedBox>[
+        // Giant background overlay: 0.80 x 0.50 = 0.40 (> 0.28) -> pruned in BOTH dialogueOnly and all
+        DetectedBox(
+          Rect.fromLTRB(0.10, 0.10, 0.90, 0.60),
+          DetectedClass.textFree,
+          0.95,
+        ),
+        // Large valid box just under maxArea: 0.60 x 0.45 = 0.27 (<= 0.28) -> kept
+        DetectedBox(
+          Rect.fromLTRB(0.05, 0.05, 0.65, 0.50),
+          DetectedClass.textFree,
+          0.90,
+        ),
+        // Side just under minSide (0.0079 < 0.008), even with area > 0.00030 -> pruned
+        DetectedBox(
+          Rect.fromLTRB(0.70, 0.10, 0.7079, 0.16),
+          DetectedClass.textFree,
+          0.92,
+        ),
+        // Side just above minSide (0.0082 >= 0.008) and area 0.000328 >= 0.00030 -> kept
+        DetectedBox(
+          Rect.fromLTRB(0.75, 0.10, 0.7582, 0.14),
+          DetectedClass.textFree,
+          0.91,
+        ),
+        // Area just under minArea (0.015 x 0.019 = 0.000285 < 0.00030) -> pruned
+        DetectedBox(
+          Rect.fromLTRB(0.85, 0.10, 0.865, 0.119),
+          DetectedClass.textFree,
+          0.93,
+        ),
+      ];
+
+      for (final policy in const [
+        FreeTextPolicy.dialogueOnly,
+        FreeTextPolicy.all,
+      ]) {
+        final kept = DetectorOgkalu.selectBubbles(
+          boxes,
+          freeTextPolicy: policy,
+          imageWidth: 1000,
+          imageHeight: 1000,
+        );
+        expect(kept, hasLength(2), reason: 'policy=$policy');
+        expect(
+          kept.map((b) => b.textBox.left).toSet(),
+          equals({0.05, 0.75}),
+          reason: 'policy=$policy',
+        );
+      }
+    });
+
+    test('Visible page request supersedes suspended prefetch on legacy v2 cache, upgrades to v3, publishes UI, and protects _inFlightPages from stale prefetch cleanup', () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'phase1_prefetch_race',
+      );
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final sample = _drawColoredBubble(
+        bg: img.ColorRgba8(250, 250, 250, 255),
+        ink: img.ColorRgba8(20, 20, 20, 255),
+      );
+      final pngBytes = Uint8List.fromList(img.encodePng(sample.image));
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      // Gate 1: suspends the first resolve(2) (issued by prefetch on page 1).
+      final prefetchResolveEntered = Completer<void>();
+      final prefetchResolveRelease = Completer<void>();
+      // Gate 2: suspends visible detection of page 2 while stale prefetch exits.
+      final visibleDetectEntered = Completer<void>();
+      final visibleDetectRelease = Completer<void>();
+
+      final detector = _GatedCountingBoxDetector(
+        [
+          DetectedBox(sample.textBox, DetectedClass.textBubble, 0.92),
+          DetectedBox(sample.bubbleBox, DetectedClass.bubble, 0.90),
+        ],
+        onDetectEnter: () {
+          if (!visibleDetectEntered.isCompleted) {
+            visibleDetectEntered.complete();
+          }
+        },
+        gate: visibleDetectRelease.future,
+      );
+      final ocr = _StepReportingOcr(stepsPerCrop: 6);
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: detector,
+        ocr: ocr,
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      // Page 1: up-to-date v3 cached.
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:race-p1',
+          gid: '252',
+          ser: 1,
+          imageWidth: 320,
+          imageHeight: 420,
+          detectorId: detector.id,
+          ocrId: ocr.id,
+          sourceLang: 'ja',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          detectionGeneration: 1,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          bubbles: [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: sample.textBox,
+              bubbleBox: sample.bubbleBox,
+              orientation: TextOrientation.vertical,
+              sourceText: '第一页',
+            ),
+          ],
+          results: {
+            'system:v1:-:zh-Hans': TranslationSourceResult(
+              resultKey: 'system:v1:-:zh-Hans',
+              sourceId: 'system',
+              versions: [
+                TranslationVersion(
+                  texts: const {'b0': '第一页译文'},
+                  createdAt: DateTime.utc(2026, 12, 5),
+                  ocrRevisions: const {'b0': 0},
+                ),
+              ],
+              current: 0,
+            ),
+          },
+          updatedAt: DateTime.utc(2026, 12, 5),
+        ),
+      );
+
+      // Page 2: usable legacy v2 cache with a user manual edit pin.
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:race-p2',
+          gid: '252',
+          ser: 2,
+          imageWidth: 320,
+          imageHeight: 420,
+          detectorId: detector.id,
+          ocrId: ocr.id,
+          sourceLang: 'ja',
+          pipelineVersion: 2,
+          detectionGeneration: 1,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          bubbles: [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              textBox: sample.textBox,
+              bubbleBox: sample.bubbleBox,
+              orientation: TextOrientation.vertical,
+              sourceText: '第二页旧',
+            ),
+          ],
+          results: {
+            'system:v1:-:zh-Hans': TranslationSourceResult(
+              resultKey: 'system:v1:-:zh-Hans',
+              sourceId: 'system',
+              versions: [
+                TranslationVersion(
+                  texts: const {'b0': '旧版译文'},
+                  createdAt: DateTime.utc(2026, 12, 4),
+                  ocrRevisions: const {'b0': 0},
+                ),
+              ],
+              current: 0,
+            ),
+          },
+          pins: const {'b0': BubblePin(bubbleId: 'b0', editedText: '保留用户精修')},
+          updatedAt: DateTime.utc(2026, 12, 4),
+        ),
+      );
+
+      var p2ResolveCount = 0;
+      final images = _CustomResolveImageSource(
+        fileCount: 2,
+        onResolve: (ser) async {
+          if (ser == 1) {
+            return TranslateImageRef(
+              ser: 1,
+              imageKey: 'eh:race-p1',
+              loadBytes: () async => pngBytes,
+            );
+          }
+          p2ResolveCount++;
+          if (p2ResolveCount == 1) {
+            // Suspend prefetch resolve(2) before it reads repository.getLayer.
+            prefetchResolveEntered.complete();
+            await prefetchResolveRelease.future;
+          }
+          return TranslateImageRef(
+            ser: 2,
+            imageKey: 'eh:race-p2',
+            loadBytes: () async => pngBytes,
+          );
+        },
+      );
+
+      final settingsNotifier = ValueNotifier(
+        const ImageTranslateSettings(prefetch: PrefetchPolicy.p1),
+      );
+      addTearDown(settingsNotifier.dispose);
+      final modelNotifier = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      addTearDown(modelNotifier.dispose);
+      final registry = ProviderRegistry(
+        nativeBridge: _StubNativeTranslateBridge(),
+        secretStore: InMemorySecretStore(),
+        isWindowsOverride: false,
+      );
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: '252',
+          galleryLanguage: 'japanese',
+          images: images,
+        ),
+        settingsListenable: settingsNotifier,
+        updateSettings: (fn) async {
+          settingsNotifier.value = fn(settingsNotifier.value);
+        },
+        repository: repo,
+        patchStore: patchStore,
+        registry: registry,
+        scheduler: scheduler,
+        deviceCondition: _StubDeviceConditionProbe(),
+        modelStateListenable: modelNotifier,
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(controller.dispose);
+
+      // Enable on page 1 -> prefetch for page 2 starts and suspends in resolve(2).
+      await controller.setEnabled(true);
+      await prefetchResolveEntered.future;
+
+      // User turns to page 2 while prefetch is still suspended in resolve(2).
+      controller.onVisibleGroupChanged(const [2], jump: false);
+      await visibleDetectEntered.future;
+
+      // Release suspended prefetch -> it early-returns on legacy v2 cache and
+      // executes its `finally` block while the visible job is still in-flight.
+      prefetchResolveRelease.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      // Re-trigger visible notification for page 2 while visible job is still
+      // running: if stale prefetch's `finally` had mistakenly removed the
+      // `_inFlightPages` entry, this would spawn a duplicate resolve/detect!
+      final resolvesBeforeDup = p2ResolveCount;
+      controller.onVisibleGroupChanged(const [2], jump: false);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(
+        p2ResolveCount,
+        equals(resolvesBeforeDup),
+        reason: 'Stale prefetch finally must NOT evict active visible _inFlightPages entry',
+      );
+
+      // Let the visible job finish upgrading v2 -> v3 and publishing UI.
+      visibleDetectRelease.complete();
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (controller.page(2).value.phase != PageTranslatePhase.ready &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      expect(detector.detectCount, equals(1));
+      expect(controller.page(2).value.phase, equals(PageTranslatePhase.ready));
+      expect(controller.page(2).value.bubbles.first.text, equals('保留用户精修'));
+      final upgraded = (await repo.getLayer('eh:race-p2'))!;
+      expect(
+        upgraded.pipelineVersion,
+        equals(TranslationLayer.currentPipelineVersion),
+      );
+      expect(upgraded.pins['b0']?.editedText, equals('保留用户精修'));
+    });
+
+    test('TranslateScheduler isolates exceptions thrown by onMetrics in both ensureDetectedLayer and renderLayer', () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'phase1_metrics_err',
+      );
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final sample = _drawColoredBubble(
+        bg: img.ColorRgba8(248, 248, 248, 255),
+        ink: img.ColorRgba8(20, 20, 20, 255),
+      );
+      final pngBytes = Uint8List.fromList(img.encodePng(sample.image));
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+      var callbackInvocations = 0;
+
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _CountingBoxDetector([
+          DetectedBox(sample.textBox, DetectedClass.textBubble, 0.92),
+          DetectedBox(sample.bubbleBox, DetectedClass.bubble, 0.90),
+        ]),
+        ocr: _StepReportingOcr(stepsPerCrop: 4),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+        onMetrics: (_) {
+          callbackInvocations++;
+          throw StateError('intentional telemetry failure');
+        },
+      );
+
+      final detected = await scheduler.ensureDetectedLayer(
+        gid: '252',
+        imageRef: TranslateImageRef(
+          ser: 1,
+          imageKey: 'eh:metrics-err',
+          loadBytes: () async => pngBytes,
+        ),
+        sourceLang: 'ja',
+        priority: TranslateScheduler.priorityVisible,
+        tag: 'visible:1',
+      );
+      expect(detected.layer.bubbles, hasLength(1));
+      expect(callbackInvocations, equals(1));
+
+      final layerWithTranslation = detected.layer.copyWith(
+        results: {
+          'system:v1:-:zh-Hans': TranslationSourceResult(
+            resultKey: 'system:v1:-:zh-Hans',
+            sourceId: 'system',
+            versions: [
+              TranslationVersion(
+                texts: const {'b0': '安全译文'},
+                createdAt: DateTime.utc(2026, 12, 5),
+                ocrRevisions: const {'b0': 0},
+              ),
+            ],
+            current: 0,
+          ),
+        },
+      );
+      await repo.saveLayer(
+        layerWithTranslation,
+        expectedDetectionGeneration: detected.layer.detectionGeneration,
+      );
+
+      final rendered = await scheduler.renderLayer(
+        layer: layerWithTranslation,
+        resultKey: 'system:v1:-:zh-Hans',
+        settings: const ImageTranslateSettings(),
+        priority: TranslateScheduler.priorityVisible,
+        tag: 'visible:1',
+        imageBytes: detected.imageBytes,
+        decodedRgba: detected.decodedRgba,
+      );
+      expect(rendered.committed, isTrue);
+      expect(rendered.renders, hasLength(1));
+      expect(rendered.renders.first.text, equals('安全译文'));
+      expect(callbackInvocations, equals(2));
+    });
   });
 }
 
@@ -4794,4 +5166,56 @@ class _FixedDeviceConditionProbe implements DeviceConditionProbe {
 
   @override
   Future<void> excludeFromBackup(String path) async {}
+}
+
+class _GatedCountingBoxDetector implements BubbleDetector {
+  _GatedCountingBoxDetector(
+    this.boxes, {
+    required this.onDetectEnter,
+    required this.gate,
+  });
+
+  final List<DetectedBox> boxes;
+  final void Function() onDetectEnter;
+  final Future<void> gate;
+  int detectCount = 0;
+
+  @override
+  String get id => 'gated-counting-box-detector';
+
+  @override
+  int get inputSize => 640;
+
+  @override
+  bool get loaded => true;
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  Future<void> unload() async {}
+
+  @override
+  Future<DetectionResult> detect(DetectorInput input) async {
+    detectCount++;
+    onDetectEnter();
+    await gate;
+    return DetectionResult(boxes, const Duration(milliseconds: 5));
+  }
+}
+
+class _CustomResolveImageSource implements ReaderImageSource {
+  _CustomResolveImageSource({required this.fileCount, required this.onResolve});
+
+  @override
+  final int fileCount;
+
+  final Future<TranslateImageRef?> Function(int ser) onResolve;
+
+  @override
+  List<int> groupOf(int ser) => [ser];
+
+  @override
+  Future<TranslateImageRef?> resolve(int ser, {CancelToken? cancel}) =>
+      onResolve(ser);
 }
