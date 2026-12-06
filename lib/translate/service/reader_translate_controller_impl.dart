@@ -101,6 +101,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       StreamController<ReaderTranslateEvent>.broadcast();
   Completer<void> _revealWake = Completer<void>();
 
+  /// Test-only hook fired synchronously right before a visible page awaits
+  /// `flight.revealDependency.revealed.future`.
+  @visibleForTesting
+  void Function(int ser, int jobId)? onRevealWaitEnteredForTest;
+
   late final ValueNotifier<ReaderTranslateSnapshot> _snapshot;
   StreamSubscription<DeviceCondition>? _conditionSub;
   bool _foreground = true;
@@ -334,7 +339,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       notice: notice,
       clearNotice: !on || (clearOldConfirm && notice == null),
     );
-    if (!on) {
+    if (!on || sourceChanged) {
       _notifyRevealWaiters();
     }
 
@@ -514,6 +519,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             old.notice is TranslateErrorNotice ||
             old.notice is LanguagePackRequired,
       );
+      _notifyRevealWaiters();
       final expectedSourceGen = _sourceGeneration;
       await repository.saveGalleryPref(
         GalleryTranslatePref(
@@ -932,6 +938,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       // dispatched running tasks complete and write their results into cache.
       _cancelQueuedAndWaitingPrefetches();
     }
+    _notifyRevealWaiters();
 
     if (_snapshot.value.enabled) {
       _scheduleCurrentAndPrefetch(jump: jump);
@@ -1338,12 +1345,21 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         }
         if (canReuseVisible &&
             !isPrefetch &&
-            waitForPreviousReveal != null &&
-            !existingFlight.revealed.isCompleted &&
-            !identical(waitForPreviousReveal, existingFlight) &&
-            !_dependsOnReveal(waitForPreviousReveal, existingFlight)) {
-          existingFlight.revealDependency = waitForPreviousReveal;
-          _notifyRevealWaiters();
+            !existingFlight.revealed.isCompleted) {
+          if (waitForPreviousReveal == null) {
+            if (existingFlight.revealDependency != null) {
+              existingFlight.revealDependency = null;
+              _notifyRevealWaiters();
+            }
+          } else if (!identical(waitForPreviousReveal, existingFlight) &&
+              !_dependsOnReveal(waitForPreviousReveal, existingFlight) &&
+              !identical(
+                existingFlight.revealDependency,
+                waitForPreviousReveal,
+              )) {
+            existingFlight.revealDependency = waitForPreviousReveal;
+            _notifyRevealWaiters();
+          }
         }
         if (canReusePrefetch &&
             existingFlight.dispatched &&
@@ -1479,24 +1495,10 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
                   (_snapshot.value.enabled &&
                       _enableGeneration == flight.enableGeneration));
 
-    Future<bool> awaitPreviousReveal() async {
-      while (true) {
-        if (cancel.isCancelled || !canPublishUi()) {
-          return false;
-        }
-        final dep = flight.revealDependency;
-        if (dep == null || dep.revealed.isCompleted) {
-          return true;
-        }
-        await Future.any<void>([
-          dep.revealed.future,
-          cancel.whenCancelled,
-          _revealWake.future,
-        ]);
-      }
-    }
-
     final gen = _generation;
+    bool isRevealStillVisible() =>
+        _snapshot.value.currentSers.contains(ser) ||
+        (flight.revealDependency == null && gen == _generation);
     var stage = _PipelineStage.recognition;
 
     try {
@@ -1580,14 +1582,25 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           }
           if (!isPrefetch) {
             await _predecodePatches(ser, rendered.renders);
-            if (!canDispatchNewWork()) {
-              return;
-            }
-            if (!await awaitPreviousReveal()) {
-              if (!_disposed) {
-                unawaited(_refreshSourceStatusesForCurrentPage());
+            while (true) {
+              if (cancel.isCancelled ||
+                  !canDispatchNewWork() ||
+                  !isRevealStillVisible()) {
+                if (!_disposed) {
+                  unawaited(_refreshSourceStatusesForCurrentPage());
+                }
+                return;
               }
-              return;
+              final dep = flight.revealDependency;
+              if (dep == null || dep.revealed.isCompleted) {
+                break;
+              }
+              onRevealWaitEnteredForTest?.call(ser, jobId);
+              await Future.any<void>([
+                dep.revealed.future,
+                cancel.whenCancelled,
+                _revealWake.future,
+              ]);
             }
           }
           _setPageState(
@@ -1938,11 +1951,25 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       }
 
       if (!isPrefetch) {
-        if (!await awaitPreviousReveal()) {
-          if (!_disposed) {
-            unawaited(_refreshSourceStatusesForCurrentPage());
+        while (true) {
+          if (cancel.isCancelled ||
+              !canPublishUi() ||
+              !isRevealStillVisible()) {
+            if (!_disposed) {
+              unawaited(_refreshSourceStatusesForCurrentPage());
+            }
+            return;
           }
-          return;
+          final dep = flight.revealDependency;
+          if (dep == null || dep.revealed.isCompleted) {
+            break;
+          }
+          onRevealWaitEnteredForTest?.call(ser, jobId);
+          await Future.any<void>([
+            dep.revealed.future,
+            cancel.whenCancelled,
+            _revealWake.future,
+          ]);
         }
       }
 
@@ -1966,6 +1993,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         _emit(PageRevealed(ser, animate: !isPrefetch));
         completeReveal();
         await _refreshSourceStatusesForCurrentPage();
+      } else if (!_disposed) {
+        unawaited(_refreshSourceStatusesForCurrentPage());
       }
     } on TranslateCancelled {
       // Expected on jump, toggle-off, or preemption; leave cached/idle state intact.
