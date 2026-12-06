@@ -1943,6 +1943,7 @@ class _TrackingTranslateScheduler extends TranslateScheduler {
     CancelToken? cancel,
     bool Function()? shouldDispatch,
     void Function()? onRequestDispatched,
+    void Function()? onOutboundDispatched,
     void Function(String bubbleId, String translated, double progress)? onChunk,
   }) {
     return super
@@ -1963,6 +1964,7 @@ class _TrackingTranslateScheduler extends TranslateScheduler {
             onDispatchedCallback();
             onRequestDispatched?.call();
           },
+          onOutboundDispatched: onOutboundDispatched,
           onChunk: onChunk,
         )
         .whenComplete(onTranslateDone);

@@ -1284,6 +1284,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       if (canReuseVisible || canReusePrefetch) {
         if (canReusePrefetch && existingFlight.dispatched) {
           existingFlight.prefetchGeneration = _prefetchGeneration;
+          existingFlight.enableGeneration = _enableGeneration;
         }
         return existingFlight;
       }
@@ -1315,6 +1316,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final flight = _PageFlight(
       isPrefetch: isPrefetch,
       requireEnabled: requireEnabled,
+      enableGeneration: jobEnableGeneration,
       prefetchGeneration: jobPrefetchGeneration,
       resultKey: jobResultKey,
       cancel: cancel,
@@ -1328,7 +1330,6 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           flight: flight,
           jobId: jobId,
           jobSourceGeneration: jobSourceGeneration,
-          jobEnableGeneration: jobEnableGeneration,
           jobSourceId: jobSourceId,
           jobTargetLang: jobTargetLang,
           priority: priority,
@@ -1357,7 +1358,6 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     required _PageFlight flight,
     required int jobId,
     required int jobSourceGeneration,
-    required int jobEnableGeneration,
     required String jobSourceId,
     required String jobTargetLang,
     required int priority,
@@ -1395,8 +1395,16 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
                 !preDispatchCancel.isCancelled)) &&
         (!requireEnabled ||
             (_snapshot.value.enabled &&
-                _enableGeneration == jobEnableGeneration &&
+                _enableGeneration == flight.enableGeneration &&
                 !preDispatchCancel.isCancelled));
+
+    bool canPublishUi() => isPrefetch
+        ? canDispatchNewWork()
+        : isStillCurrent() &&
+              !cancel.isCancelled &&
+              (!requireEnabled ||
+                  (_snapshot.value.enabled &&
+                      _enableGeneration == flight.enableGeneration));
 
     final gen = _generation;
     var stage = _PipelineStage.recognition;
@@ -1692,7 +1700,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
                 targetResultKey,
                 onlyBubbleIds: visibleBeforeIds,
               ).isNotEmpty);
-      if (needsTranslation && isStillCurrent() && !cancel.isCancelled) {
+      if (needsTranslation && canPublishUi()) {
         final prev = page(ser).value;
         _setPageState(
           ser,
@@ -1733,14 +1741,12 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         context: prevContext,
         cancel: cancel,
         shouldDispatch: canDispatchNewWork,
-        onRequestDispatched: () {
-          if (needsTranslation) {
-            flight.dispatched = true;
-          }
-          completeHandoff();
+        onRequestDispatched: completeHandoff,
+        onOutboundDispatched: () {
+          flight.dispatched = true;
         },
         onChunk: (bubbleId, _, progress) {
-          if (!isStillCurrent()) {
+          if (!canPublishUi()) {
             return;
           }
           final prev = page(ser).value;
@@ -1763,24 +1769,16 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       );
       completeHandoff();
 
-      // If this job was superseded by a newer force-retranslate, source switch,
-      // or target language change, keep the completed translation cached in
-      // LayerRepository (unless explicitly cancelled) and discard the stale UI
-      // update so it never overwrites the newer page state or emits stale events.
+      // If this job was superseded, disabled, backgrounded, or invalidated,
+      // keep the completed translation cached in LayerRepository (unless
+      // explicitly cancelled) and discard UI updates/rendering/events.
       if (cancel.isCancelled) {
         return;
       }
-      if (!isStillCurrent()) {
-        await _refreshSourceStatusesForCurrentPage();
-        return;
-      }
-      if (isPrefetch &&
-          (!_foreground ||
-              !_snapshot.value.enabled ||
-              _prefetchGeneration != flight.prefetchGeneration ||
-              preDispatchCancel.isCancelled)) {
-        // Translation result has already been persisted to LayerRepository;
-        // skip occupying lanes.render for inactive/background/disabled prefetch.
+      if (!canPublishUi()) {
+        if (!_disposed) {
+          await _refreshSourceStatusesForCurrentPage();
+        }
         return;
       }
 
@@ -1789,9 +1787,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         translatedLayer,
         _settings.freeText,
       );
-      if (visibleForRender.isNotEmpty &&
-          isStillCurrent() &&
-          !cancel.isCancelled) {
+      if (visibleForRender.isNotEmpty && canPublishUi()) {
         final prev = page(ser).value;
         _setPageState(
           ser,
@@ -1822,7 +1818,10 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         loadBytesIfNeeded: imageRef.loadBytes,
       );
 
-      if (!isStillCurrent() || cancel.isCancelled || !rendered.committed) {
+      if (!canPublishUi() || !rendered.committed) {
+        if (!_disposed && rendered.committed) {
+          await _refreshSourceStatusesForCurrentPage();
+        }
         return;
       }
 
@@ -1830,13 +1829,17 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       // 1 of the wipe animation already has real transparent ink patches ready.
       if (!isPrefetch || _snapshot.value.currentSers.contains(ser)) {
         await _predecodePatches(ser, rendered.renders);
-        if (!isStillCurrent() || cancel.isCancelled) {
+        if (!canPublishUi()) {
+          if (!_disposed) {
+            await _refreshSourceStatusesForCurrentPage();
+          }
           return;
         }
       }
 
-      // Always publish if this job is still the active job for this page.
-      if (gen == _generation || _snapshot.value.currentSers.contains(ser)) {
+      // Always publish if this job is still eligible to publish UI.
+      if (canPublishUi() &&
+          (gen == _generation || _snapshot.value.currentSers.contains(ser))) {
         _setPageState(
           ser,
           PageTranslateState(
@@ -1865,7 +1868,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         error: failure,
         stackTrace: stack,
       );
-      if (isStillCurrent()) {
+      if (canPublishUi()) {
         if (stage != _PipelineStage.translation ||
             failure is LocalRecognitionFailed) {
           _handleLocalRecognitionFailure(ser, failure);
@@ -1882,7 +1885,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         error: error,
         stackTrace: stack,
       );
-      if (isStillCurrent()) {
+      if (canPublishUi()) {
         if (stage != _PipelineStage.translation) {
           _handleLocalRecognitionFailure(
             ser,
@@ -2572,6 +2575,7 @@ class _PageFlight {
   _PageFlight({
     required this.isPrefetch,
     required this.requireEnabled,
+    required this.enableGeneration,
     required this.prefetchGeneration,
     required this.resultKey,
     required this.cancel,
@@ -2582,6 +2586,7 @@ class _PageFlight {
   late Future<void> future;
   final bool isPrefetch;
   final bool requireEnabled;
+  int enableGeneration;
   int prefetchGeneration;
   final ResultKey? resultKey;
   final SimpleCancelToken cancel;

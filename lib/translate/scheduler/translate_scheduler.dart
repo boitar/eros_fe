@@ -440,6 +440,7 @@ class TranslateScheduler {
     CancelToken? cancel,
     bool Function()? shouldDispatch,
     void Function()? onRequestDispatched,
+    void Function()? onOutboundDispatched,
     void Function(String bubbleId, String text, double progress)? onChunk,
   }) async {
     var dispatched = false;
@@ -454,6 +455,22 @@ class TranslateScheduler {
           cb();
         } catch (_) {
           // Dispatch handoff callbacks must never abort translation.
+        }
+      }
+    }
+
+    var outboundDispatched = false;
+    void notifyOutboundDispatched() {
+      if (outboundDispatched) {
+        return;
+      }
+      outboundDispatched = true;
+      final cb = onOutboundDispatched;
+      if (cb != null) {
+        try {
+          cb();
+        } catch (_) {
+          // Outbound dispatch callbacks must never abort translation.
         }
       }
     }
@@ -513,7 +530,10 @@ class TranslateScheduler {
             context: context,
             requestTimeoutSeconds: requestTimeoutSeconds,
             shouldDispatch: checkShouldDispatch,
-            onRequestDispatched: notifyDispatched,
+            onRequestDispatched: () {
+              notifyOutboundDispatched();
+              notifyDispatched();
+            },
           );
 
           final existingTexts =
