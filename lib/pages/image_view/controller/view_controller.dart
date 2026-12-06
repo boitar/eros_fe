@@ -527,6 +527,11 @@ class ViewExtController extends GetxController {
     final next = vState.columnMode;
     final bookSpread = vState.bookFolded && next != ViewColumnMode.single;
     if (_renderedColumnMode == next && _renderedBookSpread == bookSpread) {
+      if (translateBridge != null &&
+          vState.fileCount > 0 &&
+          translateBridge!.controller.snapshot.value.currentSers.isEmpty) {
+        notifyTranslateVisibleGroup(jump: false);
+      }
       return;
     }
     _renderedColumnMode = next;

@@ -115,6 +115,56 @@ void main() {
       settings.viewMode.value = ViewMode.topToBottom;
       expect(source.groupOf(3), [3]);
     });
+
+    test('refreshPagination syncs empty currentSers once fileCount becomes positive even when columnMode is unchanged', () {
+      Get.testMode = true;
+      Get.put<LocaleService>(LocaleService());
+      final settings = Get.put<EhSettingService>(_TestSettings());
+      late FakeReaderTranslateController fakeCtrl;
+      final host = FakeImageTranslateHost(
+        readerFactory: (_) => fakeCtrl = FakeReaderTranslateController(
+          initial: const ReaderTranslateSnapshot(
+            available: true,
+            enabled: false,
+            activeSourceId: 'system',
+            currentSers: <int>[],
+            currentProgress: 0,
+            sources: fakeBuiltinSources,
+            modelState: ModelDownloadState(ModelPhase.ready),
+          ),
+        ),
+      );
+      Get.put<ImageTranslateHost>(host);
+
+      final state = _TestState(settings, fileCount: 0);
+      final reader = _TestReader(state);
+      Get.put<ViewExtController>(reader);
+      // Seed _renderedColumnMode = single while fileCount is still 0.
+      reader.refreshPagination();
+      reader.initImageTranslate();
+      addTearDown(() {
+        reader.translateBridge?.dispose();
+        reader.translateBridge = null;
+      });
+      expect(fakeCtrl.snapshot.value.currentSers, isEmpty);
+
+      // Gallery image list arrives with the same single-page mode:
+      // refreshPagination early-return guard must backfill currentSers.
+      state.fileCount = 6;
+      reader.refreshPagination();
+      expect(fakeCtrl.snapshot.value.currentSers, [1]);
+      final syncCalls = fakeCtrl.calls
+          .where((c) => c.$1 == 'onVisibleGroupChanged')
+          .length;
+      expect(syncCalls, 1);
+
+      // Subsequent no-op refreshPagination must not redundantly re-notify.
+      reader.refreshPagination();
+      expect(
+        fakeCtrl.calls.where((c) => c.$1 == 'onVisibleGroupChanged').length,
+        1,
+      );
+    });
   });
 
   group('ReaderTranslateBridge animation & source-switch retention', () {
@@ -731,6 +781,9 @@ class _TestReader extends ViewExtController {
   @override
   // ignore: must_call_super
   void onClose() {}
+
+  @override
+  void resetPageController() {}
 }
 
 class _TestSettings extends EhSettingService {
@@ -750,7 +803,9 @@ class _TestState extends Fake implements ViewExtState {
   @override
   final EhSettingService ehSettingService;
   @override
-  final int fileCount;
+  int fileCount;
+  @override
+  bool bookFolded = false;
   @override
   String? gid = '2001';
   @override
@@ -761,6 +816,8 @@ class _TestState extends Fake implements ViewExtState {
   ViewColumnMode columnMode = ViewColumnMode.single;
   @override
   int currentItemIndex = 0;
+  @override
+  double sliderValue = 0;
   @override
   ViewMode get viewMode => ehSettingService.viewMode.value;
   @override

@@ -6830,6 +6830,1106 @@ void main() {
       expect(controller.page(1).value.bubbles.first.text, 'REUSED_VISIBLE_OK');
       expect(revealed, contains(1));
     });
+
+    test('R6-#1 spread [2, 3] translates in parallel while strictly revealing right-before-left (ser 2 before ser 3)', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r6_order_');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final png = _samplePagePng();
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      for (final (ser, text) in const [(2, 'RIGHT2'), (3, 'LEFT3')]) {
+        await repo.saveLayer(
+          TranslationLayer(
+            imageKey: 'eh:ord$ser',
+            gid: 'r6-ord-gid',
+            ser: ser,
+            imageWidth: 240,
+            imageHeight: 320,
+            detectorId: 'recording-det',
+            ocrId: 'fixed-ocr',
+            pipelineVersion: TranslationLayer.currentPipelineVersion,
+            freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+            sourceLang: 'ja',
+            bubbles: [
+              TranslationBubble(
+                id: 'b0',
+                order: 0,
+                kind: BubbleKind.dialogue,
+                bubbleBox: const Rect.fromLTRB(0.2, 0.2, 0.7, 0.6),
+                textBox: const Rect.fromLTRB(0.25, 0.25, 0.65, 0.55),
+                orientation: TextOrientation.vertical,
+                sourceText: text,
+                ocrRevision: 1,
+              ),
+            ],
+            updatedAt: DateTime.now().toUtc(),
+          ),
+        );
+      }
+
+      final ser2HttpStarted = Completer<void>();
+      final ser3HttpStarted = Completer<void>();
+      final releaseSer2 = Completer<void>();
+      final releaseSer3 = Completer<void>();
+      final ser3RenderDone = Completer<void>();
+
+      final biliHttp = dio.Dio()
+        ..httpClientAdapter = _RecordingAdapter((options) async {
+          final body = jsonEncode(options.data);
+          if (body.contains('LEFT3')) {
+            if (!ser3HttpStarted.isCompleted) {
+              ser3HttpStarted.complete();
+            }
+            await releaseSer3.future;
+            return dio.ResponseBody.fromString(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {'content': 'T_LEFT3'},
+                  },
+                ],
+              }),
+              200,
+              headers: {
+                dio.Headers.contentTypeHeader: ['application/json'],
+              },
+            );
+          }
+          if (!ser2HttpStarted.isCompleted) {
+            ser2HttpStarted.complete();
+          }
+          await releaseSer2.future;
+          return dio.ResponseBody.fromString(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': 'T_RIGHT2'},
+                },
+              ],
+            }),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+
+      final scheduler = _ObservingTranslateScheduler(
+        onRenderComplete: (imageKey, _) {
+          if (imageKey == 'eh:ord3' && !ser3RenderDone.isCompleted) {
+            ser3RenderDone.complete();
+          }
+        },
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(onDetect: (_) async => const []),
+        ocr: _FixedOcr('UNUSED'),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final settings = ValueNotifier(
+        const ImageTranslateSettings(
+          longPressDiscovered: true,
+          prefetch: PrefetchPolicy.p1,
+          sourceOrder: ['bili', 'google'],
+        ),
+      );
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'r6-ord-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 3,
+            groupFn: (ser) => ser == 1 ? const [1] : const [2, 3],
+            resolveFn: (ser, {cancel}) async => TranslateImageRef(
+              ser: ser,
+              imageKey: 'eh:ord$ser',
+              loadBytes: () async => png,
+            ),
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async => settings.value = fn(settings.value),
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: InMemorySecretStore(),
+          httpClient: biliHttp,
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(() async {
+        await controller.dispose();
+        settings.dispose();
+        modelState.dispose();
+      });
+
+      final revealed = <int>[];
+      final bubbleRevealed = <int>[];
+      final sub = controller.events.listen((e) {
+        if (e is PageRevealed) {
+          revealed.add(e.ser);
+        } else if (e is BubbleRevealed) {
+          bubbleRevealed.add(e.ser);
+        }
+      });
+      addTearDown(sub.cancel);
+
+      controller.onVisibleGroupChanged(const [2, 3], jump: false);
+      await controller.setEnabled(true, sourceId: 'bili');
+
+      // Primary page 2 dispatches first, then secondary page 3 dispatches in
+      // parallel BEFORE page 2 finishes its HTTP response.
+      await ser2HttpStarted.future.timeout(const Duration(seconds: 3));
+      await ser3HttpStarted.future.timeout(const Duration(seconds: 3));
+
+      // Release left page 3 first: it must persist cache & finish renderLayer,
+      // but stay gated behind page 2 before ready / PageRevealed / BubbleRevealed.
+      releaseSer3.complete();
+      await ser3RenderDone.future.timeout(const Duration(seconds: 3));
+      final keyBili = BiliIndexProvider().resultKeyFor('zh-Hans');
+      final layer3 = await repo.getLayer('eh:ord3');
+      expect(layer3?.results[keyBili]?.currentVersion.texts['b0'], 'T_LEFT3');
+      expect(controller.page(3).value.phase, isNot(PageTranslatePhase.ready));
+      expect(revealed, isEmpty);
+      expect(bubbleRevealed, isNot(contains(3)));
+
+      // Now release right page 2: PageRevealed(2) strictly precedes PageRevealed(3).
+      releaseSer2.complete();
+      await controller
+          .waitForPageFlightsForTest(2)
+          .timeout(const Duration(seconds: 3));
+      await controller
+          .waitForPageFlightsForTest(3)
+          .timeout(const Duration(seconds: 3));
+
+      expect(revealed, [2, 3]);
+      expect(controller.page(2).value.phase, PageTranslatePhase.ready);
+      expect(controller.page(3).value.phase, PageTranslatePhase.ready);
+      expect(controller.page(2).value.bubbles.first.text, 'T_RIGHT2');
+      expect(controller.page(3).value.bubbles.first.text, 'T_LEFT3');
+    });
+
+    test('R6-#2 primary page failure or null resolve never deadlocks secondary page waiting on reveal', () async {
+      for (final mode in const ['providerFailure', 'nullResolve']) {
+        final tempDir = await Directory.systemTemp.createTemp('r6_nodl_$mode');
+        addTearDown(() => tempDir.delete(recursive: true));
+        final png = _samplePagePng();
+        final repo = InMemoryLayerRepository();
+        final patchStore = PatchStore('${tempDir.path}/patches');
+
+        for (final (ser, text) in const [(2, 'FAIL2'), (3, 'OK3')]) {
+          await repo.saveLayer(
+            TranslationLayer(
+              imageKey: 'eh:nd$ser',
+              gid: 'r6-nd-$mode',
+              ser: ser,
+              imageWidth: 240,
+              imageHeight: 320,
+              detectorId: 'recording-det',
+              ocrId: 'fixed-ocr',
+              pipelineVersion: TranslationLayer.currentPipelineVersion,
+              freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+              sourceLang: 'ja',
+              bubbles: [
+                TranslationBubble(
+                  id: 'b0',
+                  order: 0,
+                  kind: BubbleKind.dialogue,
+                  bubbleBox: const Rect.fromLTRB(0.2, 0.2, 0.7, 0.6),
+                  textBox: const Rect.fromLTRB(0.25, 0.25, 0.65, 0.55),
+                  orientation: TextOrientation.vertical,
+                  sourceText: text,
+                  ocrRevision: 1,
+                ),
+              ],
+              updatedAt: DateTime.now().toUtc(),
+            ),
+          );
+        }
+
+        final ser2HttpStarted = Completer<void>();
+        final releaseSer2 = Completer<void>();
+        final ser3RenderDone = Completer<void>();
+
+        final biliHttp = dio.Dio()
+          ..httpClientAdapter = _RecordingAdapter((options) async {
+            final body = jsonEncode(options.data);
+            if (body.contains('OK3')) {
+              return dio.ResponseBody.fromString(
+                jsonEncode({
+                  'choices': [
+                    {
+                      'message': {'content': 'T_OK3'},
+                    },
+                  ],
+                }),
+                200,
+                headers: {
+                  dio.Headers.contentTypeHeader: ['application/json'],
+                },
+              );
+            }
+            if (!ser2HttpStarted.isCompleted) {
+              ser2HttpStarted.complete();
+            }
+            await releaseSer2.future;
+            return dio.ResponseBody.fromString(
+              jsonEncode({'error': 'server_error'}),
+              500,
+              headers: {
+                dio.Headers.contentTypeHeader: ['application/json'],
+              },
+            );
+          });
+
+        final scheduler = _ObservingTranslateScheduler(
+          onRenderComplete: (imageKey, _) {
+            if (imageKey == 'eh:nd3' && !ser3RenderDone.isCompleted) {
+              ser3RenderDone.complete();
+            }
+          },
+          lanes: TranslateLanePool(),
+          repository: repo,
+          patchStore: patchStore,
+          detector: _RecordingDetector(onDetect: (_) async => const []),
+          ocr: _FixedOcr('UNUSED'),
+          layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+        );
+
+        final settings = ValueNotifier(
+          const ImageTranslateSettings(
+            longPressDiscovered: true,
+            prefetch: PrefetchPolicy.p1,
+            sourceOrder: ['bili', 'google'],
+          ),
+        );
+        final modelState = ValueNotifier(
+          const ModelDownloadState(ModelPhase.ready),
+        );
+        final controller = ReaderTranslateControllerImpl(
+          session: ReaderTranslateSession(
+            gid: 'r6-nd-$mode',
+            galleryLanguage: 'japanese',
+            images: _CustomSourceImageSource(
+              fileCount: 3,
+              groupFn: (ser) => ser == 1 ? const [1] : const [2, 3],
+              resolveFn: (ser, {cancel}) async {
+                if (mode == 'nullResolve' && ser == 2) {
+                  return null;
+                }
+                return TranslateImageRef(
+                  ser: ser,
+                  imageKey: 'eh:nd$ser',
+                  loadBytes: () async => png,
+                );
+              },
+            ),
+          ),
+          settingsListenable: settings,
+          updateSettings: (fn) async => settings.value = fn(settings.value),
+          modelStateListenable: modelState,
+          registry: ProviderRegistry(
+            nativeBridge: _StubNativeBridge(),
+            secretStore: InMemorySecretStore(),
+            httpClient: biliHttp,
+            isWindowsOverride: false,
+          ),
+          repository: repo,
+          patchStore: patchStore,
+          scheduler: scheduler,
+          deviceCondition: _StubProbe(),
+          shouldShowButton: true,
+          modelExpectedBytes: 0,
+          requireModelsReadyOnDevice: false,
+        );
+        addTearDown(() async {
+          await controller.dispose();
+          settings.dispose();
+          modelState.dispose();
+        });
+
+        final revealed = <int>[];
+        final sub = controller.events.listen((e) {
+          if (e is PageRevealed) {
+            revealed.add(e.ser);
+          }
+        });
+        addTearDown(sub.cancel);
+
+        controller.onVisibleGroupChanged(const [2, 3], jump: false);
+        await controller.setEnabled(true, sourceId: 'bili');
+
+        if (mode == 'providerFailure') {
+          await ser2HttpStarted.future.timeout(const Duration(seconds: 3));
+          await ser3RenderDone.future.timeout(const Duration(seconds: 3));
+          expect(
+            revealed,
+            isEmpty,
+            reason: 'ser 3 waits while ser 2 is still in-flight',
+          );
+          releaseSer2.complete();
+        }
+
+        await controller
+            .waitForPageFlightsForTest(2)
+            .timeout(const Duration(seconds: 3));
+        await controller
+            .waitForPageFlightsForTest(3)
+            .timeout(const Duration(seconds: 3));
+
+        expect(controller.page(3).value.phase, PageTranslatePhase.ready);
+        expect(controller.page(3).value.bubbles.first.text, 'T_OK3');
+        expect(revealed, [3]);
+      }
+    });
+
+    test('R6-#3 cached fast-path secondary page waits for uncached primary page before revealing', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r6_fast_gate_');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final png = _samplePagePng();
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+      final keyBili = BiliIndexProvider().resultKeyFor('zh-Hans');
+
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:fg2',
+          gid: 'r6-fg-gid',
+          ser: 2,
+          imageWidth: 240,
+          imageHeight: 320,
+          detectorId: 'recording-det',
+          ocrId: 'fixed-ocr',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          sourceLang: 'ja',
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              bubbleBox: Rect.fromLTRB(0.2, 0.2, 0.7, 0.6),
+              textBox: Rect.fromLTRB(0.25, 0.25, 0.65, 0.55),
+              orientation: TextOrientation.vertical,
+              sourceText: 'UNCACHED2',
+              ocrRevision: 1,
+            ),
+          ],
+          updatedAt: DateTime.now().toUtc(),
+        ),
+      );
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:fg3',
+          gid: 'r6-fg-gid',
+          ser: 3,
+          imageWidth: 240,
+          imageHeight: 320,
+          detectorId: 'recording-det',
+          ocrId: 'fixed-ocr',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          sourceLang: 'ja',
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              bubbleBox: Rect.fromLTRB(0.2, 0.2, 0.7, 0.6),
+              textBox: Rect.fromLTRB(0.25, 0.25, 0.65, 0.55),
+              orientation: TextOrientation.vertical,
+              sourceText: 'CACHED3',
+              ocrRevision: 1,
+            ),
+          ],
+          results: {
+            keyBili: TranslationSourceResult(
+              resultKey: keyBili,
+              sourceId: 'bili',
+              versions: [
+                TranslationVersion(
+                  texts: const {'b0': 'CACHED_LEFT3'},
+                  createdAt: DateTime.now().toUtc(),
+                  ocrRevisions: const {'b0': 1},
+                ),
+              ],
+              current: 0,
+            ),
+          },
+          updatedAt: DateTime.now().toUtc(),
+        ),
+      );
+
+      final ser2HttpStarted = Completer<void>();
+      final releaseSer2 = Completer<void>();
+      final ser3RenderDone = Completer<void>();
+
+      final biliHttp = dio.Dio()
+        ..httpClientAdapter = _RecordingAdapter((options) async {
+          if (!ser2HttpStarted.isCompleted) {
+            ser2HttpStarted.complete();
+          }
+          await releaseSer2.future;
+          return dio.ResponseBody.fromString(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': 'ONLINE_RIGHT2'},
+                },
+              ],
+            }),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+
+      final scheduler = _ObservingTranslateScheduler(
+        onRenderComplete: (imageKey, _) {
+          if (imageKey == 'eh:fg3' && !ser3RenderDone.isCompleted) {
+            ser3RenderDone.complete();
+          }
+        },
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(onDetect: (_) async => const []),
+        ocr: _FixedOcr('UNUSED'),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final settings = ValueNotifier(
+        const ImageTranslateSettings(
+          longPressDiscovered: true,
+          prefetch: PrefetchPolicy.p1,
+          sourceOrder: ['bili', 'google'],
+        ),
+      );
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'r6-fg-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 3,
+            groupFn: (ser) => ser == 1 ? const [1] : const [2, 3],
+            resolveFn: (ser, {cancel}) async => TranslateImageRef(
+              ser: ser,
+              imageKey: 'eh:fg$ser',
+              loadBytes: () async => png,
+            ),
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async => settings.value = fn(settings.value),
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: InMemorySecretStore(),
+          httpClient: biliHttp,
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(() async {
+        await controller.dispose();
+        settings.dispose();
+        modelState.dispose();
+      });
+
+      final revealed = <int>[];
+      final sub = controller.events.listen((e) {
+        if (e is PageRevealed) {
+          revealed.add(e.ser);
+        }
+      });
+      addTearDown(sub.cancel);
+
+      controller.onVisibleGroupChanged(const [2, 3], jump: false);
+      await controller.setEnabled(true, sourceId: 'bili');
+
+      await ser2HttpStarted.future.timeout(const Duration(seconds: 3));
+      await ser3RenderDone.future.timeout(const Duration(seconds: 3));
+      expect(controller.page(3).value.phase, isNot(PageTranslatePhase.ready));
+      expect(revealed, isEmpty);
+
+      releaseSer2.complete();
+      await controller
+          .waitForPageFlightsForTest(2)
+          .timeout(const Duration(seconds: 3));
+      await controller
+          .waitForPageFlightsForTest(3)
+          .timeout(const Duration(seconds: 3));
+
+      expect(revealed, [2, 3]);
+      expect(controller.page(2).value.phase, PageTranslatePhase.ready);
+      expect(controller.page(3).value.phase, PageTranslatePhase.ready);
+    });
+
+    test('R6-#4 setEnabled(false) immediately wakes secondary page awaiting reveal and re-enabling preserves single primary HTTP and ordered reveal', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r6_wake_');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final png = _samplePagePng();
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      for (final (ser, text) in const [(2, 'WAKE2'), (3, 'WAKE3')]) {
+        await repo.saveLayer(
+          TranslationLayer(
+            imageKey: 'eh:wake$ser',
+            gid: 'r6-wake-gid',
+            ser: ser,
+            imageWidth: 240,
+            imageHeight: 320,
+            detectorId: 'recording-det',
+            ocrId: 'fixed-ocr',
+            pipelineVersion: TranslationLayer.currentPipelineVersion,
+            freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+            sourceLang: 'ja',
+            bubbles: [
+              TranslationBubble(
+                id: 'b0',
+                order: 0,
+                kind: BubbleKind.dialogue,
+                bubbleBox: const Rect.fromLTRB(0.2, 0.2, 0.7, 0.6),
+                textBox: const Rect.fromLTRB(0.25, 0.25, 0.65, 0.55),
+                orientation: TextOrientation.vertical,
+                sourceText: text,
+                ocrRevision: 1,
+              ),
+            ],
+            updatedAt: DateTime.now().toUtc(),
+          ),
+        );
+      }
+
+      final ser2HttpStarted = Completer<void>();
+      final releaseSer2 = Completer<void>();
+      final ser3FirstRenderDone = Completer<void>();
+      final ser3SecondRenderDone = Completer<void>();
+      var ser2HttpCalls = 0;
+      var ser3HttpCalls = 0;
+      var ser3RenderCount = 0;
+
+      final biliHttp = dio.Dio()
+        ..httpClientAdapter = _RecordingAdapter((options) async {
+          final body = jsonEncode(options.data);
+          if (body.contains('WAKE3')) {
+            ser3HttpCalls++;
+            return dio.ResponseBody.fromString(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {'content': 'T_WAKE3'},
+                  },
+                ],
+              }),
+              200,
+              headers: {
+                dio.Headers.contentTypeHeader: ['application/json'],
+              },
+            );
+          }
+          ser2HttpCalls++;
+          if (!ser2HttpStarted.isCompleted) {
+            ser2HttpStarted.complete();
+          }
+          await releaseSer2.future;
+          return dio.ResponseBody.fromString(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': 'T_WAKE2'},
+                },
+              ],
+            }),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+
+      final scheduler = _ObservingTranslateScheduler(
+        onRenderComplete: (imageKey, _) {
+          if (imageKey == 'eh:wake3') {
+            ser3RenderCount++;
+            if (ser3RenderCount == 1 && !ser3FirstRenderDone.isCompleted) {
+              ser3FirstRenderDone.complete();
+            } else if (ser3RenderCount >= 2 &&
+                !ser3SecondRenderDone.isCompleted) {
+              ser3SecondRenderDone.complete();
+            }
+          }
+        },
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(onDetect: (_) async => const []),
+        ocr: _FixedOcr('UNUSED'),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final settings = ValueNotifier(
+        const ImageTranslateSettings(
+          longPressDiscovered: true,
+          prefetch: PrefetchPolicy.p1,
+          sourceOrder: ['bili', 'google'],
+        ),
+      );
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'r6-wake-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 3,
+            groupFn: (ser) => ser == 1 ? const [1] : const [2, 3],
+            resolveFn: (ser, {cancel}) async => TranslateImageRef(
+              ser: ser,
+              imageKey: 'eh:wake$ser',
+              loadBytes: () async => png,
+            ),
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async => settings.value = fn(settings.value),
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: InMemorySecretStore(),
+          httpClient: biliHttp,
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(() async {
+        await controller.dispose();
+        settings.dispose();
+        modelState.dispose();
+      });
+
+      final revealed = <int>[];
+      final sub = controller.events.listen((e) {
+        if (e is PageRevealed) {
+          revealed.add(e.ser);
+        }
+      });
+      addTearDown(sub.cancel);
+
+      controller.onVisibleGroupChanged(const [2, 3], jump: false);
+      await controller.setEnabled(true, sourceId: 'bili');
+
+      await ser2HttpStarted.future.timeout(const Duration(seconds: 3));
+      await ser3FirstRenderDone.future.timeout(const Duration(seconds: 3));
+      expect(revealed, isEmpty);
+
+      // Disable while ser 3 is blocked in awaitPreviousReveal: ser 3 must wake
+      // and finish its flight immediately WITHOUT waiting for ser 2.
+      await controller.setEnabled(false);
+      await controller
+          .waitForPageFlightsForTest(3)
+          .timeout(const Duration(seconds: 3));
+      final keyBili = BiliIndexProvider().resultKeyFor('zh-Hans');
+      final cached3 = await repo.getLayer('eh:wake3');
+      expect(cached3?.results[keyBili]?.currentVersion.texts['b0'], 'T_WAKE3');
+      expect(revealed, isEmpty);
+      expect(ser2HttpCalls, 1);
+      expect(ser3HttpCalls, 1);
+
+      // Re-enable same source: ser 2 reuses single in-flight HTTP, ser 3 takes
+      // cached fast-path and still waits for ser 2 to reveal first.
+      await controller.setEnabled(true, sourceId: 'bili');
+      await ser3SecondRenderDone.future.timeout(const Duration(seconds: 3));
+      expect(ser2HttpCalls, 1);
+      expect(ser3HttpCalls, 1);
+      expect(revealed, isEmpty);
+
+      releaseSer2.complete();
+      await controller
+          .waitForPageFlightsForTest(2)
+          .timeout(const Duration(seconds: 3));
+      await controller
+          .waitForPageFlightsForTest(3)
+          .timeout(const Duration(seconds: 3));
+
+      expect(ser2HttpCalls, 1);
+      expect(ser3HttpCalls, 1);
+      expect(revealed, [2, 3]);
+      expect(controller.page(2).value.phase, PageTranslatePhase.ready);
+      expect(controller.page(3).value.phase, PageTranslatePhase.ready);
+    });
+
+    test('R6-#5 initial single [3] expanding to spread [2, 3] supersedes undispatched ser 3 and gates already-dispatched ser 3', () async {
+      // Sub-case A: ser 3 not yet dispatched -> superseded so ser 2 detects and
+      // dispatches first, followed by ser 3, and reveals [2, 3].
+      {
+        final tempDir = await Directory.systemTemp.createTemp('r6_race_a_');
+        addTearDown(() => tempDir.delete(recursive: true));
+        final repo = InMemoryLayerRepository();
+        final patchStore = PatchStore('${tempDir.path}/patches');
+
+        final ser3ResolveEntered = Completer<void>();
+        final releaseSer3Resolve = Completer<void>();
+        final dispatchOrder = <String>[];
+        var ser3ResolveCount = 0;
+
+        final biliHttp = dio.Dio()
+          ..httpClientAdapter = _RecordingAdapter((options) async {
+            final body = jsonEncode(options.data);
+            final text = body.contains('RACEA2') ? 'T_RACEA2' : 'T_RACEA3';
+            return dio.ResponseBody.fromString(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {'content': text},
+                  },
+                ],
+              }),
+              200,
+              headers: {
+                dio.Headers.contentTypeHeader: ['application/json'],
+              },
+            );
+          });
+
+        final img2 = img.Image(width: 240, height: 320);
+        img.fill(img2, color: img.ColorRgba8(250, 250, 250, 255));
+        final png2 = Uint8List.fromList(img.encodePng(img2));
+        final img3 = img.Image(width: 340, height: 320);
+        img.fill(img3, color: img.ColorRgba8(250, 250, 250, 255));
+        final png3 = Uint8List.fromList(img.encodePng(img3));
+
+        final scheduler = _ObservingTranslateScheduler(
+          onOutboundDispatchedHook: (imageKey) {
+            if (imageKey == 'eh:racea2' || imageKey == 'eh:racea3') {
+              dispatchOrder.add(imageKey);
+            }
+          },
+          lanes: TranslateLanePool(),
+          repository: repo,
+          patchStore: patchStore,
+          detector: _RecordingDetector(
+            onDetect: (_) async => const [
+              DetectedBox(
+                Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+                DetectedClass.bubble,
+                0.92,
+              ),
+              DetectedBox(
+                Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+                DetectedClass.textBubble,
+                0.95,
+              ),
+            ],
+          ),
+          ocr: _DynamicOcr((crop) => crop.width > 110 ? 'RACEA3' : 'RACEA2'),
+          layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+        );
+
+        final settings = ValueNotifier(
+          const ImageTranslateSettings(
+            longPressDiscovered: true,
+            prefetch: PrefetchPolicy.p1,
+            sourceOrder: ['bili', 'google'],
+          ),
+        );
+        final modelState = ValueNotifier(
+          const ModelDownloadState(ModelPhase.ready),
+        );
+        final controller = ReaderTranslateControllerImpl(
+          session: ReaderTranslateSession(
+            gid: 'r6-race-a',
+            galleryLanguage: 'japanese',
+            images: _CustomSourceImageSource(
+              fileCount: 3,
+              groupFn: (ser) => [ser],
+              resolveFn: (ser, {cancel}) async {
+                if (ser == 3 && ++ser3ResolveCount == 1) {
+                  if (!ser3ResolveEntered.isCompleted) {
+                    ser3ResolveEntered.complete();
+                  }
+                  await releaseSer3Resolve.future;
+                }
+                return TranslateImageRef(
+                  ser: ser,
+                  imageKey: 'eh:racea$ser',
+                  loadBytes: () async => ser == 3 ? png3 : png2,
+                );
+              },
+            ),
+          ),
+          settingsListenable: settings,
+          updateSettings: (fn) async => settings.value = fn(settings.value),
+          modelStateListenable: modelState,
+          registry: ProviderRegistry(
+            nativeBridge: _StubNativeBridge(),
+            secretStore: InMemorySecretStore(),
+            httpClient: biliHttp,
+            isWindowsOverride: false,
+          ),
+          repository: repo,
+          patchStore: patchStore,
+          scheduler: scheduler,
+          deviceCondition: _StubProbe(),
+          shouldShowButton: true,
+          modelExpectedBytes: 0,
+          requireModelsReadyOnDevice: false,
+        );
+        addTearDown(() async {
+          await controller.dispose();
+          settings.dispose();
+          modelState.dispose();
+        });
+
+        final revealed = <int>[];
+        final sub = controller.events.listen((e) {
+          if (e is PageRevealed && (e.ser == 2 || e.ser == 3)) {
+            revealed.add(e.ser);
+          }
+        });
+        addTearDown(sub.cancel);
+
+        // Start on single left page [3], pause before dispatch, then expand to [2, 3].
+        controller.onVisibleGroupChanged(const [3], jump: false);
+        await controller.setEnabled(true, sourceId: 'bili');
+        await ser3ResolveEntered.future.timeout(const Duration(seconds: 3));
+
+        controller.onVisibleGroupChanged(const [2, 3], jump: false);
+        releaseSer3Resolve.complete();
+
+        await controller
+            .waitForPageFlightsForTest(2)
+            .timeout(const Duration(seconds: 3));
+        await controller
+            .waitForPageFlightsForTest(3)
+            .timeout(const Duration(seconds: 3));
+
+        expect(dispatchOrder, ['eh:racea2', 'eh:racea3']);
+        expect(revealed, [2, 3]);
+        expect(controller.page(2).value.phase, PageTranslatePhase.ready);
+        expect(controller.page(3).value.phase, PageTranslatePhase.ready);
+      }
+
+      // Sub-case B: ser 3 already dispatched -> reused without duplicate HTTP,
+      // and revealDependency gates ser 3 behind ser 2 even if ser 3 returns first.
+      {
+        final tempDir = await Directory.systemTemp.createTemp('r6_race_b_');
+        addTearDown(() => tempDir.delete(recursive: true));
+        final png = _samplePagePng();
+        final repo = InMemoryLayerRepository();
+        final patchStore = PatchStore('${tempDir.path}/patches');
+
+        for (final (ser, text) in const [(2, 'RACEB2'), (3, 'RACEB3')]) {
+          await repo.saveLayer(
+            TranslationLayer(
+              imageKey: 'eh:raceb$ser',
+              gid: 'r6-race-b',
+              ser: ser,
+              imageWidth: 240,
+              imageHeight: 320,
+              detectorId: 'recording-det',
+              ocrId: 'fixed-ocr',
+              pipelineVersion: TranslationLayer.currentPipelineVersion,
+              freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+              sourceLang: 'ja',
+              bubbles: [
+                TranslationBubble(
+                  id: 'b0',
+                  order: 0,
+                  kind: BubbleKind.dialogue,
+                  bubbleBox: const Rect.fromLTRB(0.2, 0.2, 0.7, 0.6),
+                  textBox: const Rect.fromLTRB(0.25, 0.25, 0.65, 0.55),
+                  orientation: TextOrientation.vertical,
+                  sourceText: text,
+                  ocrRevision: 1,
+                ),
+              ],
+              updatedAt: DateTime.now().toUtc(),
+            ),
+          );
+        }
+
+        final ser2HttpStarted = Completer<void>();
+        final ser3HttpStarted = Completer<void>();
+        final releaseSer2 = Completer<void>();
+        final releaseSer3 = Completer<void>();
+        final ser3RenderDone = Completer<void>();
+        var ser2HttpCalls = 0;
+        var ser3HttpCalls = 0;
+
+        final biliHttp = dio.Dio()
+          ..httpClientAdapter = _RecordingAdapter((options) async {
+            final body = jsonEncode(options.data);
+            if (body.contains('RACEB3')) {
+              ser3HttpCalls++;
+              if (!ser3HttpStarted.isCompleted) {
+                ser3HttpStarted.complete();
+              }
+              await releaseSer3.future;
+              return dio.ResponseBody.fromString(
+                jsonEncode({
+                  'choices': [
+                    {
+                      'message': {'content': 'T_RACEB3'},
+                    },
+                  ],
+                }),
+                200,
+                headers: {
+                  dio.Headers.contentTypeHeader: ['application/json'],
+                },
+              );
+            }
+            ser2HttpCalls++;
+            if (!ser2HttpStarted.isCompleted) {
+              ser2HttpStarted.complete();
+            }
+            await releaseSer2.future;
+            return dio.ResponseBody.fromString(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {'content': 'T_RACEB2'},
+                  },
+                ],
+              }),
+              200,
+              headers: {
+                dio.Headers.contentTypeHeader: ['application/json'],
+              },
+            );
+          });
+
+        final scheduler = _ObservingTranslateScheduler(
+          onRenderComplete: (imageKey, _) {
+            if (imageKey == 'eh:raceb3' && !ser3RenderDone.isCompleted) {
+              ser3RenderDone.complete();
+            }
+          },
+          lanes: TranslateLanePool(),
+          repository: repo,
+          patchStore: patchStore,
+          detector: _RecordingDetector(onDetect: (_) async => const []),
+          ocr: _FixedOcr('UNUSED'),
+          layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+        );
+
+        final settings = ValueNotifier(
+          const ImageTranslateSettings(
+            longPressDiscovered: true,
+            prefetch: PrefetchPolicy.p1,
+            sourceOrder: ['bili', 'google'],
+          ),
+        );
+        final modelState = ValueNotifier(
+          const ModelDownloadState(ModelPhase.ready),
+        );
+        final controller = ReaderTranslateControllerImpl(
+          session: ReaderTranslateSession(
+            gid: 'r6-race-b',
+            galleryLanguage: 'japanese',
+            images: _CustomSourceImageSource(
+              fileCount: 3,
+              groupFn: (ser) => [ser],
+              resolveFn: (ser, {cancel}) async => TranslateImageRef(
+                ser: ser,
+                imageKey: 'eh:raceb$ser',
+                loadBytes: () async => png,
+              ),
+            ),
+          ),
+          settingsListenable: settings,
+          updateSettings: (fn) async => settings.value = fn(settings.value),
+          modelStateListenable: modelState,
+          registry: ProviderRegistry(
+            nativeBridge: _StubNativeBridge(),
+            secretStore: InMemorySecretStore(),
+            httpClient: biliHttp,
+            isWindowsOverride: false,
+          ),
+          repository: repo,
+          patchStore: patchStore,
+          scheduler: scheduler,
+          deviceCondition: _StubProbe(),
+          shouldShowButton: true,
+          modelExpectedBytes: 0,
+          requireModelsReadyOnDevice: false,
+        );
+        addTearDown(() async {
+          await controller.dispose();
+          settings.dispose();
+          modelState.dispose();
+        });
+
+        final revealed = <int>[];
+        final sub = controller.events.listen((e) {
+          if (e is PageRevealed && (e.ser == 2 || e.ser == 3)) {
+            revealed.add(e.ser);
+          }
+        });
+        addTearDown(sub.cancel);
+
+        // Start on single left page [3] and wait until HTTP is already dispatched.
+        controller.onVisibleGroupChanged(const [3], jump: false);
+        await controller.setEnabled(true, sourceId: 'bili');
+        await ser3HttpStarted.future.timeout(const Duration(seconds: 3));
+        expect(ser3HttpCalls, 1);
+
+        // Expand to [2, 3]: ser 3 is reused (no duplicate HTTP) and gated on ser 2.
+        controller.onVisibleGroupChanged(const [2, 3], jump: false);
+        await ser2HttpStarted.future.timeout(const Duration(seconds: 3));
+
+        releaseSer3.complete();
+        await ser3RenderDone.future.timeout(const Duration(seconds: 3));
+        expect(ser3HttpCalls, 1);
+        expect(revealed, isEmpty);
+
+        releaseSer2.complete();
+        await controller
+            .waitForPageFlightsForTest(2)
+            .timeout(const Duration(seconds: 3));
+        await controller
+            .waitForPageFlightsForTest(3)
+            .timeout(const Duration(seconds: 3));
+
+        expect(ser2HttpCalls, 1);
+        expect(ser3HttpCalls, 1);
+        expect(revealed, [2, 3]);
+        expect(controller.page(2).value.phase, PageTranslatePhase.ready);
+        expect(controller.page(3).value.phase, PageTranslatePhase.ready);
+      }
+    });
   });
 }
 

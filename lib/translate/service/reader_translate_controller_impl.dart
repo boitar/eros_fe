@@ -99,6 +99,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   final Set<String> _confirmedPaidSourceIds = {};
   final StreamController<ReaderTranslateEvent> _events =
       StreamController<ReaderTranslateEvent>.broadcast();
+  Completer<void> _revealWake = Completer<void>();
 
   late final ValueNotifier<ReaderTranslateSnapshot> _snapshot;
   StreamSubscription<DeviceCondition>? _conditionSub;
@@ -333,6 +334,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       notice: notice,
       clearNotice: !on || (clearOldConfirm && notice == null),
     );
+    if (!on) {
+      _notifyRevealWaiters();
+    }
 
     final expectedSourceGen = _sourceGeneration;
     final expectedEnableGen = _enableGeneration;
@@ -361,7 +365,10 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
 
     if (on) {
-      _scheduleCurrentAndPrefetch(jump: false);
+      _scheduleCurrentAndPrefetch(
+        jump: false,
+        prioritizeVisibleRefresh: sourceChanged,
+      );
     } else {
       unawaited(_refreshSourceStatusesForCurrentPage());
     }
@@ -421,6 +428,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           old.notice is TranslateErrorNotice ||
           old.notice is LanguagePackRequired,
     );
+    _notifyRevealWaiters();
 
     final expectedSourceGen = _sourceGeneration;
     await repository.saveGalleryPref(
@@ -982,7 +990,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       if (!flight.handoff.isCompleted) {
         flight.handoff.complete();
       }
+      if (!flight.revealed.isCompleted) {
+        flight.revealed.complete();
+      }
     }
+    _notifyRevealWaiters();
     scheduler.lanes.cancelQueuedWhere(_isReaderTag);
     settingsListenable.removeListener(_onSettingsChanged);
     modelStateListenable.removeListener(_onModelStateChanged);
@@ -1026,6 +1038,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   }) {
     final futures = <int, Future<void>>{};
     Future<void>? prevHandoff;
+    _PageFlight? prevFlight;
     // Shared primary flight reference (new or reused) so a secondary page in a
     // mixed-cache spread never gets a numerically higher priority (lower int)
     // than its primary page.
@@ -1052,6 +1065,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         allowCachedFallback: allowFallback,
         requireEnabled: requireEnabled,
         waitForPreviousDispatch: i == 0 ? null : prevHandoff,
+        waitForPreviousReveal: i == 0 ? null : prevFlight,
         minTranslatePriority: i == 0
             ? null
             : () {
@@ -1063,6 +1077,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         unawaited(launched.future);
         futures[ser] = launched.future;
         prevHandoff = launched.handoff.future;
+        prevFlight = launched;
         if (i == 0) {
           primaryFlight = launched;
         }
@@ -1237,6 +1252,26 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
   }
 
+  void _notifyRevealWaiters() {
+    final prev = _revealWake;
+    if (!prev.isCompleted) {
+      _revealWake = Completer<void>();
+      prev.complete();
+    }
+  }
+
+  bool _dependsOnReveal(_PageFlight start, _PageFlight target) {
+    var cur = start.revealDependency;
+    final visited = <_PageFlight>{start};
+    while (cur != null && visited.add(cur)) {
+      if (identical(cur, target)) {
+        return true;
+      }
+      cur = cur.revealDependency;
+    }
+    return false;
+  }
+
   _PageFlight? _launchPageFlight(
     int ser, {
     required int priority,
@@ -1246,6 +1281,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     bool allowCachedFallback = true,
     bool requireEnabled = true,
     Future<void>? waitForPreviousDispatch,
+    _PageFlight? waitForPreviousReveal,
     int Function()? minTranslatePriority,
   }) {
     if (_disposed || ser < 1 || ser > session.images.fileCount) {
@@ -1266,8 +1302,17 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           existingFlight.resultKey == null ||
           jobResultKey == null ||
           existingFlight.resultKey == jobResultKey;
+      final mustSupersedeForPrimaryOrder =
+          !isPrefetch &&
+          waitForPreviousReveal != null &&
+          !waitForPreviousReveal.handoff.isCompleted &&
+          !existingFlight.isPrefetch &&
+          existingFlight.requireEnabled &&
+          !existingFlight.dispatched &&
+          !existingFlight.revealed.isCompleted;
       final canReuseVisible =
           !forceRetranslate &&
+          !mustSupersedeForPrimaryOrder &&
           !existingFlight.cancel.isCancelled &&
           !existingFlight.preDispatchCancel.isCancelled &&
           !existingFlight.isPrefetch &&
@@ -1291,6 +1336,15 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             _snapshot.value.enabled) {
           existingFlight.enableGeneration = _enableGeneration;
         }
+        if (canReuseVisible &&
+            !isPrefetch &&
+            waitForPreviousReveal != null &&
+            !existingFlight.revealed.isCompleted &&
+            !identical(waitForPreviousReveal, existingFlight) &&
+            !_dependsOnReveal(waitForPreviousReveal, existingFlight)) {
+          existingFlight.revealDependency = waitForPreviousReveal;
+          _notifyRevealWaiters();
+        }
         if (canReusePrefetch &&
             existingFlight.dispatched &&
             _snapshot.value.enabled) {
@@ -1300,7 +1354,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         return existingFlight;
       }
       // Superseding an existing flight (visible request preempting an in-flight
-      // prefetch, or explicit forceRetranslate replacing an older same-page
+      // prefetch, secondary spread flight yielding to an undispatched primary
+      // page, or explicit forceRetranslate replacing an older same-page
       // same-source flight): cancel its token so it exits at the next boundary
       // without enqueueing further work or overwriting cache `current` late.
       existingFlight.cancel.cancel();
@@ -1333,6 +1388,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       cancel: cancel,
       preDispatchCancel: preDispatchCancel,
       handoff: handoff,
+      revealDependency: isPrefetch ? null : waitForPreviousReveal,
     );
     late final Future<void> trackedFuture;
     trackedFuture =
@@ -1389,6 +1445,12 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       }
     }
 
+    void completeReveal() {
+      if (!flight.revealed.isCompleted) {
+        flight.revealed.complete();
+      }
+    }
+
     bool isStillCurrent() => _isCurrentJob(
       ser,
       jobId: jobId,
@@ -1416,6 +1478,23 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
               (!requireEnabled ||
                   (_snapshot.value.enabled &&
                       _enableGeneration == flight.enableGeneration));
+
+    Future<bool> awaitPreviousReveal() async {
+      while (true) {
+        if (cancel.isCancelled || !canPublishUi()) {
+          return false;
+        }
+        final dep = flight.revealDependency;
+        if (dep == null || dep.revealed.isCompleted) {
+          return true;
+        }
+        await Future.any<void>([
+          dep.revealed.future,
+          cancel.whenCancelled,
+          _revealWake.future,
+        ]);
+      }
+    }
 
     final gen = _generation;
     var stage = _PipelineStage.recognition;
@@ -1504,6 +1583,12 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             if (!canDispatchNewWork()) {
               return;
             }
+            if (!await awaitPreviousReveal()) {
+              if (!_disposed) {
+                unawaited(_refreshSourceStatusesForCurrentPage());
+              }
+              return;
+            }
           }
           _setPageState(
             ser,
@@ -1519,6 +1604,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             ),
           );
           _emit(PageRevealed(ser, animate: false));
+          completeReveal();
           await _refreshSourceStatusesForCurrentPage();
           return;
         }
@@ -1775,7 +1861,10 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
               revision: prev.revision + 1,
             ),
           );
-          _emit(BubbleRevealed(ser, bubbleId));
+          if (flight.revealDependency == null ||
+              flight.revealDependency!.revealed.isCompleted) {
+            _emit(BubbleRevealed(ser, bubbleId));
+          }
         },
       );
       completeHandoff();
@@ -1848,6 +1937,15 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         }
       }
 
+      if (!isPrefetch) {
+        if (!await awaitPreviousReveal()) {
+          if (!_disposed) {
+            unawaited(_refreshSourceStatusesForCurrentPage());
+          }
+          return;
+        }
+      }
+
       // Always publish if this job is still eligible to publish UI.
       if (canPublishUi() &&
           (gen == _generation || _snapshot.value.currentSers.contains(ser))) {
@@ -1866,6 +1964,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           ),
         );
         _emit(PageRevealed(ser, animate: !isPrefetch));
+        completeReveal();
         await _refreshSourceStatusesForCurrentPage();
       }
     } on TranslateCancelled {
@@ -1912,6 +2011,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       }
     } finally {
       completeHandoff();
+      completeReveal();
     }
   }
 
@@ -2369,6 +2469,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           sources: const [],
           clearNotice: old.notice is ConfirmPaidTranslate,
         );
+        _notifyRevealWaiters();
         unawaited(
           repository.saveGalleryPref(
             GalleryTranslatePref(
@@ -2424,6 +2525,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             action: PaidConfirmAction.enable,
           ),
         );
+        _notifyRevealWaiters();
         unawaited(
           repository.saveGalleryPref(
             GalleryTranslatePref(
@@ -2517,6 +2619,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             ?.resultKeyFor(_settings.targetLang),
         currentSourceGeneration: _sourceGeneration,
       );
+      _notifyRevealWaiters();
       if (_snapshot.value.enabled) {
         _scheduleCurrentAndPrefetch(
           jump: false,
@@ -2606,6 +2709,7 @@ class _PageFlight {
     required this.cancel,
     required this.preDispatchCancel,
     required this.handoff,
+    this.revealDependency,
   });
 
   late Future<void> future;
@@ -2617,6 +2721,8 @@ class _PageFlight {
   final SimpleCancelToken cancel;
   final SimpleCancelToken preDispatchCancel;
   final Completer<void> handoff;
+  final Completer<void> revealed = Completer<void>();
+  _PageFlight? revealDependency;
   bool dispatched = false;
   int? resolvedTranslatePriority;
 }
