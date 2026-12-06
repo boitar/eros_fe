@@ -5414,6 +5414,182 @@ void main() {
       );
       expect(controller.snapshot.value.enabled, isFalse);
     });
+
+    test('R3-#2 expanding single-page cached refresh [2] to spread [2, 3] reuses primary flight and preserves priority floor (secondary >= primary + 1)', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r3_reuse_prio_');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final png = _samplePagePng();
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      // Seed only ser 2 with a prior source cache so ser 2 runs at
+      // revisitRefreshPriority (5), while ser 3 has no cache.
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:r3p2',
+          gid: 'r3-reuse-prio-gid',
+          ser: 2,
+          imageWidth: 240,
+          imageHeight: 320,
+          detectorId: 'recording-det',
+          ocrId: 'fixed-ocr',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          sourceLang: 'ja',
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              bubbleBox: Rect.fromLTRB(0.2, 0.2, 0.7, 0.6),
+              textBox: Rect.fromLTRB(0.25, 0.25, 0.65, 0.55),
+              orientation: TextOrientation.vertical,
+              sourceText: 'R3P2',
+              ocrRevision: 1,
+            ),
+          ],
+          results: {
+            'system:v1:-:zh-Hans': TranslationSourceResult(
+              resultKey: 'system:v1:-:zh-Hans',
+              sourceId: 'system',
+              versions: [
+                TranslationVersion(
+                  texts: const {'b0': '旧系统译'},
+                  createdAt: DateTime.now().toUtc(),
+                  ocrRevisions: const {'b0': 1},
+                ),
+              ],
+              current: 0,
+            ),
+          },
+          updatedAt: DateTime.now().toUtc(),
+        ),
+      );
+
+      final ser2Dispatched = Completer<void>();
+      final releaseSer2 = Completer<void>();
+      var ser2Calls = 0;
+      final translatePriorities = <String, int>{};
+
+      final scheduler = _ObservingTranslateScheduler(
+        onTranslate: (imageKey, priority) {
+          translatePriorities[imageKey] = priority;
+        },
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(
+          onDetect: (_) async => const [
+            DetectedBox(
+              Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+              DetectedClass.bubble,
+              0.92,
+            ),
+            DetectedBox(
+              Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+              DetectedClass.textBubble,
+              0.95,
+            ),
+          ],
+        ),
+        ocr: _FixedOcr('R3P3'),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final settings = ValueNotifier(
+        const ImageTranslateSettings(
+          longPressDiscovered: true,
+          prefetch: PrefetchPolicy.p1,
+          sourceOrder: ['google', 'system'],
+        ),
+      );
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'r3-reuse-prio-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 3,
+            groupFn: (ser) => ser == 1 ? const [1] : const [2, 3],
+            resolveFn: (ser, {cancel}) async => TranslateImageRef(
+              ser: ser,
+              imageKey: 'eh:r3p$ser',
+              loadBytes: () async => png,
+            ),
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async => settings.value = fn(settings.value),
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: InMemorySecretStore(),
+          googleProvider: GoogleProvider(
+            translateFn: (text, {required from, required to}) async {
+              if (text.contains('R3P2')) {
+                ser2Calls++;
+                if (!ser2Dispatched.isCompleted) {
+                  ser2Dispatched.complete();
+                }
+                await releaseSer2.future;
+              }
+              return 'G:$text';
+            },
+          ),
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(() async {
+        await controller.dispose();
+        settings.dispose();
+        modelState.dispose();
+      });
+
+      // 1. Start in single-page view [2] -> ser 2 launches with revisitRefreshPriority (5).
+      controller.onVisibleGroupChanged(const [2], jump: false);
+      await controller.setEnabled(true, sourceId: 'google');
+      await ser2Dispatched.future.timeout(const Duration(seconds: 3));
+      expect(
+        translatePriorities['eh:r3p2'],
+        TranslateScheduler.priorityRevisitRefresh,
+      );
+
+      // 2. Expand to double-page spread [2, 3] while ser 2 is still in flight ->
+      //    ser 2 flight is reused, and ser 3 inherits floor >= 5 + 1 = 6 (not 1).
+      controller.onVisibleGroupChanged(const [2, 3], jump: false);
+      releaseSer2.complete();
+
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while ((controller.page(2).value.phase != PageTranslatePhase.ready ||
+              controller.page(3).value.phase != PageTranslatePhase.ready) &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      expect(
+        ser2Calls,
+        1,
+        reason: 'Primary ser 2 flight must be reused without duplicate request',
+      );
+      expect(
+        translatePriorities['eh:r3p2'],
+        TranslateScheduler.priorityRevisitRefresh,
+      );
+      expect(
+        translatePriorities['eh:r3p3'],
+        greaterThanOrEqualTo(TranslateScheduler.priorityRevisitRefresh + 1),
+        reason: 'Uncached secondary ser 3 must respect reused primary priority floor (6, not 1)',
+      );
+    });
   });
 }
 

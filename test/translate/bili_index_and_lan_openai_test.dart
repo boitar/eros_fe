@@ -977,7 +977,9 @@ void main() {
         'http://localhost:11434/v1',
         'https://LOCALHOST./v1',
         'http://ollama.localhost:11434/v1',
+        'http://api.localhost:8000/v1',
         'http://mac-mini.local:1234/v1',
+        'http://my-server.local:11434/v1',
         'http://127.0.0.1:11434/v1',
         'http://127.255.255.1:8080/v1',
         'http://10.0.0.1:8000/v1',
@@ -991,6 +993,8 @@ void main() {
         'http://[fc00::1]:8080/v1',
         'http://[fd12:3456::1]:8080/v1',
         'http://[fe80::1]:8080/v1',
+        'http://[fe80::1%25en0]/v1',
+        'http://[fe80::1%25en0.local]/v1',
         'http://[::ffff:192.168.1.2]:8080/v1',
         'http://[::ffff:127.0.0.1]:8080/v1',
       ];
@@ -1015,6 +1019,11 @@ void main() {
         'ws://localhost:11434/v1',
         'http://[::ffff:8.8.8.8]:8080/v1',
         'http://[2001:4860:4860::8888]/v1',
+        'http://[2001:4860:4860::8888%25eth0.local]/v1',
+        'http://[2001:4860:4860::8888%25eth0.localhost]/v1',
+        'http://[::ffff:8.8.8.8%25eth0.local]/v1',
+        'http://..local/v1',
+        'http://foo..local/v1',
       ];
       for (final raw in rejected) {
         expect(
@@ -1024,6 +1033,44 @@ void main() {
         );
       }
       expect(OpenAiCompatibleProvider.isLocalOrLanEndpoint(null), isFalse);
+    });
+
+    test('scoped public IPv6 ending with .local reports needsKey and throws AuthFailed when key is empty', () async {
+      final spoofedProvider = OpenAiCompatibleProvider(
+        config: TranslateSourceConfig(
+          id: 'custom:spoof-ipv6-zone',
+          kind: TranslateSourceKind.openAiCompatible,
+          displayName: 'Spoofed IPv6 Zone',
+          builtin: false,
+          cost: TranslateCostTier.paid,
+          endpoint: Uri.parse('http://[2001:4860:4860::8888%25eth0.local]/v1'),
+          model: 'gpt-4o-mini',
+        ),
+        secretStore: InMemorySecretStore(),
+        httpClient: dio.Dio()
+          ..httpClientAdapter = _MockDioAdapter(
+            (_, _) async => fail('Must not send HTTP request'),
+          ),
+      );
+
+      expect(
+        (await spoofedProvider.availability(from: 'ja', to: 'zh-Hans')).status,
+        TranslateAvailabilityStatus.needsKey,
+      );
+      await expectLater(
+        spoofedProvider
+            .translatePage(
+              const TranslatePageRequest(
+                gid: 'g',
+                ser: 1,
+                from: 'ja',
+                to: 'zh-Hans',
+                segments: [SourceSegment('b0', 'テスト', BubbleKind.dialogue)],
+              ),
+            )
+            .toList(),
+        throwsA(isA<AuthFailed>()),
+      );
     });
 
     test('local/LAN keyless provider reports ready, omits Authorization header, and preserves error details without empty-string redaction', () async {
@@ -1696,12 +1743,13 @@ void main() {
       expect(call, 3);
       expect(chunks.map((c) => c.text).toList(), ['回退第一句', '回退第二句']);
 
-      // Confirm 429 and 504 with plain ResponseType still do NOT fall back.
+      // Confirm 429 and 504 with plain ResponseType + malformed JSON body
+      // (Content-Type: application/json + "{not-json") map accurately without fallback.
       for (final status in [429, 504]) {
         var errCalls = 0;
         final errAdapter = _MockDioAdapter((options, _) async {
           errCalls++;
-          return _jsonResponse('not json error page', statusCode: status);
+          return _jsonResponse('{not-json', statusCode: status);
         });
         final errProvider = BiliIndexProvider(
           httpClient: dio.Dio()..httpClientAdapter = errAdapter,

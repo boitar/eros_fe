@@ -73,37 +73,63 @@ class OpenAiCompatibleProvider implements TranslateProvider {
     if (host.startsWith('[') && host.endsWith(']')) {
       host = host.substring(1, host.length - 1);
     }
-    while (host.endsWith('.')) {
-      host = host.substring(0, host.length - 1);
-    }
     if (host.isEmpty) {
       return false;
     }
-    if (host == 'localhost' ||
-        (host.endsWith('.localhost') && !host.startsWith('.')) ||
-        (host.endsWith('.local') && !host.startsWith('.'))) {
+
+    // Evaluate IP literals (including IPv6 with optional zone id) BEFORE any
+    // DNS `.local` / `.localhost` suffix check so scoped public IPv6 literals
+    // such as `[2001:4860:4860::8888%25eth0.local]` never match DNS suffixes.
+    final zoneIdx = host.indexOf('%');
+    if (zoneIdx >= 0) {
+      if (zoneIdx == 0) {
+        return false;
+      }
+      final ipCandidate = host.substring(0, zoneIdx);
+      final zone = host.substring(zoneIdx + 1);
+      if (zone.isEmpty) {
+        return false;
+      }
+      final addr = InternetAddress.tryParse(ipCandidate);
+      if (addr == null || addr.type != InternetAddressType.IPv6) {
+        return false;
+      }
+      return _isLocalOrLanIpv6(addr);
+    }
+
+    if (host.contains(':')) {
+      final addr = InternetAddress.tryParse(host);
+      if (addr == null || addr.type != InternetAddressType.IPv6) {
+        return false;
+      }
+      return _isLocalOrLanIpv6(addr);
+    }
+
+    var normalizedHost = host;
+    while (normalizedHost.endsWith('.')) {
+      normalizedHost = normalizedHost.substring(0, normalizedHost.length - 1);
+    }
+    if (normalizedHost.isEmpty) {
+      return false;
+    }
+
+    final ipv4 = InternetAddress.tryParse(normalizedHost);
+    if (ipv4 != null) {
+      return ipv4.type == InternetAddressType.IPv4 &&
+          _isLocalOrLanIpv4(ipv4.rawAddress);
+    }
+
+    final labels = normalizedHost.split('.');
+    if (labels.any((label) => label.isEmpty)) {
+      return false;
+    }
+
+    if (normalizedHost == 'localhost' ||
+        normalizedHost.endsWith('.localhost') ||
+        normalizedHost.endsWith('.local')) {
       return true;
     }
 
-    var ipCandidate = host;
-    final zoneIdx = ipCandidate.indexOf('%');
-    if (zoneIdx > 0) {
-      // Allow scoped IPv6 link-local literals such as `fe80::1%en0` / `%25en0`.
-      ipCandidate = ipCandidate.substring(0, zoneIdx);
-    }
-    final addr = InternetAddress.tryParse(ipCandidate);
-    if (addr == null) {
-      return false;
-    }
-    if (zoneIdx > 0 && addr.type != InternetAddressType.IPv6) {
-      return false;
-    }
-    if (addr.type == InternetAddressType.IPv4) {
-      return _isLocalOrLanIpv4(addr.rawAddress);
-    }
-    if (addr.type == InternetAddressType.IPv6) {
-      return _isLocalOrLanIpv6(addr);
-    }
     return false;
   }
 

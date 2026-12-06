@@ -1026,9 +1026,10 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   }) {
     final futures = <int, Future<void>>{};
     Future<void>? prevHandoff;
-    // Shared floor so a secondary page in a mixed-cache spread never gets a
-    // numerically higher priority (lower int) than its primary page.
-    int? primaryTranslatePriority;
+    // Shared primary flight reference (new or reused) so a secondary page in a
+    // mixed-cache spread never gets a numerically higher priority (lower int)
+    // than its primary page.
+    _PageFlight? primaryFlight;
     for (var i = 0; i < group.length; i++) {
       final ser = group[i];
       final offset = math.min(i, 3);
@@ -1054,17 +1055,17 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         minTranslatePriority: i == 0
             ? null
             : () {
-                final floor = primaryTranslatePriority;
+                final floor = primaryFlight?.resolvedTranslatePriority;
                 return floor == null ? visiblePriority : floor + offset;
               },
-        onTranslatePriorityResolved: i == 0
-            ? (resolved) => primaryTranslatePriority = resolved
-            : null,
       );
       if (launched != null) {
         unawaited(launched.future);
         futures[ser] = launched.future;
-        prevHandoff = launched.handoff;
+        prevHandoff = launched.handoff.future;
+        if (i == 0) {
+          primaryFlight = launched;
+        }
       }
     }
     return futures;
@@ -1133,7 +1134,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         );
         if (launched != null) {
           unawaited(launched.future);
-          prevHandoff = launched.handoff;
+          prevHandoff = launched.handoff.future;
         }
       }
       anchor = dir >= 0
@@ -1236,7 +1237,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
   }
 
-  ({Future<void> future, Future<void> handoff})? _launchPageFlight(
+  _PageFlight? _launchPageFlight(
     int ser, {
     required int priority,
     required int revisitRefreshPriority,
@@ -1246,7 +1247,6 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     bool requireEnabled = true,
     Future<void>? waitForPreviousDispatch,
     int Function()? minTranslatePriority,
-    void Function(int resolvedPriority)? onTranslatePriorityResolved,
   }) {
     if (_disposed || ser < 1 || ser > session.images.fileCount) {
       return null;
@@ -1285,10 +1285,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         if (canReusePrefetch && existingFlight.dispatched) {
           existingFlight.prefetchGeneration = _prefetchGeneration;
         }
-        return (
-          future: existingFlight.future,
-          handoff: existingFlight.handoff.future,
-        );
+        return existingFlight;
       }
       // Superseding an existing flight (visible request preempting an in-flight
       // prefetch, or explicit forceRetranslate replacing an older same-page
@@ -1345,7 +1342,6 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           handoff: handoff,
           waitForPreviousDispatch: waitForPreviousDispatch,
           minTranslatePriority: minTranslatePriority,
-          onTranslatePriorityResolved: onTranslatePriorityResolved,
         ).whenComplete(() {
           if (identical(_inFlightPages[flightKey], flight)) {
             _inFlightPages.remove(flightKey);
@@ -1353,7 +1349,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         });
     flight.future = trackedFuture;
     _inFlightPages[flightKey] = flight;
-    return (future: trackedFuture, handoff: handoff.future);
+    return flight;
   }
 
   Future<void> _runPagePipeline(
@@ -1375,7 +1371,6 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     required Completer<void> handoff,
     Future<void>? waitForPreviousDispatch,
     int Function()? minTranslatePriority,
-    void Function(int resolvedPriority)? onTranslatePriorityResolved,
   }) async {
     void completeHandoff() {
       if (!handoff.isCompleted) {
@@ -1724,7 +1719,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       if (floorPriority != null && translatePriority < floorPriority) {
         translatePriority = floorPriority;
       }
-      onTranslatePriorityResolved?.call(translatePriority);
+      flight.resolvedTranslatePriority = translatePriority;
 
       final translatedLayer = await scheduler.translateLayer(
         layer: detected.layer,
@@ -2593,4 +2588,5 @@ class _PageFlight {
   final SimpleCancelToken preDispatchCancel;
   final Completer<void> handoff;
   bool dispatched = false;
+  int? resolvedTranslatePriority;
 }
