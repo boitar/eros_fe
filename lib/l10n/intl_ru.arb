@@ -1266,5 +1266,10 @@
   "img_tr_notice_confirm_paid_enable": "Перевести через платный источник «{source}» (~{cost}/стр.)?",
   "img_tr_notice_confirm_paid_enable_unknown": "Перевести через платный источник «{source}»?",
   "img_tr_notice_continue_translate": "Продолжить",
-  "img_tr_notice_use_free_source": "Использовать {source}"
+  "img_tr_notice_use_free_source": "Использовать {source}",
+  "img_tr_bili_model": "Модель",
+  "img_tr_bili_model_9b": "Index-Translate-9B (Рекомендуется · быстрее и стабильнее)",
+  "img_tr_bili_model_35b": "Index-Translate-35B-A3B (Крупнее · возможны перебои)",
+  "img_tr_bili_footer": "Официальный бесплатный публичный API перевода Bilibili (без ключа). Отправляется только распознанный текст OCR, исходные изображения не загружаются. Экспериментальный сервис без SLA; при лимитах или ошибках 504 можно переключиться на Google или системный перевод.",
+  "img_tr_api_key_optional_local_hint": "Необязательно для локального / LAN адреса"
 }

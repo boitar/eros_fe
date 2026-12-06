@@ -34,7 +34,8 @@ class ImageTranslateSettings {
     this.onSourceError = SourceErrorPolicy.askToSwitch,
     this.requestTimeoutSeconds = defaultRequestTimeoutSeconds,
     this.fallbackOnTimeout = false,
-    this.sourceOrder = const ['system', 'google'],
+    this.sourceOrder = const ['system', 'google', 'bili'],
+    this.biliModel = defaultBiliModel,
     this.customSources = const [],
     this.fontFamily = 'system',
     this.fontSize = FontSizePolicy.perBubble,
@@ -64,6 +65,7 @@ class ImageTranslateSettings {
         sourceOrder: (json['sourceOrder'] as List<Object?>?)
             ?.cast<String>()
             .toList(),
+        biliModel: normalizeBiliModel(json['biliModel']),
         customSources: (json['customSources'] as List<Object?>?)
             ?.cast<Map<String, Object?>>()
             .map(TranslateSourceConfig.fromJson)
@@ -82,6 +84,11 @@ class ImageTranslateSettings {
       );
 
   static const String hiveKey = 'image_translate_settings_v1';
+  static const String defaultBiliModel = 'Index-Translate-9B';
+  static const List<String> biliModelOptions = <String>[
+    'Index-Translate-9B',
+    'Index-Translate-35B-A3B',
+  ];
   static const int defaultRequestTimeoutSeconds = 60;
   static const int maxRequestTimeoutSeconds = 3600;
   static const List<int> requestTimeoutOptions = <int>[
@@ -111,6 +118,15 @@ class ImageTranslateSettings {
     return value;
   }
 
+  /// Normalizes a serialized Bilibili Index model selection, falling back to
+  /// [defaultBiliModel] for missing or unknown values.
+  static String normalizeBiliModel(Object? raw) {
+    if (raw is String && biliModelOptions.contains(raw)) {
+      return raw;
+    }
+    return defaultBiliModel;
+  }
+
   final int schemaVersion;
   final bool showButton;
   final String targetLang;
@@ -125,6 +141,9 @@ class ImageTranslateSettings {
   /// selected unless the user explicitly opts in.
   final bool fallbackOnTimeout;
   final List<String> sourceOrder;
+
+  /// Selected cloud model for the built-in Bilibili Index-Translate provider.
+  final String biliModel;
   final List<TranslateSourceConfig> customSources;
   final String fontFamily;
   final FontSizePolicy fontSize;
@@ -147,6 +166,7 @@ class ImageTranslateSettings {
     int? requestTimeoutSeconds,
     bool? fallbackOnTimeout,
     List<String>? sourceOrder,
+    String? biliModel,
     List<TranslateSourceConfig>? customSources,
     String? fontFamily,
     FontSizePolicy? fontSize,
@@ -170,6 +190,9 @@ class ImageTranslateSettings {
         : normalizeRequestTimeoutSeconds(requestTimeoutSeconds),
     fallbackOnTimeout: fallbackOnTimeout ?? this.fallbackOnTimeout,
     sourceOrder: sourceOrder ?? this.sourceOrder,
+    biliModel: biliModel == null
+        ? this.biliModel
+        : normalizeBiliModel(biliModel),
     customSources: customSources ?? this.customSources,
     fontFamily: fontFamily ?? this.fontFamily,
     fontSize: fontSize ?? this.fontSize,
@@ -193,6 +216,7 @@ class ImageTranslateSettings {
     'requestTimeoutSeconds': requestTimeoutSeconds,
     'fallbackOnTimeout': fallbackOnTimeout,
     'sourceOrder': sourceOrder,
+    'biliModel': biliModel,
     'customSources': customSources.map((source) => source.toJson()).toList(),
     'fontFamily': fontFamily,
     'fontSize': fontSize.name,
@@ -221,6 +245,7 @@ class ImageTranslateSettings {
         other.requestTimeoutSeconds == requestTimeoutSeconds &&
         other.fallbackOnTimeout == fallbackOnTimeout &&
         listEquals(other.sourceOrder, sourceOrder) &&
+        other.biliModel == biliModel &&
         listEquals(other.customSources, customSources) &&
         other.fontFamily == fontFamily &&
         other.fontSize == fontSize &&
@@ -245,6 +270,7 @@ class ImageTranslateSettings {
     requestTimeoutSeconds,
     fallbackOnTimeout,
     Object.hashAll(sourceOrder),
+    biliModel,
     Object.hashAll(customSources),
     fontFamily,
     fontSize,

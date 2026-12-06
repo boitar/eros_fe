@@ -1282,6 +1282,7 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
     final config = entry.config;
     final isSystem = config.kind == TranslateSourceKind.system;
     final isGoogle = config.kind == TranslateSourceKind.google;
+    final isBili = config.kind == TranslateSourceKind.biliIndex;
     final subtitleParts = <String>[
       switch (config.cost) {
         TranslateCostTier.offline => l10n.img_tr_cost_offline,
@@ -1373,7 +1374,7 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                 key: ValueKey<String>('normal-${config.id}'),
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  if (isSystem || isGoogle || !config.builtin)
+                  if (isSystem || isGoogle || isBili || !config.builtin)
                     const CupertinoListTileChevron(),
                   const SizedBox(width: 6),
                   _buildDragHandle(
@@ -1408,6 +1409,16 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                       _GoogleSourceTestPage(host: host, to: targetLang),
                 ),
               );
+            }
+          : isBili
+          ? () async {
+              await Navigator.of(context).push<void>(
+                CupertinoPageRoute<void>(
+                  builder: (_) =>
+                      _BiliIndexSourcePage(host: host, to: targetLang),
+                ),
+              );
+              await _reloadAsyncData();
             }
           : !config.builtin
           ? () async {
@@ -1669,6 +1680,112 @@ class _GoogleSourceTestPageState extends State<_GoogleSourceTestPage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _BiliIndexSourcePage extends StatefulWidget {
+  const _BiliIndexSourcePage({required this.host, required this.to});
+
+  final ImageTranslateHost host;
+  final String to;
+
+  @override
+  State<_BiliIndexSourcePage> createState() => _BiliIndexSourcePageState();
+}
+
+class _BiliIndexSourcePageState extends State<_BiliIndexSourcePage> {
+  bool _testing = false;
+  SourceTestResult? _testResult;
+
+  Future<void> _runTest() async {
+    setState(() {
+      _testing = true;
+      _testResult = null;
+    });
+    try {
+      final selectedModel = ImageTranslateSettings.normalizeBiliModel(
+        widget.host.settings.value.biliModel,
+      );
+      final res = await widget.host.testSource(
+        TranslateSourceDraft(
+          kind: TranslateSourceKind.biliIndex,
+          displayName: 'Bilibili Index',
+          endpoint: Uri.parse(BiliIndexProvider.defaultBaseUrl),
+          model: selectedModel,
+        ),
+      );
+      if (mounted) {
+        setState(() => _testResult = res);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _testing = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = L10n.of(context);
+    return SettingScaffold(
+      title: defaultSourceDisplayName(context, BiliIndexProvider.sourceId),
+      child: ValueListenableBuilder<ImageTranslateSettings>(
+        valueListenable: widget.host.settings,
+        builder: (context, settings, _) {
+          final currentModel = ImageTranslateSettings.normalizeBiliModel(
+            settings.biliModel,
+          );
+          return CustomScrollView(
+            slivers: <Widget>[
+              SliverSafeArea(
+                sliver: MultiSliver(
+                  children: <Widget>[
+                    SliverCupertinoListSection.listInsetGrouped(
+                      footer: Text(l10n.img_tr_bili_footer),
+                      children: <Widget>[
+                        SelectorCupertinoListTile<String>(
+                          key: const ValueKey<String>(
+                            'img-tr-bili-model-selector',
+                          ),
+                          title: l10n.img_tr_bili_model,
+                          actionMap: <String, String>{
+                            BiliIndexProvider.defaultModel:
+                                l10n.img_tr_bili_model_9b,
+                            BiliIndexProvider.largeModel:
+                                l10n.img_tr_bili_model_35b,
+                          },
+                          simpleActionMap: const <String, String>{
+                            BiliIndexProvider.defaultModel: '9B',
+                            BiliIndexProvider.largeModel: '35B-A3B',
+                          },
+                          initVal: currentModel,
+                          onValueChanged: (value) {
+                            setState(() => _testResult = null);
+                            unawaited(
+                              widget.host.updateSettings(
+                                (old) => old.copyWith(biliModel: value),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                    _buildTestTranslateSection(
+                      context,
+                      from: 'ja',
+                      to: widget.to,
+                      testing: _testing,
+                      result: _testResult,
+                      onRun: _runTest,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

@@ -1266,5 +1266,10 @@
   "img_tr_notice_confirm_paid_enable": "有料翻訳ソース「{source}」（約 {cost}/ページ）で翻訳を開始しますか？",
   "img_tr_notice_confirm_paid_enable_unknown": "有料翻訳ソース「{source}」で翻訳を開始しますか？",
   "img_tr_notice_continue_translate": "翻訳を続ける",
-  "img_tr_notice_use_free_source": "{source} に変更"
+  "img_tr_notice_use_free_source": "{source} に変更",
+  "img_tr_bili_model": "モデル",
+  "img_tr_bili_model_9b": "Index-Translate-9B（推奨・高速で安定）",
+  "img_tr_bili_model_35b": "Index-Translate-35B-A3B（大型・不安定な場合あり）",
+  "img_tr_bili_footer": "Bilibili 公式の無料公開翻訳 API（キー不要）。OCR テキストのみを送信し、元画像はアップロードしません。実験的サービスのため稼働保証はなく、制限や 504 エラー時は Google 翻訳やシステム翻訳へ切り替えてください。",
+  "img_tr_api_key_optional_local_hint": "ローカル / LAN 環境では省略可"
 }

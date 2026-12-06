@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show InternetAddress, InternetAddressType;
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart' as dio;
@@ -51,6 +52,126 @@ class OpenAiCompatibleProvider implements TranslateProvider {
     return secretStore.read(ref);
   }
 
+  /// Returns `true` when [uri] targets a strictly verified local loopback or
+  /// private LAN / link-local / CGNAT (Tailscale) HTTP(S) endpoint where an
+  /// API key may be omitted (e.g. local Ollama / LM Studio / vLLM).
+  ///
+  /// Strictly avoids loose substring checks so spoofed public hostnames such
+  /// as `localhost.evil.com` or `192.168.1.1.evil.com` always return `false`.
+  static bool isLocalOrLanEndpoint(Uri? uri) {
+    if (uri == null) {
+      return false;
+    }
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') {
+      return false;
+    }
+    var host = uri.host.trim().toLowerCase();
+    if (host.isEmpty) {
+      return false;
+    }
+    if (host.startsWith('[') && host.endsWith(']')) {
+      host = host.substring(1, host.length - 1);
+    }
+    while (host.endsWith('.')) {
+      host = host.substring(0, host.length - 1);
+    }
+    if (host.isEmpty) {
+      return false;
+    }
+    if (host == 'localhost' ||
+        (host.endsWith('.localhost') && !host.startsWith('.')) ||
+        (host.endsWith('.local') && !host.startsWith('.'))) {
+      return true;
+    }
+
+    var ipCandidate = host;
+    final zoneIdx = ipCandidate.indexOf('%');
+    if (zoneIdx > 0) {
+      // Allow scoped IPv6 link-local literals such as `fe80::1%en0` / `%25en0`.
+      ipCandidate = ipCandidate.substring(0, zoneIdx);
+    }
+    final addr = InternetAddress.tryParse(ipCandidate);
+    if (addr == null) {
+      return false;
+    }
+    if (zoneIdx > 0 && addr.type != InternetAddressType.IPv6) {
+      return false;
+    }
+    if (addr.type == InternetAddressType.IPv4) {
+      return _isLocalOrLanIpv4(addr.rawAddress);
+    }
+    if (addr.type == InternetAddressType.IPv6) {
+      return _isLocalOrLanIpv6(addr);
+    }
+    return false;
+  }
+
+  static bool _isLocalOrLanIpv4(List<int> bytes) {
+    if (bytes.length != 4) {
+      return false;
+    }
+    final b0 = bytes[0];
+    final b1 = bytes[1];
+    // 127.0.0.0/8 (loopback)
+    if (b0 == 127) {
+      return true;
+    }
+    // 10.0.0.0/8 (RFC 1918)
+    if (b0 == 10) {
+      return true;
+    }
+    // 172.16.0.0/12 (RFC 1918)
+    if (b0 == 172 && b1 >= 16 && b1 <= 31) {
+      return true;
+    }
+    // 192.168.0.0/16 (RFC 1918)
+    if (b0 == 192 && b1 == 168) {
+      return true;
+    }
+    // 169.254.0.0/16 (IPv4 link-local)
+    if (b0 == 169 && b1 == 254) {
+      return true;
+    }
+    // 100.64.0.0/10 (RFC 6598 CGNAT / Tailscale)
+    if (b0 == 100 && b1 >= 64 && b1 <= 127) {
+      return true;
+    }
+    return false;
+  }
+
+  static bool _isLocalOrLanIpv6(InternetAddress addr) {
+    if (addr.isLoopback) {
+      return true;
+    }
+    final bytes = addr.rawAddress;
+    if (bytes.length != 16) {
+      return false;
+    }
+    // fc00::/7 (Unique Local Address)
+    if ((bytes[0] & 0xfe) == 0xfc) {
+      return true;
+    }
+    // fe80::/10 (Link-Local)
+    if (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80) {
+      return true;
+    }
+    // IPv4-mapped IPv6 ::ffff:a.b.c.d
+    var isIpv4Mapped = bytes[10] == 0xff && bytes[11] == 0xff;
+    if (isIpv4Mapped) {
+      for (var i = 0; i < 10; i++) {
+        if (bytes[i] != 0) {
+          isIpv4Mapped = false;
+          break;
+        }
+      }
+    }
+    if (isIpv4Mapped) {
+      return _isLocalOrLanIpv4(bytes.sublist(12, 16));
+    }
+    return false;
+  }
+
   @override
   Future<TranslateAvailability> availability({
     required String from,
@@ -63,6 +184,9 @@ class OpenAiCompatibleProvider implements TranslateProvider {
     }
     final key = await _resolveApiKey();
     if (key == null || key.isEmpty) {
+      if (isLocalOrLanEndpoint(config.endpoint)) {
+        return const TranslateAvailability(TranslateAvailabilityStatus.ready);
+      }
       return const TranslateAvailability(TranslateAvailabilityStatus.needsKey);
     }
     return const TranslateAvailability(TranslateAvailabilityStatus.ready);
@@ -101,9 +225,11 @@ class OpenAiCompatibleProvider implements TranslateProvider {
       throw const SourceUnavailable('Missing OpenAI-compatible endpoint');
     }
     final apiKey = await _resolveApiKey();
-    if (apiKey == null || apiKey.isEmpty) {
+    final hasApiKey = apiKey != null && apiKey.isNotEmpty;
+    if (!hasApiKey && !isLocalOrLanEndpoint(endpoint)) {
       throw const AuthFailed();
     }
+    final secretsToRedact = hasApiKey ? <String>[apiKey] : const <String>[];
 
     final url = _chatCompletionsUri(endpoint);
     final payloadMap = <String, String>{
@@ -136,7 +262,7 @@ class OpenAiCompatibleProvider implements TranslateProvider {
           receiveTimeout: timeouts.receiveTimeout,
           sendTimeout: timeouts.sendTimeout,
           headers: <String, String>{
-            'Authorization': 'Bearer $apiKey',
+            if (hasApiKey) 'Authorization': 'Bearer $apiKey',
             'Content-Type': 'application/json',
           },
         ),
@@ -161,13 +287,13 @@ class OpenAiCompatibleProvider implements TranslateProvider {
     } on dio.DioException catch (e) {
       throw _mapDioError(
         e,
-        apiKey: apiKey,
+        secretsToRedact: secretsToRedact,
         requestTimeoutSeconds: req.requestTimeoutSeconds,
       );
     } on TranslateFailure {
       rethrow;
     } catch (e) {
-      throw SourceUnavailable(redactSecrets(e.toString(), [apiKey]));
+      throw SourceUnavailable(redactSecrets(e.toString(), secretsToRedact));
     }
   }
 
@@ -318,7 +444,7 @@ class OpenAiCompatibleProvider implements TranslateProvider {
 
   static TranslateFailure _mapDioError(
     dio.DioException e, {
-    required String apiKey,
+    required List<String> secretsToRedact,
     int? requestTimeoutSeconds,
   }) {
     if (e.type == dio.DioExceptionType.cancel) {
@@ -357,9 +483,10 @@ class OpenAiCompatibleProvider implements TranslateProvider {
     if (e.type == dio.DioExceptionType.connectionError) {
       return const NetworkFailed();
     }
-    final sanitized = redactSecrets(e.message ?? 'HTTP ${status ?? 'error'}', [
-      apiKey,
-    ]);
+    final sanitized = redactSecrets(
+      e.message ?? 'HTTP ${status ?? 'error'}',
+      secretsToRedact,
+    );
     return SourceUnavailable(sanitized);
   }
 

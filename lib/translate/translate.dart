@@ -5,3 +5,4 @@ export 'contract/models.dart';
 export 'contract/reader_translate_controller.dart';
 export 'contract/settings.dart';
 export 'contract/source.dart';
+export 'providers/bili_index_provider.dart';

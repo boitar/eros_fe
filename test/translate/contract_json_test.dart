@@ -252,7 +252,8 @@ void main() {
         prefetch: PrefetchPolicy.p3,
       ).toJson(),
     );
-    expect(settings.sourceOrder, ['system', 'google']);
+    expect(settings.sourceOrder, ['system', 'google', 'bili']);
+    expect(settings.biliModel, ImageTranslateSettings.defaultBiliModel);
     expect(ImageTranslateSettings.hiveKey, 'image_translate_settings_v1');
   });
 

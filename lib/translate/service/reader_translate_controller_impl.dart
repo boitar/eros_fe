@@ -63,6 +63,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     );
 
     _lastTargetLang = _settings.targetLang;
+    _lastBiliModel = _settings.biliModel;
     _lastFreeText = _settings.freeText;
     _lastFontSize = _settings.fontSize;
     _lastHorizontal = _settings.horizontal;
@@ -120,6 +121,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   int _enableGeneration = 0;
   int _nextJobId = 0;
   late String _lastTargetLang;
+  late String _lastBiliModel;
   late FreeTextPolicy _lastFreeText;
   late FontSizePolicy _lastFontSize;
   late HorizontalTextPolicy _lastHorizontal;
@@ -463,6 +465,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         _snapshot.value.currentSers,
         jump: false,
         defaultAllowCachedFallback: true,
+        prioritizeVisibleRefresh: true,
       );
       _schedulePrefetch();
     } else {
@@ -1012,11 +1015,15 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     await _events.close();
   }
 
-  void _scheduleCurrentAndPrefetch({required bool jump}) {
+  void _scheduleCurrentAndPrefetch({
+    required bool jump,
+    bool prioritizeVisibleRefresh = false,
+  }) {
     _scheduleVisibleGroup(
       _snapshot.value.currentSers,
       jump: jump,
       useRevisitCheck: true,
+      prioritizeVisibleRefresh: prioritizeVisibleRefresh,
     );
     _schedulePrefetch();
   }
@@ -1033,10 +1040,14 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     Set<int> forceRetranslateSers = const <int>{},
     bool useRevisitCheck = false,
     bool defaultAllowCachedFallback = true,
+    bool prioritizeVisibleRefresh = false,
     bool requireEnabled = true,
   }) {
     final futures = <int, Future<void>>{};
     Future<void>? prevHandoff;
+    // Shared floor so a secondary page in a mixed-cache spread never gets a
+    // numerically higher priority (lower int) than its primary page.
+    int? primaryTranslatePriority;
     for (var i = 0; i < group.length; i++) {
       final ser = group[i];
       final offset = math.min(i, 3);
@@ -1046,16 +1057,28 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           (useRevisitCheck
               ? (_readSers.contains(ser) || !jump)
               : defaultAllowCachedFallback);
+      final visiblePriority = TranslateScheduler.priorityVisible + offset;
+      final refreshPriority = prioritizeVisibleRefresh
+          ? visiblePriority
+          : TranslateScheduler.priorityRevisitRefresh + offset;
       final launched = _launchPageFlight(
         ser,
-        priority: TranslateScheduler.priorityVisible + offset,
-        revisitRefreshPriority:
-            TranslateScheduler.priorityRevisitRefresh + offset,
+        priority: visiblePriority,
+        revisitRefreshPriority: refreshPriority,
         isPrefetch: false,
         forceRetranslate: forceThis,
         allowCachedFallback: allowFallback,
         requireEnabled: requireEnabled,
         waitForPreviousDispatch: i == 0 ? null : prevHandoff,
+        minTranslatePriority: i == 0
+            ? null
+            : () {
+                final floor = primaryTranslatePriority;
+                return floor == null ? visiblePriority : floor + offset;
+              },
+        onTranslatePriorityResolved: i == 0
+            ? (resolved) => primaryTranslatePriority = resolved
+            : null,
       );
       if (launched != null) {
         unawaited(launched.future);
@@ -1109,22 +1132,28 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         break;
       }
       final nextGroup = session.images.groupOf(nextSeed);
+      Future<void>? prevHandoff;
       for (var i = 0; i < nextGroup.length; i++) {
         final ser = nextGroup[i];
         if (ser < 1 || ser > fileCount || !scheduled.add(ser)) {
           continue;
         }
-        unawaited(
-          _translatePageInternal(
-            ser,
-            priority:
-                TranslateScheduler.priorityPrefetchBase +
-                (step - 1) * 4 +
-                math.min(i, 3),
-            isPrefetch: true,
-            allowCachedFallback: false,
-          ),
+        final int priority =
+            TranslateScheduler.priorityPrefetchBase +
+            (step - 1) * 4 +
+            math.min(i, 3);
+        final launched = _launchPageFlight(
+          ser,
+          priority: priority,
+          revisitRefreshPriority: priority,
+          isPrefetch: true,
+          allowCachedFallback: false,
+          waitForPreviousDispatch: prevHandoff,
         );
+        if (launched != null) {
+          unawaited(launched.future);
+          prevHandoff = launched.handoff;
+        }
       }
       anchor = dir >= 0
           ? nextGroup.reduce(math.max)
@@ -1217,6 +1246,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     bool allowCachedFallback = true,
     bool requireEnabled = true,
     Future<void>? waitForPreviousDispatch,
+    int Function()? minTranslatePriority,
+    void Function(int resolvedPriority)? onTranslatePriorityResolved,
   }) {
     if (_disposed || ser < 1 || ser > session.images.fileCount) {
       return null;
@@ -1278,6 +1309,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           preDispatchCancel: preDispatchCancel,
           handoff: handoff,
           waitForPreviousDispatch: waitForPreviousDispatch,
+          minTranslatePriority: minTranslatePriority,
+          onTranslatePriorityResolved: onTranslatePriorityResolved,
         ).whenComplete(() {
           if (identical(_inFlightPages[flightKey]?.future, trackedFuture)) {
             _inFlightPages.remove(flightKey);
@@ -1311,6 +1344,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     required SimpleCancelToken preDispatchCancel,
     required Completer<void> handoff,
     Future<void>? waitForPreviousDispatch,
+    int Function()? minTranslatePriority,
+    void Function(int resolvedPriority)? onTranslatePriorityResolved,
   }) async {
     void completeHandoff() {
       if (!handoff.isCompleted) {
@@ -1436,16 +1471,62 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           await _refreshSourceStatusesForCurrentPage();
           return;
         }
+      }
 
-        // Source-switch revisit path: immediately display a prior cached
-        // source result (only if it has fresh translations matching current
-        // ocrRevision), then translate the new source in the background.
-        if (allowCachedFallback && cachedLayer.results.isNotEmpty) {
-          final fallbackKey = _pickFreshFallbackResultKey(
-            cachedLayer,
-            excludeKey: targetResultKey,
-          );
-          if (fallbackKey != null) {
+      // Wait for the primary page in a spread to finish OCR and dispatch its
+      // translation request before occupying lanes.render (cached fallback),
+      // occupying the model lane, or marking this secondary page as
+      // translating/detecting. Image resolution above still ran in parallel.
+      if (waitForPreviousDispatch != null) {
+        await Future.any<void>([
+          waitForPreviousDispatch,
+          cancel.whenCancelled,
+          if (requireEnabled) preDispatchCancel.whenCancelled,
+        ]);
+        if (!canDispatchNewWork()) {
+          return;
+        }
+      }
+
+      if (!canDispatchNewWork()) {
+        return;
+      }
+
+      // Source-switch / revisit fallback path: immediately keep or display a
+      // prior cached source result (only if it has fresh translations matching
+      // current ocrRevision), then translate the new source in the background.
+      if (canUseCachedLayer &&
+          !forceRetranslate &&
+          allowCachedFallback &&
+          cachedLayer.results.isNotEmpty) {
+        final fallbackKey = _pickFreshFallbackResultKey(
+          cachedLayer,
+          excludeKey: targetResultKey,
+        );
+        if (fallbackKey != null) {
+          final prevState = page(ser).value;
+          if (prevState.resultKey == fallbackKey &&
+              prevState.bubbles.isNotEmpty) {
+            // Prior source bubbles are already rendered on screen (e.g. direct
+            // switchSource on the active spread): reuse them without occupying
+            // lanes.render or flashing back to original.
+            _setPageState(
+              ser,
+              PageTranslateState(
+                ser: ser,
+                phase: PageTranslatePhase.translating,
+                progress: 0.6,
+                resultKey: fallbackKey,
+                showingFallbackSource: true,
+                fromCache: true,
+                bubbles: prevState.bubbles,
+                detectedBoxes: prevState.detectedBoxes.isNotEmpty
+                    ? prevState.detectedBoxes
+                    : [for (final b in prevState.bubbles) b.textBox],
+                revision: prevState.revision + 1,
+              ),
+            );
+          } else {
             stage = _PipelineStage.render;
             final fallbackRendered = await scheduler.renderLayer(
               layer: cachedLayer,
@@ -1456,7 +1537,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
               isPrefetch: isPrefetch,
               loadBytesIfNeeded: imageRef.loadBytes,
             );
-            if (!isStillCurrent() || cancel.isCancelled) {
+            if (!canDispatchNewWork()) {
               return;
             }
             if (fallbackRendered.committed &&
@@ -1480,24 +1561,6 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
             }
           }
         }
-      }
-
-      // Wait for the primary page in a spread to finish OCR and dispatch its
-      // translation request before occupying the model lane or marking this
-      // secondary page as detecting. Image resolution above still ran in parallel.
-      if (waitForPreviousDispatch != null) {
-        await Future.any<void>([
-          waitForPreviousDispatch,
-          cancel.whenCancelled,
-          if (requireEnabled) preDispatchCancel.whenCancelled,
-        ]);
-        if (!canDispatchNewWork()) {
-          return;
-        }
-      }
-
-      if (!canDispatchNewWork()) {
-        return;
       }
 
       // Guard: when on-device recognition is active and models are not yet
@@ -1617,13 +1680,20 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         );
       }
 
+      var translatePriority = allowCachedFallback && cachedLayer != null
+          ? revisitRefreshPriority
+          : priority;
+      final floorPriority = minTranslatePriority?.call();
+      if (floorPriority != null && translatePriority < floorPriority) {
+        translatePriority = floorPriority;
+      }
+      onTranslatePriorityResolved?.call(translatePriority);
+
       final translatedLayer = await scheduler.translateLayer(
         layer: detected.layer,
         provider: provider,
         targetLang: jobTargetLang,
-        priority: allowCachedFallback && cachedLayer != null
-            ? revisitRefreshPriority
-            : priority,
+        priority: translatePriority,
         tag: tag,
         freeTextPolicy: _settings.freeText,
         requestTimeoutSeconds: _settings.requestTimeoutSeconds,
@@ -2227,6 +2297,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final providers = registry.orderedProviders(_settings);
 
     if (providers.isEmpty) {
+      _lastBiliModel = _settings.biliModel;
       if (old.enabled) {
         _sourceGeneration++;
         _enableGeneration++;
@@ -2273,6 +2344,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         // disable translation, cancel queued/pre-dispatch work, switch default
         // target to fallback, and ask for explicit confirmation.
         _lastTargetLang = _settings.targetLang;
+        _lastBiliModel = _settings.biliModel;
         _lastFreeText = _settings.freeText;
         _lastFontSize = _settings.fontSize;
         _lastHorizontal = _settings.horizontal;
@@ -2353,11 +2425,27 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
 
     final targetLangChanged = _settings.targetLang != _lastTargetLang;
+    final biliModelChanged = _settings.biliModel != _lastBiliModel;
     final freeTextChanged = _settings.freeText != _lastFreeText;
     final layoutPolicyChanged =
         _settings.fontSize != _lastFontSize ||
         _settings.horizontal != _lastHorizontal;
+    final effectiveActiveId =
+        nextActiveSourceId ?? _snapshot.value.activeSourceId;
+    final activeBiliModelChanged =
+        biliModelChanged && effectiveActiveId == ProviderRegistry.biliSourceId;
+    if (biliModelChanged && !(activeSourceChanged || clearConfirmNotice)) {
+      _updateSnapshot(
+        sources: _buildSourceEntries(
+          providers,
+          null,
+          activeIdOverride: effectiveActiveId,
+        ),
+      );
+    }
+    _lastBiliModel = _settings.biliModel;
     if (targetLangChanged ||
+        activeBiliModelChanged ||
         freeTextChanged ||
         layoutPolicyChanged ||
         activeSourceChanged) {
@@ -2377,7 +2465,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       );
       scheduler.lanes.cancelQueuedWhere(_isPrefetchTag);
       if (_snapshot.value.enabled) {
-        _scheduleCurrentAndPrefetch(jump: false);
+        _scheduleCurrentAndPrefetch(
+          jump: false,
+          prioritizeVisibleRefresh:
+              activeSourceChanged || activeBiliModelChanged,
+        );
       }
     }
     unawaited(_refreshSourceStatusesForCurrentPage());

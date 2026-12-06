@@ -1075,6 +1075,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_api_estimate_per_page": m78,
     "img_tr_api_key": MessageLookupByLibrary.simpleMessage("API Key"),
     "img_tr_api_key_keep_hint": MessageLookupByLibrary.simpleMessage("留空保持不变"),
+    "img_tr_api_key_optional_local_hint": MessageLookupByLibrary.simpleMessage(
+      "本机 / 局域网地址可留空",
+    ),
     "img_tr_api_kind_custom": MessageLookupByLibrary.simpleMessage("自定义"),
     "img_tr_api_kind_deepl": MessageLookupByLibrary.simpleMessage("DeepL"),
     "img_tr_api_kind_openai": MessageLookupByLibrary.simpleMessage("OpenAI 兼容"),
@@ -1086,6 +1089,16 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_api_test_ok": MessageLookupByLibrary.simpleMessage("连接成功"),
     "img_tr_api_testing": MessageLookupByLibrary.simpleMessage("正在测试…"),
     "img_tr_api_title": MessageLookupByLibrary.simpleMessage("添加 API 来源"),
+    "img_tr_bili_footer": MessageLookupByLibrary.simpleMessage(
+      "Bilibili 官方免费公开翻译接口（免 Key）。仅上传 OCR 识别后的纯文本，绝不上传原图。实验性服务无可用性保证，若遇限流或 504 波动，可切换或自动回退至谷歌翻译 / 本机系统翻译。",
+    ),
+    "img_tr_bili_model": MessageLookupByLibrary.simpleMessage("模型"),
+    "img_tr_bili_model_35b": MessageLookupByLibrary.simpleMessage(
+      "Index-Translate-35B-A3B（更大 · 偶发波动）",
+    ),
+    "img_tr_bili_model_9b": MessageLookupByLibrary.simpleMessage(
+      "Index-Translate-9B（推荐 · 更快更稳）",
+    ),
     "img_tr_bubble_edit": MessageLookupByLibrary.simpleMessage("手动改译文…"),
     "img_tr_bubble_original_prefix": m79,
     "img_tr_bubble_rerecognize": MessageLookupByLibrary.simpleMessage(

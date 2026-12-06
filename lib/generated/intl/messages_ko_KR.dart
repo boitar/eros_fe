@@ -1181,6 +1181,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_api_key_keep_hint": MessageLookupByLibrary.simpleMessage(
       "비워 두면 기존 키 유지",
     ),
+    "img_tr_api_key_optional_local_hint": MessageLookupByLibrary.simpleMessage(
+      "로컬 / LAN 주소는 비워 둘 수 있음",
+    ),
     "img_tr_api_kind_custom": MessageLookupByLibrary.simpleMessage("사용자 지정"),
     "img_tr_api_kind_deepl": MessageLookupByLibrary.simpleMessage("DeepL"),
     "img_tr_api_kind_openai": MessageLookupByLibrary.simpleMessage("OpenAI 호환"),
@@ -1194,6 +1197,16 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_api_test_ok": MessageLookupByLibrary.simpleMessage("연결 성공"),
     "img_tr_api_testing": MessageLookupByLibrary.simpleMessage("테스트 중…"),
     "img_tr_api_title": MessageLookupByLibrary.simpleMessage("API 소스 추가"),
+    "img_tr_bili_footer": MessageLookupByLibrary.simpleMessage(
+      "Bilibili 공식 무료 공개 번역 API(키 불필요). OCR 텍스트만 전송하며 원본 이미지는 업로드하지 않습니다. 실험적 서비스로 SLA가 없으며, 제한이나 504 오류 시 Google 번역 또는 시스템 번역으로 전환/폴백할 수 있습니다.",
+    ),
+    "img_tr_bili_model": MessageLookupByLibrary.simpleMessage("모델"),
+    "img_tr_bili_model_35b": MessageLookupByLibrary.simpleMessage(
+      "Index-Translate-35B-A3B (대형 · 간헐적 지연/504)",
+    ),
+    "img_tr_bili_model_9b": MessageLookupByLibrary.simpleMessage(
+      "Index-Translate-9B (추천 · 더 빠르고 안정적)",
+    ),
     "img_tr_bubble_edit": MessageLookupByLibrary.simpleMessage("번역문 직접 수정…"),
     "img_tr_bubble_original_prefix": m79,
     "img_tr_bubble_rerecognize": MessageLookupByLibrary.simpleMessage(

@@ -11353,6 +11353,51 @@ class L10n {
       args: [source],
     );
   }
+
+  /// `Model`
+  String get img_tr_bili_model {
+    return Intl.message('Model', name: 'img_tr_bili_model', desc: '', args: []);
+  }
+
+  /// `Index-Translate-9B (Recommended · Faster)`
+  String get img_tr_bili_model_9b {
+    return Intl.message(
+      'Index-Translate-9B (Recommended · Faster)',
+      name: 'img_tr_bili_model_9b',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Index-Translate-35B-A3B (Larger · Occasional 504)`
+  String get img_tr_bili_model_35b {
+    return Intl.message(
+      'Index-Translate-35B-A3B (Larger · Occasional 504)',
+      name: 'img_tr_bili_model_35b',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Bilibili official free public translation API (no key required). Sends OCR text only and never uploads original images. Experimental service with no SLA; switch or fall back to Google or System Translate if rate-limited or experiencing 504 errors.`
+  String get img_tr_bili_footer {
+    return Intl.message(
+      'Bilibili official free public translation API (no key required). Sends OCR text only and never uploads original images. Experimental service with no SLA; switch or fall back to Google or System Translate if rate-limited or experiencing 504 errors.',
+      name: 'img_tr_bili_footer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Optional for local / LAN endpoints`
+  String get img_tr_api_key_optional_local_hint {
+    return Intl.message(
+      'Optional for local / LAN endpoints',
+      name: 'img_tr_api_key_optional_local_hint',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<L10n> {

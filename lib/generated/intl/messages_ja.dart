@@ -1166,6 +1166,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_api_key_keep_hint": MessageLookupByLibrary.simpleMessage(
       "空欄のままにすると変更しません",
     ),
+    "img_tr_api_key_optional_local_hint": MessageLookupByLibrary.simpleMessage(
+      "ローカル / LAN 環境では省略可",
+    ),
     "img_tr_api_kind_custom": MessageLookupByLibrary.simpleMessage("カスタム"),
     "img_tr_api_kind_deepl": MessageLookupByLibrary.simpleMessage("DeepL"),
     "img_tr_api_kind_openai": MessageLookupByLibrary.simpleMessage("OpenAI 互換"),
@@ -1179,6 +1182,16 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_api_test_ok": MessageLookupByLibrary.simpleMessage("接続成功"),
     "img_tr_api_testing": MessageLookupByLibrary.simpleMessage("テスト中…"),
     "img_tr_api_title": MessageLookupByLibrary.simpleMessage("API ソースを追加"),
+    "img_tr_bili_footer": MessageLookupByLibrary.simpleMessage(
+      "Bilibili 公式の無料公開翻訳 API（キー不要）。OCR テキストのみを送信し、元画像はアップロードしません。実験的サービスのため稼働保証はなく、制限や 504 エラー時は Google 翻訳やシステム翻訳へ切り替えてください。",
+    ),
+    "img_tr_bili_model": MessageLookupByLibrary.simpleMessage("モデル"),
+    "img_tr_bili_model_35b": MessageLookupByLibrary.simpleMessage(
+      "Index-Translate-35B-A3B（大型・不安定な場合あり）",
+    ),
+    "img_tr_bili_model_9b": MessageLookupByLibrary.simpleMessage(
+      "Index-Translate-9B（推奨・高速で安定）",
+    ),
     "img_tr_bubble_edit": MessageLookupByLibrary.simpleMessage("訳文を手動編集…"),
     "img_tr_bubble_original_prefix": m79,
     "img_tr_bubble_rerecognize": MessageLookupByLibrary.simpleMessage(

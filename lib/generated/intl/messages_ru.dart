@@ -1400,6 +1400,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_api_key_keep_hint": MessageLookupByLibrary.simpleMessage(
       "Оставьте пустым, чтобы сохранить текущий",
     ),
+    "img_tr_api_key_optional_local_hint": MessageLookupByLibrary.simpleMessage(
+      "Необязательно для локального / LAN адреса",
+    ),
     "img_tr_api_kind_custom": MessageLookupByLibrary.simpleMessage("Другой"),
     "img_tr_api_kind_deepl": MessageLookupByLibrary.simpleMessage("DeepL"),
     "img_tr_api_kind_openai": MessageLookupByLibrary.simpleMessage(
@@ -1422,6 +1425,16 @@ class MessageLookup extends MessageLookupByLibrary {
     "img_tr_api_testing": MessageLookupByLibrary.simpleMessage("Проверка…"),
     "img_tr_api_title": MessageLookupByLibrary.simpleMessage(
       "Добавить API-источник",
+    ),
+    "img_tr_bili_footer": MessageLookupByLibrary.simpleMessage(
+      "Официальный бесплатный публичный API перевода Bilibili (без ключа). Отправляется только распознанный текст OCR, исходные изображения не загружаются. Экспериментальный сервис без SLA; при лимитах или ошибках 504 можно переключиться на Google или системный перевод.",
+    ),
+    "img_tr_bili_model": MessageLookupByLibrary.simpleMessage("Модель"),
+    "img_tr_bili_model_35b": MessageLookupByLibrary.simpleMessage(
+      "Index-Translate-35B-A3B (Крупнее · возможны перебои)",
+    ),
+    "img_tr_bili_model_9b": MessageLookupByLibrary.simpleMessage(
+      "Index-Translate-9B (Рекомендуется · быстрее и стабильнее)",
     ),
     "img_tr_bubble_edit": MessageLookupByLibrary.simpleMessage(
       "Редактировать перевод…",

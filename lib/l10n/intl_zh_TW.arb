@@ -1266,5 +1266,10 @@
   "img_tr_notice_confirm_paid_enable": "目前將使用自費翻譯來源「{source}」（約 {cost}/頁），是否開始翻譯？",
   "img_tr_notice_confirm_paid_enable_unknown": "目前將使用自費翻譯來源「{source}」，是否開始翻譯？",
   "img_tr_notice_continue_translate": "繼續翻譯",
-  "img_tr_notice_use_free_source": "改用 {source}"
+  "img_tr_notice_use_free_source": "改用 {source}",
+  "img_tr_bili_model": "模型",
+  "img_tr_bili_model_9b": "Index-Translate-9B（推薦 · 更快更穩）",
+  "img_tr_bili_model_35b": "Index-Translate-35B-A3B（更大 · 偶發波動）",
+  "img_tr_bili_footer": "Bilibili 官方免費公開翻譯介面（免 Key）。僅上傳 OCR 辨識後的純文字，絕不上傳原圖。實驗性服務無可用性保證，若遇限流或 504 波動，可切換或自動回退至 Google 翻譯 / 本機系統翻譯。",
+  "img_tr_api_key_optional_local_hint": "本機 / 區域網路位址可留空"
 }

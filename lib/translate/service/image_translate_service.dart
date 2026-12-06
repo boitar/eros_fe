@@ -13,6 +13,7 @@ import '../contract/source.dart';
 import '../engine/model_assets.dart';
 import '../layout/layout_isolate.dart';
 import '../layout/layout_models.dart';
+import '../providers/bili_index_provider.dart';
 import '../providers/cancel_token_impl.dart';
 import '../providers/deepl_provider.dart';
 import '../providers/openai_compatible_provider.dart';
@@ -403,9 +404,17 @@ class ImageTranslateService implements ImageTranslateHost {
           requestTimeoutSeconds: requestTimeoutSeconds,
         );
       case TranslateSourceKind.biliIndex:
-        return const SourceTestResult(
-          ok: false,
-          failure: SourceUnavailable('Bilibili Index is not available in v1'),
+        final model = ImageTranslateSettings.normalizeBiliModel(
+          draft.model ?? _settings.value.biliModel,
+        );
+        final provider = BiliIndexProvider(
+          model: model,
+          endpoint: draft.endpoint,
+          httpClient: httpClient,
+        );
+        return provider.testConnection(
+          to: targetLang,
+          requestTimeoutSeconds: requestTimeoutSeconds,
         );
       case TranslateSourceKind.system:
       case TranslateSourceKind.google:

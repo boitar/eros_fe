@@ -69,7 +69,7 @@ class _MockAdapter implements dio.HttpClientAdapter {
 }
 
 void main() {
-  test('ProviderRegistry defaults to [system, google], reserves bili without v1 provider and hides system on Windows', () {
+  test('ProviderRegistry defaults to [system, google, bili], activates bili built-in and hides system on Windows', () {
     final secrets = InMemorySecretStore();
     final macRegistry = ProviderRegistry(
       nativeBridge: _FakeBridge(),
@@ -80,20 +80,36 @@ void main() {
       sourceOrder: ['bili', 'system', 'google'],
     );
     final ordered = macRegistry.orderedProviders(settings);
-    expect(ordered.map((p) => p.config.id), ['system', 'google']);
-    expect(macRegistry.findById('bili', settings), isNull);
+    expect(ordered.map((p) => p.config.id), ['bili', 'system', 'google']);
+    final bili = macRegistry.findById('bili', settings);
+    expect(bili, isNotNull);
+    expect(bili!.config.kind, TranslateSourceKind.biliIndex);
+    expect(bili.config.cost, TranslateCostTier.free);
+    expect(bili.config.autoAllowed, isTrue);
+    expect(bili.config.model, BiliIndexProvider.defaultModel);
 
-    // Windows hides system provider.
+    // Legacy saved sourceOrder without bili appends bili at the end.
+    const legacySettings = ImageTranslateSettings(
+      sourceOrder: ['system', 'google'],
+    );
+    expect(
+      macRegistry.orderedProviders(legacySettings).map((p) => p.config.id),
+      ['system', 'google', 'bili'],
+    );
+
+    // Windows hides system provider while keeping google and bili.
     final winRegistry = ProviderRegistry(
       nativeBridge: _FakeBridge(),
       secretStore: secrets,
       isWindowsOverride: true,
     );
     expect(winRegistry.orderedProviders(settings).map((p) => p.config.id), [
+      'bili',
       'google',
     ]);
 
-    // Fallback suggestion prefers google and never suggests paid sources.
+    // Fallback suggestion prefers google (including when bili fails) and never
+    // suggests paid sources.
     final paidSettings = ImageTranslateSettings(
       sourceOrder: const ['system', 'custom:paid'],
       customSources: [
@@ -113,6 +129,13 @@ void main() {
     );
     expect(suggested?.config.id, 'google');
     expect(suggested?.config.autoAllowed, isTrue);
+
+    final suggestedFromBili = macRegistry.suggestFreeFallback(
+      failedId: 'bili',
+      settings: paidSettings,
+    );
+    expect(suggestedFromBili?.config.id, 'google');
+    expect(suggestedFromBili?.config.autoAllowed, isTrue);
   });
 
   test(

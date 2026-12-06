@@ -2354,7 +2354,10 @@ void main() {
         svc.reorderSources(const ['google', 'system']),
         throwsA(isA<StateError>()),
       );
-      expect(svc.settings.value.sourceOrder, equals(['system', 'google']));
+      expect(
+        svc.settings.value.sourceOrder,
+        equals(['system', 'google', 'bili']),
+      );
       expect(listenerNotifications, 0);
     });
 
@@ -4106,6 +4109,571 @@ void main() {
       }
     });
   });
+
+  group('Part 4.5: cached spread switchSource / prefetch / mixed-cache order', () {
+    test('cached spread [2, 3] switchSource skips redundant fallback renderLayer, does not jump left page, and dispatches ser 2 before ser 3 even when resolve(3) finishes first', () async {
+      final tempDir = await Directory.systemTemp.createTemp('p45_switch_');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final png2 = _samplePagePng();
+      final img3 = img.Image(width: 320, height: 320);
+      img.fill(img3, color: img.ColorRgba8(250, 250, 250, 255));
+      final png3 = Uint8List.fromList(img.encodePng(img3));
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+      final secrets = InMemorySecretStore()..write('custom:src-b', 'sk-b-test');
+
+      final dispatchOrderB = <int>[];
+      final ser2Dispatched = Completer<void>();
+      final ser2HttpReached = Completer<void>();
+      final ser3HttpReached = Completer<void>();
+      final releaseB = Completer<void>();
+      var ser3EnteredFallbackBeforeSer2Dispatch = false;
+      var ser3RenderedFallbackBeforeSer2Dispatch = false;
+      var delayResolveSer2 = false;
+      final releaseResolveSer2 = Completer<void>();
+
+      final sourceB = TranslateSourceConfig(
+        id: 'custom:src-b',
+        kind: TranslateSourceKind.openAiCompatible,
+        displayName: 'Source B',
+        builtin: false,
+        cost: TranslateCostTier.paid,
+        endpoint: Uri.parse('https://src-b.example/v1'),
+        model: 'm-b',
+        secretRef: 'custom:src-b',
+        confirmBeforeTranslate: false,
+      );
+
+      final httpClient = dio.Dio()
+        ..httpClientAdapter = _RecordingAdapter((options) async {
+          final body = options.data! as Map<String, Object?>;
+          final messages = body['messages']! as List<Object?>;
+          final userContent =
+              (messages.last! as Map<Object?, Object?>)['content']! as String;
+          final ser = userContent.contains('PAGE2') ? 2 : 3;
+          dispatchOrderB.add(ser);
+          if (ser == 2 && !ser2HttpReached.isCompleted) {
+            ser2HttpReached.complete();
+          }
+          if (ser == 3 && !ser3HttpReached.isCompleted) {
+            ser3HttpReached.complete();
+          }
+          await releaseB.future;
+          return dio.ResponseBody.fromString(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': '{"b0":"B译:$ser"}'},
+                },
+              ],
+            }),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+
+      final renderCalls = <(String, String)>[];
+      final scheduler = _ObservingTranslateScheduler(
+        onRender: (imageKey, resultKey) {
+          renderCalls.add((imageKey, resultKey));
+          if (delayResolveSer2 &&
+              imageKey == 'eh:s3' &&
+              !ser2Dispatched.isCompleted) {
+            ser3RenderedFallbackBeforeSer2Dispatch = true;
+          }
+        },
+        onRequestDispatchedHook: (imageKey) {
+          if (delayResolveSer2 &&
+              imageKey == 'eh:s2' &&
+              !ser2Dispatched.isCompleted) {
+            ser2Dispatched.complete();
+          }
+        },
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(
+          onDetect: (_) async => const [
+            DetectedBox(
+              Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+              DetectedClass.bubble,
+              0.92,
+            ),
+            DetectedBox(
+              Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+              DetectedClass.textBubble,
+              0.95,
+            ),
+          ],
+        ),
+        ocr: _DynamicOcr((crop) => crop.width <= 100 ? 'PAGE2' : 'PAGE3'),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final settings = ValueNotifier(
+        ImageTranslateSettings(
+          longPressDiscovered: true,
+          prefetch: PrefetchPolicy.p1,
+          customSources: [sourceB],
+          sourceOrder: const ['google', 'custom:src-b'],
+        ),
+      );
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'p45-switch-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 3,
+            groupFn: (ser) => ser == 1 ? const [1] : const [2, 3],
+            resolveFn: (ser, {cancel}) async {
+              if (delayResolveSer2 && ser == 2) {
+                await releaseResolveSer2.future;
+              }
+              return TranslateImageRef(
+                ser: ser,
+                imageKey: 'eh:s$ser',
+                loadBytes: () async => ser == 2 ? png2 : png3,
+              );
+            },
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async => settings.value = fn(settings.value),
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: secrets,
+          httpClient: httpClient,
+          googleProvider: GoogleProvider(
+            translateFn: (text, {required from, required to}) async =>
+                'A译:$text',
+          ),
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(() async {
+        await controller.dispose();
+        settings.dispose();
+        modelState.dispose();
+      });
+
+      // 1. Translate spread [2, 3] with source A ('google') until both ready.
+      controller.onVisibleGroupChanged(const [2, 3], jump: false);
+      await controller.setEnabled(true, sourceId: 'google');
+      final deadlineA = DateTime.now().add(const Duration(seconds: 5));
+      while ((controller.page(2).value.phase != PageTranslatePhase.ready ||
+              controller.page(3).value.phase != PageTranslatePhase.ready) &&
+          DateTime.now().isBefore(deadlineA)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(controller.page(2).value.phase, PageTranslatePhase.ready);
+      expect(controller.page(3).value.phase, PageTranslatePhase.ready);
+      expect(controller.page(2).value.bubbles, isNotEmpty);
+      expect(controller.page(3).value.bubbles, isNotEmpty);
+
+      // Track if ser 2 or ser 3 ever flash empty bubbles during switchSource.
+      var ser2FlashedEmpty = false;
+      var ser3FlashedEmpty = false;
+      void watchSer2() {
+        if (controller.page(2).value.bubbles.isEmpty) {
+          ser2FlashedEmpty = true;
+        }
+      }
+
+      void watchSer3() {
+        final st = controller.page(3).value;
+        if (st.bubbles.isEmpty) {
+          ser3FlashedEmpty = true;
+        }
+        if (!ser2Dispatched.isCompleted &&
+            (st.showingFallbackSource ||
+                st.phase == PageTranslatePhase.translating)) {
+          ser3EnteredFallbackBeforeSer2Dispatch = true;
+        }
+      }
+
+      controller.page(2).addListener(watchSer2);
+      controller.page(3).addListener(watchSer3);
+      addTearDown(() {
+        controller.page(2).removeListener(watchSer2);
+        controller.page(3).removeListener(watchSer3);
+      });
+
+      renderCalls.clear();
+      delayResolveSer2 = true;
+
+      // 2. Switch to Source B while resolve(3) returns immediately and
+      // resolve(2) is intentionally delayed.
+      await controller.switchSource('custom:src-b');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      // While ser 2 hasn't resolved/dispatched yet, ser 3 must NOT jump ahead.
+      expect(dispatchOrderB, isEmpty);
+      expect(ser3EnteredFallbackBeforeSer2Dispatch, isFalse);
+      expect(ser3RenderedFallbackBeforeSer2Dispatch, isFalse);
+
+      // Release resolve(2) -> ser 2 dispatches first, then ser 3 dispatches in parallel.
+      releaseResolveSer2.complete();
+      await ser2Dispatched.future.timeout(const Duration(seconds: 3));
+      await ser2HttpReached.future.timeout(const Duration(seconds: 3));
+      await ser3HttpReached.future.timeout(const Duration(seconds: 3));
+
+      expect(dispatchOrderB, equals([2, 3]));
+      expect(ser3EnteredFallbackBeforeSer2Dispatch, isFalse);
+      expect(ser3RenderedFallbackBeforeSer2Dispatch, isFalse);
+      expect(ser2FlashedEmpty, isFalse);
+      expect(ser3FlashedEmpty, isFalse);
+      // Redundant fallback renderLayer for already-rendered google result was skipped!
+      expect(renderCalls.where((c) => c.$2.startsWith('google:')), isEmpty);
+
+      releaseB.complete();
+      final deadlineB = DateTime.now().add(const Duration(seconds: 5));
+      while ((controller.page(2).value.phase != PageTranslatePhase.ready ||
+              controller.page(3).value.phase != PageTranslatePhase.ready) &&
+          DateTime.now().isBefore(deadlineB)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(controller.page(2).value.resultKey, startsWith('custom:src-b:'));
+      expect(controller.page(3).value.resultKey, startsWith('custom:src-b:'));
+    });
+
+    test('_schedulePrefetch dispatches ser 4 before ser 5 for cached next spread [4, 5] even when resolve(5) is faster', () async {
+      final tempDir = await Directory.systemTemp.createTemp('p45_prefetch_');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final png = _samplePagePng();
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      // Seed existing OCR/detection layers for pages 4 and 5 (translated by another source).
+      for (final ser in [4, 5]) {
+        await repo.saveLayer(
+          TranslationLayer(
+            imageKey: 'eh:pf$ser',
+            gid: 'p45-pf-gid',
+            ser: ser,
+            imageWidth: 240,
+            imageHeight: 320,
+            detectorId: 'recording-det',
+            ocrId: 'fixed-ocr',
+            pipelineVersion: TranslationLayer.currentPipelineVersion,
+            freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+            sourceLang: 'ja',
+            bubbles: [
+              TranslationBubble(
+                id: 'b0',
+                order: 0,
+                kind: BubbleKind.dialogue,
+                bubbleBox: const Rect.fromLTRB(0.2, 0.2, 0.7, 0.6),
+                textBox: const Rect.fromLTRB(0.25, 0.25, 0.65, 0.55),
+                orientation: TextOrientation.vertical,
+                sourceText: 'PF$ser',
+                ocrRevision: 1,
+              ),
+            ],
+            results: {
+              'system:v1:-:zh-Hans': TranslationSourceResult(
+                resultKey: 'system:v1:-:zh-Hans',
+                sourceId: 'system',
+                versions: [
+                  TranslationVersion(
+                    texts: const {'b0': '旧译'},
+                    createdAt: DateTime.now().toUtc(),
+                    ocrRevisions: const {'b0': 1},
+                  ),
+                ],
+                current: 0,
+              ),
+            },
+            updatedAt: DateTime.now().toUtc(),
+          ),
+        );
+      }
+
+      final prefetchOrder = <int>[];
+      final ser4Prefetched = Completer<void>();
+      final ser5Prefetched = Completer<void>();
+      final releaseResolveSer4 = Completer<void>();
+      final ser5Resolved = Completer<void>();
+
+      final settings = ValueNotifier(
+        const ImageTranslateSettings(
+          longPressDiscovered: true,
+          prefetch: PrefetchPolicy.p1,
+          sourceOrder: ['google', 'system'],
+        ),
+      );
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(
+          onDetect: (_) async => const [
+            DetectedBox(
+              Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+              DetectedClass.bubble,
+              0.92,
+            ),
+            DetectedBox(
+              Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+              DetectedClass.textBubble,
+              0.95,
+            ),
+          ],
+        ),
+        ocr: _FixedOcr('CUR'),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'p45-pf-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 5,
+            groupFn: (ser) {
+              if (ser == 1) {
+                return const [1];
+              }
+              if (ser <= 3) {
+                return const [2, 3];
+              }
+              return const [4, 5];
+            },
+            resolveFn: (ser, {cancel}) async {
+              if (ser == 4) {
+                await releaseResolveSer4.future;
+              } else if (ser == 5 && !ser5Resolved.isCompleted) {
+                ser5Resolved.complete();
+              }
+              return TranslateImageRef(
+                ser: ser,
+                imageKey: 'eh:pf$ser',
+                loadBytes: () async => png,
+              );
+            },
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async => settings.value = fn(settings.value),
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: InMemorySecretStore(),
+          googleProvider: GoogleProvider(
+            translateFn: (text, {required from, required to}) async {
+              if (text.contains('PF4')) {
+                prefetchOrder.add(4);
+                if (!ser4Prefetched.isCompleted) {
+                  ser4Prefetched.complete();
+                }
+              } else if (text.contains('PF5')) {
+                prefetchOrder.add(5);
+                if (!ser5Prefetched.isCompleted) {
+                  ser5Prefetched.complete();
+                }
+              }
+              return 'G:$text';
+            },
+          ),
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(() async {
+        await controller.dispose();
+        settings.dispose();
+        modelState.dispose();
+      });
+
+      controller.onVisibleGroupChanged(const [2, 3], jump: false);
+      await controller.setEnabled(true, sourceId: 'google');
+
+      // Wait until ser 5 has resolved while ser 4 is still blocked resolving.
+      await ser5Resolved.future.timeout(const Duration(seconds: 3));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(
+        prefetchOrder,
+        isEmpty,
+        reason: 'ser 5 prefetch must wait for ser 4 dispatch handoff',
+      );
+
+      releaseResolveSer4.complete();
+      await ser4Prefetched.future.timeout(const Duration(seconds: 3));
+      await ser5Prefetched.future.timeout(const Duration(seconds: 3));
+      expect(prefetchOrder, equals([4, 5]));
+    });
+
+    test('mixed-cache spread (ser 2 cached, ser 3 uncached) keeps ser 2 priority strictly higher than ser 3 and dispatches ser 2 first', () async {
+      final tempDir = await Directory.systemTemp.createTemp('p45_mixed_');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final png = _samplePagePng();
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      // Only ser 2 has a prior cached layer from another source ('system');
+      // ser 3 has no cache at all.
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:mx2',
+          gid: 'p45-mixed-gid',
+          ser: 2,
+          imageWidth: 240,
+          imageHeight: 320,
+          detectorId: 'recording-det',
+          ocrId: 'fixed-ocr',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          sourceLang: 'ja',
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              bubbleBox: Rect.fromLTRB(0.2, 0.2, 0.7, 0.6),
+              textBox: Rect.fromLTRB(0.25, 0.25, 0.65, 0.55),
+              orientation: TextOrientation.vertical,
+              sourceText: 'MX2',
+              ocrRevision: 1,
+            ),
+          ],
+          results: {
+            'system:v1:-:zh-Hans': TranslationSourceResult(
+              resultKey: 'system:v1:-:zh-Hans',
+              sourceId: 'system',
+              versions: [
+                TranslationVersion(
+                  texts: const {'b0': '系统旧译'},
+                  createdAt: DateTime.now().toUtc(),
+                  ocrRevisions: const {'b0': 1},
+                ),
+              ],
+              current: 0,
+            ),
+          },
+          updatedAt: DateTime.now().toUtc(),
+        ),
+      );
+
+      final translatePriorities = <String, int>{};
+      final dispatchOrder = <String>[];
+      final scheduler = _ObservingTranslateScheduler(
+        onTranslate: (imageKey, priority) {
+          translatePriorities[imageKey] = priority;
+        },
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(
+          onDetect: (_) async => const [
+            DetectedBox(
+              Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+              DetectedClass.bubble,
+              0.92,
+            ),
+            DetectedBox(
+              Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+              DetectedClass.textBubble,
+              0.95,
+            ),
+          ],
+        ),
+        ocr: _FixedOcr('MX3'),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final settings = ValueNotifier(
+        const ImageTranslateSettings(
+          longPressDiscovered: true,
+          prefetch: PrefetchPolicy.p1,
+          sourceOrder: ['google', 'system'],
+        ),
+      );
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'p45-mixed-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 3,
+            groupFn: (ser) => ser == 1 ? const [1] : const [2, 3],
+            resolveFn: (ser, {cancel}) async => TranslateImageRef(
+              ser: ser,
+              imageKey: 'eh:mx$ser',
+              loadBytes: () async => png,
+            ),
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async => settings.value = fn(settings.value),
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: InMemorySecretStore(),
+          googleProvider: GoogleProvider(
+            translateFn: (text, {required from, required to}) async {
+              dispatchOrder.add(text);
+              return 'G:$text';
+            },
+          ),
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(() async {
+        await controller.dispose();
+        settings.dispose();
+        modelState.dispose();
+      });
+
+      controller.onVisibleGroupChanged(const [2, 3], jump: false);
+      await controller.setEnabled(true, sourceId: 'google');
+
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while ((controller.page(2).value.phase != PageTranslatePhase.ready ||
+              controller.page(3).value.phase != PageTranslatePhase.ready) &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      expect(dispatchOrder, equals(['MX2', 'MX3']));
+      expect(translatePriorities['eh:mx2'], isNotNull);
+      expect(translatePriorities['eh:mx3'], isNotNull);
+      expect(
+        translatePriorities['eh:mx2']!,
+        lessThan(translatePriorities['eh:mx3']!),
+        reason: 'primary cached page priority must strictly outrank secondary uncached page',
+      );
+    });
+  });
 }
 
 class _GatedOcr implements MangaOcrEngine {
@@ -4370,5 +4938,90 @@ class _RacingReorderHost extends FakeImageTranslateHost {
       throw StateError('persist-failed');
     }
     await super.reorderSources(ids);
+  }
+}
+
+class _ObservingTranslateScheduler extends TranslateScheduler {
+  _ObservingTranslateScheduler({
+    this.onRender,
+    this.onTranslate,
+    this.onRequestDispatchedHook,
+    required super.lanes,
+    required super.repository,
+    required super.patchStore,
+    required super.detector,
+    required super.ocr,
+    required super.layoutRunner,
+  });
+
+  final void Function(String imageKey, String resultKey)? onRender;
+  final void Function(String imageKey, int priority)? onTranslate;
+  final void Function(String imageKey)? onRequestDispatchedHook;
+
+  @override
+  Future<TranslationLayer> translateLayer({
+    required TranslationLayer layer,
+    required TranslateProvider provider,
+    required String targetLang,
+    required int priority,
+    required String tag,
+    FreeTextPolicy freeTextPolicy = FreeTextPolicy.dialogueOnly,
+    int requestTimeoutSeconds =
+        ImageTranslateSettings.defaultRequestTimeoutSeconds,
+    List<String>? onlyBubbleIds,
+    bool forceRetranslate = false,
+    List<String> context = const [],
+    CancelToken? cancel,
+    bool Function()? shouldDispatch,
+    void Function()? onRequestDispatched,
+    void Function(String bubbleId, String translated, double progress)? onChunk,
+  }) {
+    onTranslate?.call(layer.imageKey, priority);
+    return super.translateLayer(
+      layer: layer,
+      provider: provider,
+      targetLang: targetLang,
+      priority: priority,
+      tag: tag,
+      freeTextPolicy: freeTextPolicy,
+      requestTimeoutSeconds: requestTimeoutSeconds,
+      onlyBubbleIds: onlyBubbleIds,
+      forceRetranslate: forceRetranslate,
+      context: context,
+      cancel: cancel,
+      shouldDispatch: shouldDispatch,
+      onRequestDispatched: () {
+        onRequestDispatchedHook?.call(layer.imageKey);
+        onRequestDispatched?.call();
+      },
+      onChunk: onChunk,
+    );
+  }
+
+  @override
+  Future<({bool committed, TranslationLayer layer, List<BubbleRender> renders})>
+  renderLayer({
+    required TranslationLayer layer,
+    required ResultKey resultKey,
+    required ImageTranslateSettings settings,
+    required int priority,
+    required String tag,
+    bool isPrefetch = false,
+    Uint8List? imageBytes,
+    Uint8List? decodedRgba,
+    Future<Uint8List> Function()? loadBytesIfNeeded,
+  }) {
+    onRender?.call(layer.imageKey, resultKey);
+    return super.renderLayer(
+      layer: layer,
+      resultKey: resultKey,
+      settings: settings,
+      priority: priority,
+      tag: tag,
+      isPrefetch: isPrefetch,
+      imageBytes: imageBytes,
+      decodedRgba: decodedRgba,
+      loadBytesIfNeeded: loadBytesIfNeeded,
+    );
   }
 }

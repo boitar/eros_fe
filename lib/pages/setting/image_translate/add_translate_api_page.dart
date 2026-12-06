@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:eros_fe/adaptive/native_navigation.dart';
 import 'package:eros_fe/component/setting/setting_scaffold.dart';
 import 'package:eros_fe/generated/l10n.dart';
+import 'package:eros_fe/translate/providers/openai_compatible_provider.dart';
 import 'package:eros_fe/translate/translate.dart';
 import 'package:eros_fe/widget/cupertino/list_tile.dart';
 import 'package:eros_fe/widget/cupertino/sliver_list_section.dart';
@@ -40,6 +41,19 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
   String? _validationError;
 
   bool get _isEditing => widget.initialConfig != null;
+
+  bool get _hasExistingSecret {
+    final ref = widget.initialConfig?.secretRef;
+    return ref != null && ref.isNotEmpty;
+  }
+
+  bool get _isLocalOrLanOptionalKey {
+    if (_hasExistingSecret || _kind == TranslateSourceKind.deepl) {
+      return false;
+    }
+    final uri = Uri.tryParse(_endpointController.text.trim());
+    return OpenAiCompatibleProvider.isLocalOrLanEndpoint(uri);
+  }
 
   @override
   void initState() {
@@ -314,7 +328,11 @@ class _AddTranslateApiPageState extends State<AddTranslateApiPage> {
                       key: const ValueKey<String>('add-api-key-field'),
                       label: l10n.img_tr_api_key,
                       controller: _apiKeyController,
-                      placeholder: _isEditing
+                      placeholder: _hasExistingSecret
+                          ? l10n.img_tr_api_key_keep_hint
+                          : _isLocalOrLanOptionalKey
+                          ? l10n.img_tr_api_key_optional_local_hint
+                          : _isEditing
                           ? l10n.img_tr_api_key_keep_hint
                           : 'sk-…',
                       obscureText: true,

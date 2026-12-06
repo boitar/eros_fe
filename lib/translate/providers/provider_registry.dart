@@ -6,6 +6,7 @@ import '../contract/engine_ports.dart';
 import '../contract/settings.dart';
 import '../contract/source.dart';
 import '../store/secret_store.dart';
+import 'bili_index_provider.dart';
 import 'deepl_provider.dart';
 import 'google_provider.dart';
 import 'openai_compatible_provider.dart';
@@ -13,36 +14,57 @@ import 'system_provider.dart';
 
 /// Registry of built-in and user-configured [TranslateProvider]s.
 ///
-/// B1 constraint:
-/// - `TranslateSourceKind.biliIndex` / `sourceId: 'bili'` is kept as a reserved
-///   extension slot in the contract, with NO active provider registered in v1.
-/// - Default source order is `['system', 'google']`.
-/// - On Windows, the `system` provider is hidden (`includeSystem: false`).
+/// Built-in sources:
+/// - `system` (hidden on Windows where native system translation is unavailable).
+/// - `google` (free online Google Translate).
+/// - `bili` (`TranslateSourceKind.biliIndex` — free Bilibili Index-Translate API).
+/// - Default source order is `['system', 'google', 'bili']`.
 class ProviderRegistry {
   ProviderRegistry({
     required this.nativeBridge,
     required this.secretStore,
     GoogleProvider? googleProvider,
+    BiliIndexProvider? biliProvider,
     this.httpClient,
     bool? isWindowsOverride,
   }) : _googleProvider = googleProvider ?? GoogleProvider(),
+       _injectedBiliProvider = biliProvider,
        _isWindows = isWindowsOverride ?? Platform.isWindows;
 
-  /// Reserved source ID for Bilibili Index (B1: no active v1 provider).
-  static const String reservedBiliSourceId = 'bili';
+  /// Built-in source ID for Bilibili Index-Translate.
+  static const String biliSourceId = BiliIndexProvider.sourceId;
 
-  static const Set<String> builtinIds = {'system', 'google'};
+  /// Legacy alias kept for source compatibility with callers referencing the
+  /// previously reserved slot constant.
+  static const String reservedBiliSourceId = biliSourceId;
+
+  static const Set<String> builtinIds = {'system', 'google', biliSourceId};
 
   final NativeTranslateBridge nativeBridge;
   final SecretStore secretStore;
   final GoogleProvider _googleProvider;
+  final BiliIndexProvider? _injectedBiliProvider;
   final dio.Dio? httpClient;
   final bool _isWindows;
 
   SystemProvider? _systemProvider;
+  BiliIndexProvider? _biliProvider;
+  String? _cachedBiliModel;
 
-  bool isBuiltinId(String id) =>
-      builtinIds.contains(id) || id == reservedBiliSourceId;
+  bool isBuiltinId(String id) => builtinIds.contains(id);
+
+  BiliIndexProvider _resolveBiliProvider(ImageTranslateSettings settings) {
+    final injected = _injectedBiliProvider;
+    if (injected != null) {
+      return injected;
+    }
+    final model = ImageTranslateSettings.normalizeBiliModel(settings.biliModel);
+    if (_biliProvider == null || _cachedBiliModel != model) {
+      _biliProvider = BiliIndexProvider(model: model, httpClient: httpClient);
+      _cachedBiliModel = model;
+    }
+    return _biliProvider!;
+  }
 
   /// Returns all active providers ordered according to [settings.sourceOrder].
   List<TranslateProvider> orderedProviders(ImageTranslateSettings settings) {
@@ -52,6 +74,7 @@ class ProviderRegistry {
       byId['system'] = _systemProvider!;
     }
     byId['google'] = _googleProvider;
+    byId[biliSourceId] = _resolveBiliProvider(settings);
 
     for (final custom in settings.customSources) {
       if (!custom.enabled) {
@@ -66,9 +89,6 @@ class ProviderRegistry {
     final result = <TranslateProvider>[];
     final seen = <String>{};
     for (final id in settings.sourceOrder) {
-      if (id == reservedBiliSourceId) {
-        continue;
-      }
       final provider = byId[id];
       if (provider != null && seen.add(id)) {
         result.add(provider);
@@ -83,9 +103,6 @@ class ProviderRegistry {
   }
 
   TranslateProvider? findById(String id, ImageTranslateSettings settings) {
-    if (id == reservedBiliSourceId) {
-      return null;
-    }
     for (final provider in orderedProviders(settings)) {
       if (provider.config.id == id) {
         return provider;
