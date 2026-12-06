@@ -1696,32 +1696,152 @@ class _BiliIndexSourcePage extends StatefulWidget {
 }
 
 class _BiliIndexSourcePageState extends State<_BiliIndexSourcePage> {
+  late String _selectedModel;
   bool _testing = false;
   SourceTestResult? _testResult;
+  String? _saveError;
+  int _testSeq = 0;
+  int _saveSeq = 0;
+  Future<void>? _pendingSave;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedModel = ImageTranslateSettings.normalizeBiliModel(
+      widget.host.settings.value.biliModel,
+    );
+    widget.host.settings.addListener(_onHostSettingsChanged);
+  }
+
+  @override
+  void didUpdateWidget(_BiliIndexSourcePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.host, widget.host)) {
+      oldWidget.host.settings.removeListener(_onHostSettingsChanged);
+      widget.host.settings.addListener(_onHostSettingsChanged);
+      if (_pendingSave == null) {
+        _selectedModel = ImageTranslateSettings.normalizeBiliModel(
+          widget.host.settings.value.biliModel,
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.host.settings.removeListener(_onHostSettingsChanged);
+    super.dispose();
+  }
+
+  void _onHostSettingsChanged() {
+    if (!mounted || _pendingSave != null) {
+      return;
+    }
+    final next = ImageTranslateSettings.normalizeBiliModel(
+      widget.host.settings.value.biliModel,
+    );
+    if (next != _selectedModel) {
+      setState(() {
+        _selectedModel = next;
+        _testSeq++;
+        _testing = false;
+        _testResult = null;
+      });
+    }
+  }
+
+  Future<void> _onModelChanged(String value) async {
+    final normalized = ImageTranslateSettings.normalizeBiliModel(value);
+    if (normalized == _selectedModel && _saveError == null) {
+      return;
+    }
+    final saveSeq = ++_saveSeq;
+    _testSeq++;
+    setState(() {
+      _selectedModel = normalized;
+      _testing = false;
+      _testResult = null;
+      _saveError = null;
+    });
+
+    final previousSave = _pendingSave;
+    final saveFuture = () async {
+      if (previousSave != null) {
+        try {
+          await previousSave;
+        } catch (_) {}
+      }
+      await widget.host.updateSettings(
+        (old) => old.copyWith(biliModel: normalized),
+      );
+    }();
+    _pendingSave = saveFuture;
+
+    try {
+      await saveFuture;
+    } catch (error) {
+      if (mounted && saveSeq == _saveSeq) {
+        setState(() {
+          _selectedModel = ImageTranslateSettings.normalizeBiliModel(
+            widget.host.settings.value.biliModel,
+          );
+          _saveError = error.toString();
+        });
+      }
+    } finally {
+      if (identical(_pendingSave, saveFuture)) {
+        _pendingSave = null;
+      }
+    }
+  }
 
   Future<void> _runTest() async {
+    if (_testing) {
+      return;
+    }
+    final seq = ++_testSeq;
     setState(() {
       _testing = true;
       _testResult = null;
     });
+
+    final pending = _pendingSave;
+    if (pending != null) {
+      try {
+        await pending;
+      } catch (_) {}
+      if (!mounted || seq != _testSeq) {
+        return;
+      }
+    }
+
+    final testedModel = _selectedModel;
     try {
-      final selectedModel = ImageTranslateSettings.normalizeBiliModel(
-        widget.host.settings.value.biliModel,
-      );
       final res = await widget.host.testSource(
         TranslateSourceDraft(
           kind: TranslateSourceKind.biliIndex,
           displayName: 'Bilibili Index',
           endpoint: Uri.parse(BiliIndexProvider.defaultBaseUrl),
-          model: selectedModel,
+          model: testedModel,
         ),
       );
-      if (mounted) {
-        setState(() => _testResult = res);
+      if (mounted && seq == _testSeq && testedModel == _selectedModel) {
+        setState(() {
+          _testResult = res;
+          _testing = false;
+        });
       }
-    } finally {
-      if (mounted) {
-        setState(() => _testing = false);
+    } catch (error) {
+      if (mounted && seq == _testSeq && testedModel == _selectedModel) {
+        setState(() {
+          _testResult = SourceTestResult(
+            ok: false,
+            failure: error is TranslateFailure
+                ? error
+                : SourceUnavailable(error.toString()),
+          );
+          _testing = false;
+        });
       }
     }
   }
@@ -1731,61 +1851,52 @@ class _BiliIndexSourcePageState extends State<_BiliIndexSourcePage> {
     final l10n = L10n.of(context);
     return SettingScaffold(
       title: defaultSourceDisplayName(context, BiliIndexProvider.sourceId),
-      child: ValueListenableBuilder<ImageTranslateSettings>(
-        valueListenable: widget.host.settings,
-        builder: (context, settings, _) {
-          final currentModel = ImageTranslateSettings.normalizeBiliModel(
-            settings.biliModel,
-          );
-          return CustomScrollView(
-            slivers: <Widget>[
-              SliverSafeArea(
-                sliver: MultiSliver(
-                  children: <Widget>[
-                    SliverCupertinoListSection.listInsetGrouped(
-                      footer: Text(l10n.img_tr_bili_footer),
-                      children: <Widget>[
-                        SelectorCupertinoListTile<String>(
-                          key: const ValueKey<String>(
-                            'img-tr-bili-model-selector',
+      child: CustomScrollView(
+        slivers: <Widget>[
+          SliverSafeArea(
+            sliver: MultiSliver(
+              children: <Widget>[
+                SliverCupertinoListSection.listInsetGrouped(
+                  footer: _saveError != null
+                      ? Text(
+                          _saveError!,
+                          style: const TextStyle(
+                            color: CupertinoColors.systemRed,
                           ),
-                          title: l10n.img_tr_bili_model,
-                          actionMap: <String, String>{
-                            BiliIndexProvider.defaultModel:
-                                l10n.img_tr_bili_model_9b,
-                            BiliIndexProvider.largeModel:
-                                l10n.img_tr_bili_model_35b,
-                          },
-                          simpleActionMap: const <String, String>{
-                            BiliIndexProvider.defaultModel: '9B',
-                            BiliIndexProvider.largeModel: '35B-A3B',
-                          },
-                          initVal: currentModel,
-                          onValueChanged: (value) {
-                            setState(() => _testResult = null);
-                            unawaited(
-                              widget.host.updateSettings(
-                                (old) => old.copyWith(biliModel: value),
-                              ),
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                    _buildTestTranslateSection(
-                      context,
-                      from: 'ja',
-                      to: widget.to,
-                      testing: _testing,
-                      result: _testResult,
-                      onRun: _runTest,
+                        )
+                      : Text(l10n.img_tr_bili_footer),
+                  children: <Widget>[
+                    SelectorCupertinoListTile<String>(
+                      key: const ValueKey<String>('img-tr-bili-model-selector'),
+                      title: l10n.img_tr_bili_model,
+                      actionMap: <String, String>{
+                        BiliIndexProvider.defaultModel:
+                            l10n.img_tr_bili_model_9b,
+                        BiliIndexProvider.largeModel:
+                            l10n.img_tr_bili_model_35b,
+                      },
+                      simpleActionMap: const <String, String>{
+                        BiliIndexProvider.defaultModel: '9B',
+                        BiliIndexProvider.largeModel: '35B-A3B',
+                      },
+                      initVal: _selectedModel,
+                      onValueChanged: (value) =>
+                          unawaited(_onModelChanged(value)),
                     ),
                   ],
                 ),
-              ),
-            ],
-          );
-        },
+                _buildTestTranslateSection(
+                  context,
+                  from: 'ja',
+                  to: widget.to,
+                  testing: _testing,
+                  result: _testResult,
+                  onRun: _runTest,
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

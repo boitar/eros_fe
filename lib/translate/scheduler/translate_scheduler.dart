@@ -458,12 +458,11 @@ class TranslateScheduler {
       }
     }
 
-    bool checkShouldDispatch() {
-      if (dispatched) {
-        return true;
-      }
-      return shouldDispatch?.call() ?? true;
-    }
+    // Always re-evaluate outbound dispatch permission before every new HTTP /
+    // native call (including per-bubble fallbacks after an initial malformed
+    // batch response). Already-dispatched in-flight requests are unaffected;
+    // `notifyDispatched` stays one-shot for spread handoff coordination.
+    bool checkShouldDispatch() => shouldDispatch?.call() ?? true;
 
     final resultKey = provider.resultKeyFor(targetLang);
     final visibleBubbles = visibleBubblesFor(layer, freeTextPolicy);

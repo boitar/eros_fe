@@ -413,6 +413,7 @@ class ImageTranslateService implements ImageTranslateHost {
           httpClient: httpClient,
         );
         return provider.testConnection(
+          sample: BiliIndexProvider.defaultTestSample,
           to: targetLang,
           requestTimeoutSeconds: requestTimeoutSeconds,
         );

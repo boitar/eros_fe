@@ -248,26 +248,35 @@ class OpenAiCompatibleProvider implements TranslateProvider {
         throw const TranslateCancelled();
       }
       req.onRequestDispatched?.call();
-      final response = await _http.postUri<Object?>(
-        url,
-        data: <String, Object?>{
-          'model': config.model ?? 'gpt-4o-mini',
-          'temperature': 0.2,
-          'messages': [
-            {'role': 'system', 'content': systemPrompt},
-            {'role': 'user', 'content': jsonEncode(payloadMap)},
-          ],
-        },
-        options: dio.Options(
-          receiveTimeout: timeouts.receiveTimeout,
-          sendTimeout: timeouts.sendTimeout,
-          headers: <String, String>{
-            if (hasApiKey) 'Authorization': 'Bearer $apiKey',
-            'Content-Type': 'application/json',
-          },
-        ),
-        cancelToken: dioCancel,
-      );
+      final requestOptions =
+          dio.Options(
+            method: 'POST',
+            receiveTimeout: timeouts.receiveTimeout,
+            sendTimeout: timeouts.sendTimeout,
+            headers: <String, String>{
+              if (hasApiKey) 'Authorization': 'Bearer $apiKey',
+              'Content-Type': 'application/json',
+            },
+          ).compose(
+            _http.options,
+            url.toString(),
+            data: <String, Object?>{
+              'model': config.model ?? 'gpt-4o-mini',
+              'temperature': 0.2,
+              'messages': [
+                {'role': 'system', 'content': systemPrompt},
+                {'role': 'user', 'content': jsonEncode(payloadMap)},
+              ],
+            },
+            cancelToken: dioCancel,
+            sourceStackTrace: StackTrace.current,
+          );
+      if (!hasApiKey) {
+        requestOptions.headers.removeWhere(
+          (key, _) => key.toLowerCase() == 'authorization',
+        );
+      }
+      final response = await _http.fetch<Object?>(requestOptions);
 
       if (cancel?.isCancelled == true) {
         throw const TranslateCancelled();

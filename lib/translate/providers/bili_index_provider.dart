@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart' as dio;
@@ -46,6 +47,7 @@ class BiliIndexProvider implements TranslateProvider {
   ];
   static const String userAgent = 'Index-Translate-Client/1.0';
   static const String defaultPromptVersion = 'inst-line-v1';
+  static const String defaultTestSample = '今日はいい天気ですね';
 
   static final RegExp _thinkBlockPattern = RegExp(
     r'<think\b[^>]*>[\s\S]*?</think>',
@@ -61,9 +63,6 @@ class BiliIndexProvider implements TranslateProvider {
   );
   static final RegExp _numberedLinePattern = RegExp(
     r'^\s*(?:\[(\d+)\]|【(\d+)】)\s*(.*)$',
-  );
-  static final RegExp _singleZeroPrefixPattern = RegExp(
-    r'^\s*(?:\[0\]|【0】)\s*',
   );
   static final RegExp _newlineCollapsePattern = RegExp(r'\s*[\r\n]+\s*');
 
@@ -89,6 +88,20 @@ class BiliIndexProvider implements TranslateProvider {
   final TranslateSourceConfig config;
 
   final dio.Dio _http;
+
+  /// Returns a provider configured for [model], reusing the same underlying
+  /// HTTP client without transferring ownership.
+  BiliIndexProvider withModel(String model) {
+    final normalized = normalizeModel(model);
+    if (config.model == normalized) {
+      return this;
+    }
+    return BiliIndexProvider(
+      model: normalized,
+      endpoint: config.endpoint,
+      httpClient: _http,
+    );
+  }
 
   /// Normalizes a model name against [supportedModels], falling back to
   /// [defaultModel].
@@ -228,7 +241,7 @@ class BiliIndexProvider implements TranslateProvider {
 
   /// Runs a lightweight single-sentence connectivity probe for settings UI.
   Future<SourceTestResult> testConnection({
-    String sample = 'こんにちは',
+    String sample = defaultTestSample,
     String from = 'ja',
     String to = 'zh-Hans',
     int requestTimeoutSeconds =
@@ -353,29 +366,47 @@ class BiliIndexProvider implements TranslateProvider {
       }
       req.onRequestDispatched?.call();
 
-      final response = await _http.postUri<Object?>(
-        url,
-        data: <String, Object?>{
-          'model': config.model ?? defaultModel,
-          'temperature': 0,
-          'max_tokens': 2048,
-          'chat_template_kwargs': const <String, Object?>{
-            'enable_thinking': false,
-          },
-          'messages': <Map<String, String>>[
-            <String, String>{'role': 'user', 'content': prompt},
-          ],
-        },
-        options: dio.Options(
-          receiveTimeout: timeouts.receiveTimeout,
-          sendTimeout: timeouts.sendTimeout,
-          headers: const <String, String>{
-            'User-Agent': userAgent,
-            'Content-Type': 'application/json',
-          },
-        ),
-        cancelToken: dioCancel,
+      if (dioCancel.isCancelled) {
+        throw const TranslateCancelled();
+      }
+
+      // Compose an isolated RequestOptions copy (matching DioMixin.postUri)
+      // and strip any inherited Authorization header (case-insensitively)
+      // without mutating shared `_http.options.headers`.
+      final requestOptions =
+          dio.Options(
+            method: 'POST',
+            receiveTimeout: timeouts.receiveTimeout,
+            sendTimeout: timeouts.sendTimeout,
+            responseType: dio.ResponseType.plain,
+            headers: const <String, String>{
+              'User-Agent': userAgent,
+              'Content-Type': 'application/json',
+            },
+          ).compose(
+            _http.options,
+            url.toString(),
+            data: <String, Object?>{
+              'model': config.model ?? defaultModel,
+              'temperature': 0,
+              'max_tokens': 2048,
+              'chat_template_kwargs': const <String, Object?>{
+                'enable_thinking': false,
+              },
+              'messages': <Map<String, String>>[
+                <String, String>{'role': 'user', 'content': prompt},
+              ],
+            },
+            cancelToken: dioCancel,
+            sourceStackTrace: StackTrace.current,
+          );
+      requestOptions.headers.removeWhere(
+        (key, _) => key.toLowerCase() == 'authorization',
       );
+
+      // Use `fetch<dynamic>` so dio 5.9.0 preserves `ResponseType.plain`
+      // (non-dynamic/non-String type args overwrite `responseType` to `json`).
+      final response = await _http.fetch<dynamic>(requestOptions);
 
       if (cancel?.isCancelled == true) {
         throw const TranslateCancelled();
@@ -543,12 +574,11 @@ class BiliIndexProvider implements TranslateProvider {
     return List<String>.generate(segments.length, (i) => byIndex[i]!);
   }
 
-  /// Cleans a single-bubble translation response, stripping any thinking tags,
-  /// Markdown fences, or stray `[0]` / `【0】` prefix.
-  static String cleanSingleTranslation(String raw) {
-    final cleaned = stripThinkingAndFences(raw);
-    return cleaned.replaceFirst(_singleZeroPrefixPattern, '').trim();
-  }
+  /// Cleans a single-bubble translation response, stripping any thinking tags
+  /// and outer Markdown fences while preserving literal leading text such as
+  /// `[0]` or `【0】`.
+  static String cleanSingleTranslation(String raw) =>
+      stripThinkingAndFences(raw);
 
   /// Resolves per-request `dio.Options` timeouts from [requestTimeoutSeconds].
   /// In dio 5.9.0, `Duration.zero` disables receive/send timeouts while
@@ -579,12 +609,22 @@ class BiliIndexProvider implements TranslateProvider {
   }
 
   static String _extractContent(Object? data) {
-    if (data is! Map<Object?, Object?>) {
+    Object? decoded = data;
+    if (decoded is String) {
+      try {
+        decoded = jsonDecode(decoded);
+      } on FormatException catch (e) {
+        throw _BatchContentFormatException(
+          'Malformed JSON in Bilibili Index response: ${e.message}',
+        );
+      }
+    }
+    if (decoded is! Map<Object?, Object?>) {
       throw const _BatchContentFormatException(
         'Unexpected Bilibili Index response body',
       );
     }
-    final choices = data['choices'];
+    final choices = decoded['choices'];
     if (choices is! List<Object?> || choices.isEmpty) {
       throw const _BatchContentFormatException(
         'Empty choices in Bilibili Index response',

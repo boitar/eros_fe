@@ -4673,6 +4673,169 @@ void main() {
         reason: 'primary cached page priority must strictly outrank secondary uncached page',
       );
     });
+
+    test('R1-#3 jump:true and onForeground(false) cancel waiting secondary prefetch before OCR or network dispatch', () async {
+      for (final trigger in ['jump', 'background']) {
+        final tempDir = await Directory.systemTemp.createTemp('r1_pf_cancel_');
+        addTearDown(() => tempDir.delete(recursive: true));
+        final png = _samplePagePng();
+        final repo = InMemoryLayerRepository();
+        final patchStore = PatchStore('${tempDir.path}/patches');
+
+        final ser4ResolveBlocked = Completer<void>();
+        final releaseSer4Resolve = Completer<void>();
+        final ser5Resolved = Completer<void>();
+        final ser5OcrOrNetworkCalled = <String>[];
+        var detectCountOnSer5 = 0;
+
+        final settings = ValueNotifier(
+          const ImageTranslateSettings(
+            longPressDiscovered: true,
+            prefetch: PrefetchPolicy.p1,
+            sourceOrder: ['google', 'system'],
+          ),
+        );
+        final modelState = ValueNotifier(
+          const ModelDownloadState(ModelPhase.ready),
+        );
+        final img5 = img.Image(width: 340, height: 320);
+        img.fill(img5, color: img.ColorRgba8(250, 250, 250, 255));
+        final png5 = Uint8List.fromList(img.encodePng(img5));
+
+        final scheduler = TranslateScheduler(
+          lanes: TranslateLanePool(),
+          repository: repo,
+          patchStore: patchStore,
+          detector: _RecordingDetector(
+            onDetect: (input) async {
+              if (input.width == 340) {
+                detectCountOnSer5++;
+              }
+              return const [
+                DetectedBox(
+                  Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+                  DetectedClass.bubble,
+                  0.92,
+                ),
+                DetectedBox(
+                  Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+                  DetectedClass.textBubble,
+                  0.95,
+                ),
+              ];
+            },
+          ),
+          ocr: _DynamicOcr((crop) {
+            if (crop.width > 110) {
+              ser5OcrOrNetworkCalled.add('ocr:5');
+              return 'PF5';
+            }
+            return 'OTHER';
+          }),
+          layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+        );
+
+        final controller = ReaderTranslateControllerImpl(
+          session: ReaderTranslateSession(
+            gid: 'r1-pf-$trigger',
+            galleryLanguage: 'japanese',
+            images: _CustomSourceImageSource(
+              fileCount: 9,
+              groupFn: (ser) {
+                if (ser == 1) {
+                  return const [1];
+                }
+                if (ser <= 3) {
+                  return const [2, 3];
+                }
+                if (ser <= 5) {
+                  return const [4, 5];
+                }
+                if (ser <= 7) {
+                  return const [6, 7];
+                }
+                return const [8, 9];
+              },
+              resolveFn: (ser, {cancel}) async {
+                if (ser == 4) {
+                  if (!ser4ResolveBlocked.isCompleted) {
+                    ser4ResolveBlocked.complete();
+                  }
+                  await releaseSer4Resolve.future;
+                } else if (ser == 5 && !ser5Resolved.isCompleted) {
+                  ser5Resolved.complete();
+                }
+                return TranslateImageRef(
+                  ser: ser,
+                  imageKey: 'eh:pfc$ser',
+                  loadBytes: () async => ser == 5 ? png5 : png,
+                );
+              },
+            ),
+          ),
+          settingsListenable: settings,
+          updateSettings: (fn) async => settings.value = fn(settings.value),
+          modelStateListenable: modelState,
+          registry: ProviderRegistry(
+            nativeBridge: _StubNativeBridge(),
+            secretStore: InMemorySecretStore(),
+            googleProvider: GoogleProvider(
+              translateFn: (text, {required from, required to}) async {
+                if (text.contains('PF5')) {
+                  ser5OcrOrNetworkCalled.add('net:5');
+                }
+                return 'G:$text';
+              },
+            ),
+            isWindowsOverride: false,
+          ),
+          repository: repo,
+          patchStore: patchStore,
+          scheduler: scheduler,
+          deviceCondition: _StubProbe(),
+          shouldShowButton: true,
+          modelExpectedBytes: 0,
+          requireModelsReadyOnDevice: false,
+        );
+        addTearDown(() async {
+          await controller.dispose();
+          settings.dispose();
+          modelState.dispose();
+        });
+
+        // Visible spread [2, 3] triggers prefetch for [4, 5]; ser 5 resolves
+        // immediately and parks on waitForPreviousDispatch(ser 4).
+        controller.onVisibleGroupChanged(const [2, 3], jump: false);
+        await controller.setEnabled(true, sourceId: 'google');
+        await ser4ResolveBlocked.future.timeout(const Duration(seconds: 3));
+        await ser5Resolved.future.timeout(const Duration(seconds: 3));
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+
+        if (trigger == 'jump') {
+          controller.onVisibleGroupChanged(const [8, 9], jump: true);
+        } else {
+          controller.onForeground(false);
+        }
+
+        // Release ser 4 so its handoff completes; ser 5 must already be
+        // cancelled and perform 0 detection, 0 OCR, and 0 network calls.
+        releaseSer4Resolve.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+
+        expect(
+          detectCountOnSer5,
+          0,
+          reason:
+              'trigger=$trigger must cancel waiting prefetch ser 5 before detect',
+        );
+        expect(
+          ser5OcrOrNetworkCalled,
+          isEmpty,
+          reason:
+              'trigger=$trigger must cancel waiting prefetch ser 5 before OCR/network',
+        );
+      }
+    });
   });
 }
 

@@ -54,15 +54,18 @@ class ProviderRegistry {
   bool isBuiltinId(String id) => builtinIds.contains(id);
 
   BiliIndexProvider _resolveBiliProvider(ImageTranslateSettings settings) {
+    final model = ImageTranslateSettings.normalizeBiliModel(settings.biliModel);
+    if (_biliProvider != null && _cachedBiliModel == model) {
+      return _biliProvider!;
+    }
     final injected = _injectedBiliProvider;
     if (injected != null) {
-      return injected;
-    }
-    final model = ImageTranslateSettings.normalizeBiliModel(settings.biliModel);
-    if (_biliProvider == null || _cachedBiliModel != model) {
-      _biliProvider = BiliIndexProvider(model: model, httpClient: httpClient);
+      _biliProvider = injected.withModel(model);
       _cachedBiliModel = model;
+      return _biliProvider!;
     }
+    _biliProvider = BiliIndexProvider(model: model, httpClient: httpClient);
+    _cachedBiliModel = model;
     return _biliProvider!;
   }
 

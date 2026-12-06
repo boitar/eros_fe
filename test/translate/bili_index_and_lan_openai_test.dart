@@ -408,7 +408,7 @@ void main() {
         }
         if (call == 2) {
           return _jsonResponse(
-            '{"choices":[{"message":{"content":"<think>hmm</think>【0】 第一句"}}]}',
+            '{"choices":[{"message":{"content":"<think>hmm</think>第一句"}}]}',
           );
         }
         return _jsonResponse('{"choices":[{"message":{"content":"第二句"}}]}');
@@ -1143,4 +1143,594 @@ void main() {
       },
     );
   });
+
+  group('Review R1 fixes (#1, #2, #4, #5, #6, #7, #8)', () {
+    test('#1 strips inherited Authorization (case-insensitively) from shared Dio without mutating BaseOptions.headers', () async {
+      for (final headerCase in [
+        ('Authorization', 'Bearer shared-upper'),
+        ('authorization', 'Bearer shared-lower'),
+      ]) {
+        final (authKey, authVal) = headerCase;
+        final sharedAdapter = _MockDioAdapter((options, _) async {
+          if (options.uri.host == 'index-translate.bilibili.com') {
+            return _jsonResponse('{"choices":[{"message":{"content":"译文"}}]}');
+          }
+          return _jsonResponse(
+            '{"choices":[{"message":{"content":"{\\"b0\\":\\"本地译文\\"}"}}]}',
+          );
+        });
+        final sharedDio = dio.Dio(
+          dio.BaseOptions(
+            headers: <String, Object?>{
+              authKey: authVal,
+              'X-Custom-Header': 'keep-me',
+            },
+          ),
+        )..httpClientAdapter = sharedAdapter;
+
+        final bili = BiliIndexProvider(httpClient: sharedDio);
+        final biliChunks = await bili
+            .translatePage(
+              const TranslatePageRequest(
+                gid: 'g',
+                ser: 1,
+                from: 'ja',
+                to: 'zh-Hans',
+                segments: [SourceSegment('b0', 'こんにちは', BubbleKind.dialogue)],
+              ),
+            )
+            .toList();
+        expect(biliChunks.single.text, '译文');
+
+        final localOpenAi = OpenAiCompatibleProvider(
+          config: TranslateSourceConfig(
+            id: 'custom:local',
+            kind: TranslateSourceKind.openAiCompatible,
+            displayName: 'Local Ollama',
+            builtin: false,
+            cost: TranslateCostTier.paid,
+            endpoint: Uri.parse('http://127.0.0.1:11434/v1'),
+            model: 'llama3',
+          ),
+          secretStore: InMemorySecretStore(),
+          httpClient: sharedDio,
+        );
+        final openAiChunks = await localOpenAi
+            .translatePage(
+              const TranslatePageRequest(
+                gid: 'g',
+                ser: 1,
+                from: 'ja',
+                to: 'zh-Hans',
+                segments: [SourceSegment('b0', 'こんにちは', BubbleKind.dialogue)],
+              ),
+            )
+            .toList();
+        expect(openAiChunks.single.text, '本地译文');
+
+        expect(sharedAdapter.recordedRequests, hasLength(2));
+        for (final req in sharedAdapter.recordedRequests) {
+          final hasAuth = req.headers.keys.any(
+            (k) => k.toLowerCase() == 'authorization',
+          );
+          expect(
+            hasAuth,
+            isFalse,
+            reason: 'req ${req.uri} leaked $authKey header',
+          );
+          expect(req.headers['X-Custom-Header'], 'keep-me');
+        }
+        // Shared Dio BaseOptions.headers remain untouched.
+        expect(sharedDio.options.headers[authKey], authVal);
+      }
+    });
+
+    test('#2 setEnabled(false) during malformed Bili batch or mid per-bubble fallback blocks subsequent fallback HTTP calls', () async {
+      // Case A: disable while batch request is in flight -> malformed batch
+      // response arrives -> 0 fallback bubble requests are dispatched.
+      for (final stopPoint in ['afterBatch', 'afterFirstFallbackBubble']) {
+        final tempDir = await Directory.systemTemp.createTemp('r1_fix2_');
+        addTearDown(() => tempDir.delete(recursive: true));
+
+        final firstGate = Completer<void>();
+        final releaseFirst = Completer<void>();
+        final secondGate = Completer<void>();
+        final releaseSecond = Completer<void>();
+        var httpCalls = 0;
+
+        final adapter = _MockDioAdapter((options, _) async {
+          final callNo = ++httpCalls;
+          if (callNo == 1) {
+            if (!firstGate.isCompleted) {
+              firstGate.complete();
+            }
+            await releaseFirst.future;
+            // Return malformed batch response (missing [1]) to trigger fallback.
+            return _jsonResponse(
+              '{"choices":[{"message":{"content":"[0] 只有一句"}}]}',
+            );
+          }
+          if (callNo == 2) {
+            if (!secondGate.isCompleted) {
+              secondGate.complete();
+            }
+            await releaseSecond.future;
+            return _jsonResponse('{"choices":[{"message":{"content":"第一句"}}]}');
+          }
+          return _jsonResponse('{"choices":[{"message":{"content":"第二句"}}]}');
+        });
+        final http = dio.Dio()..httpClientAdapter = adapter;
+        final settings = ValueNotifier(
+          const ImageTranslateSettings(
+            sourceOrder: ['bili', 'google'],
+            prefetch: PrefetchPolicy.p1,
+          ),
+        );
+        final modelState = ValueNotifier(
+          const ModelDownloadState(ModelPhase.ready),
+        );
+        final repo = InMemoryLayerRepository();
+        final patchStore = PatchStore('${tempDir.path}/patches');
+        final scheduler = TranslateScheduler(
+          lanes: TranslateLanePool(),
+          repository: repo,
+          patchStore: patchStore,
+          detector: _TwoBubbleDetector(),
+          ocr: _FixedOcr(),
+          layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+        );
+        final controller = ReaderTranslateControllerImpl(
+          session: ReaderTranslateSession(
+            gid: 'g-fix2-$stopPoint',
+            galleryLanguage: 'ja',
+            images: _TinyImageSource(_makeTinyPng(), fileCount: 1),
+          ),
+          settingsListenable: settings,
+          updateSettings: (fn) async => settings.value = fn(settings.value),
+          modelStateListenable: modelState,
+          registry: ProviderRegistry(
+            nativeBridge: _StubBridge(),
+            secretStore: InMemorySecretStore(),
+            httpClient: http,
+            isWindowsOverride: false,
+          ),
+          repository: repo,
+          patchStore: patchStore,
+          scheduler: scheduler,
+          deviceCondition: _StubProbe(),
+          shouldShowButton: true,
+          modelExpectedBytes: 1,
+          requireModelsReadyOnDevice: false,
+        );
+        addTearDown(() async {
+          await controller.dispose();
+          settings.dispose();
+          modelState.dispose();
+        });
+
+        await controller.setEnabled(true, sourceId: 'bili');
+        await firstGate.future.timeout(const Duration(seconds: 3));
+
+        if (stopPoint == 'afterBatch') {
+          await controller.setEnabled(false);
+          releaseFirst.complete();
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          expect(
+            httpCalls,
+            1,
+            reason: 'No per-bubble fallback HTTP call may fire after setEnabled(false)',
+          );
+        } else {
+          releaseFirst.complete();
+          await secondGate.future.timeout(const Duration(seconds: 3));
+          await controller.setEnabled(false);
+          releaseSecond.complete();
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          expect(
+            httpCalls,
+            2,
+            reason: 'Second fallback bubble must not dispatch after setEnabled(false)',
+          );
+        }
+      }
+    });
+
+    test('#4 cleanSingleTranslation and single-bubble translatePage preserve literal [0] / 【0】 prefixes', () async {
+      expect(BiliIndexProvider.cleanSingleTranslation('[0]号房间'), '[0]号房间');
+      expect(BiliIndexProvider.cleanSingleTranslation('[0]'), '[0]');
+      expect(
+        BiliIndexProvider.cleanSingleTranslation('正文里的 [0] 不变'),
+        '正文里的 [0] 不变',
+      );
+      expect(
+        BiliIndexProvider.cleanSingleTranslation(
+          '<think>r</think>```text\n【0】号室\n```',
+        ),
+        '【0】号室',
+      );
+
+      final outputs = <String>['[0]号房间', '[0]', '正文里的 [0] 不变'];
+      var idx = 0;
+      final adapter = _MockDioAdapter((options, _) async {
+        final text = outputs[idx++];
+        return _jsonResponse('{"choices":[{"message":{"content":"$text"}}]}');
+      });
+      final provider = BiliIndexProvider(
+        httpClient: dio.Dio()..httpClientAdapter = adapter,
+      );
+      for (final expected in outputs) {
+        final chunks = await provider
+            .translatePage(
+              const TranslatePageRequest(
+                gid: 'g',
+                ser: 1,
+                from: 'ja',
+                to: 'zh-Hans',
+                segments: [SourceSegment('b0', '[0]号室', BubbleKind.dialogue)],
+              ),
+            )
+            .toList();
+        expect(chunks.single.text, expected);
+      }
+    });
+
+    testWidgets(
+      '#5 _BiliIndexSourcePage drops stale 9B test result on switch to 35B and waits for pending save before testing',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(430, 1200);
+        addTearDown(tester.view.reset);
+
+        final firstTestStarted = Completer<void>();
+        final releaseFirstTest = Completer<SourceTestResult>();
+        final saveStarted = Completer<void>();
+        final releaseSave = Completer<void>();
+        final secondTestStarted = Completer<void>();
+
+        final host = _AsyncBiliTestHost(
+          initialSettings: const ImageTranslateSettings(
+            sourceOrder: ['system', 'google', 'bili'],
+            biliModel: BiliIndexProvider.defaultModel,
+          ),
+          onUpdateSettings: (fn) async {
+            if (!saveStarted.isCompleted) {
+              saveStarted.complete();
+            }
+            await releaseSave.future;
+          },
+          onTestSource: (draft) async {
+            if (draft.model == BiliIndexProvider.defaultModel) {
+              if (!firstTestStarted.isCompleted) {
+                firstTestStarted.complete();
+              }
+              return releaseFirstTest.future;
+            }
+            if (!secondTestStarted.isCompleted) {
+              secondTestStarted.complete();
+            }
+            return const SourceTestResult(
+              ok: true,
+              sample: BiliIndexProvider.defaultTestSample,
+              translated: '35B新译文',
+              latency: Duration(milliseconds: 120),
+            );
+          },
+        );
+        addTearDown(host.dispose);
+
+        await tester.pumpWidget(
+          _wrapApp(ImageTranslateSettingPage(hostOverride: host)),
+        );
+        await tester.pumpAndSettle();
+
+        final biliRow = find.byKey(
+          const ValueKey<String>('img-tr-source-bili'),
+        );
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey<String>('img-tr-edit-sources-btn')),
+          200,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(biliRow);
+        await tester.pumpAndSettle();
+
+        // 1. Start 9B test (blocks in flight).
+        await tester.tap(
+          find.byKey(const ValueKey<String>('img-tr-run-test-translate-btn')),
+        );
+        await tester.pump();
+        await firstTestStarted.future.timeout(const Duration(seconds: 3));
+
+        // 2. Switch model to 35B-A3B while 9B test is still running (spinner
+        //    is animating, so pump explicit frames instead of pumpAndSettle)
+        //    and updateSettings save is gated.
+        await tester.tap(
+          find.byKey(const ValueKey<String>('img-tr-bili-model-selector')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(find.text('Index-Translate-35B-A3B（更大 · 偶发波动）'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(saveStarted.isCompleted, isTrue);
+
+        // 3. Complete the stale 9B test now -> must NOT overwrite UI!
+        releaseFirstTest.complete(
+          const SourceTestResult(
+            ok: true,
+            sample: BiliIndexProvider.defaultTestSample,
+            translated: '旧9B过期结果',
+            latency: Duration(milliseconds: 80),
+          ),
+        );
+        await tester.pump();
+        expect(find.textContaining('旧9B过期结果'), findsNothing);
+
+        // 4. Tap test BEFORE save finishes -> must wait for save, then call
+        //    testSource with 35B-A3B!
+        await tester.tap(
+          find.byKey(const ValueKey<String>('img-tr-run-test-translate-btn')),
+        );
+        await tester.pump();
+        expect(secondTestStarted.isCompleted, isFalse);
+
+        releaseSave.complete();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(secondTestStarted.isCompleted, isTrue);
+        await tester.pumpAndSettle();
+
+        expect(host.settings.value.biliModel, BiliIndexProvider.largeModel);
+        expect(host.testedDrafts.last.model, BiliIndexProvider.largeModel);
+        expect(find.textContaining('35B新译文'), findsOneWidget);
+        expect(find.textContaining('旧9B过期结果'), findsNothing);
+      },
+    );
+
+    test('#6 ProviderRegistry respects settings.biliModel even with injected biliProvider', () async {
+      final adapter = _MockDioAdapter((options, _) async {
+        final body = options.data! as Map<String, Object?>;
+        return _jsonResponse(
+          '{"choices":[{"message":{"content":"from:${body['model']}"}}]}',
+        );
+      });
+      final injectedClient = dio.Dio()..httpClientAdapter = adapter;
+      final injectedBili = BiliIndexProvider(
+        model: BiliIndexProvider.defaultModel,
+        httpClient: injectedClient,
+      );
+      final registry = ProviderRegistry(
+        nativeBridge: _StubBridge(),
+        secretStore: InMemorySecretStore(),
+        biliProvider: injectedBili,
+        isWindowsOverride: false,
+      );
+
+      const settings9b = ImageTranslateSettings(
+        biliModel: BiliIndexProvider.defaultModel,
+      );
+      const settings35b = ImageTranslateSettings(
+        biliModel: BiliIndexProvider.largeModel,
+      );
+
+      final p9 = registry.findById('bili', settings9b)!;
+      final p35 = registry.findById('bili', settings35b)!;
+      expect(p9.config.model, BiliIndexProvider.defaultModel);
+      expect(p35.config.model, BiliIndexProvider.largeModel);
+      expect(p9.resultKeyFor('zh-Hans'), isNot(p35.resultKeyFor('zh-Hans')));
+
+      final chunks = await p35
+          .translatePage(
+            const TranslatePageRequest(
+              gid: 'g',
+              ser: 1,
+              from: 'ja',
+              to: 'zh-Hans',
+              segments: [SourceSegment('b0', 'テスト', BubbleKind.dialogue)],
+            ),
+          )
+          .toList();
+      expect(chunks.single.text, 'from:Index-Translate-35B-A3B');
+    });
+
+    test('#7 HTTP 200 malformed JSON triggers batch per-bubble fallback while 429/504 fail without fallback', () async {
+      var call = 0;
+      final adapter = _MockDioAdapter((options, _) async {
+        call++;
+        if (call == 1) {
+          // HTTP 200 with truncated/corrupted JSON body.
+          return _jsonResponse('{"choices":[{"message":{"content":"trunc');
+        }
+        if (call == 2) {
+          return _jsonResponse('{"choices":[{"message":{"content":"回退第一句"}}]}');
+        }
+        return _jsonResponse('{"choices":[{"message":{"content":"回退第二句"}}]}');
+      });
+      final provider = BiliIndexProvider(
+        httpClient: dio.Dio()..httpClientAdapter = adapter,
+      );
+
+      final chunks = await provider
+          .translatePage(
+            const TranslatePageRequest(
+              gid: 'g',
+              ser: 1,
+              from: 'ja',
+              to: 'zh-Hans',
+              segments: [
+                SourceSegment('b0', '一', BubbleKind.dialogue),
+                SourceSegment('b1', '二', BubbleKind.dialogue),
+              ],
+            ),
+          )
+          .toList();
+      expect(call, 3);
+      expect(chunks.map((c) => c.text).toList(), ['回退第一句', '回退第二句']);
+
+      // Confirm 429 and 504 with plain ResponseType still do NOT fall back.
+      for (final status in [429, 504]) {
+        var errCalls = 0;
+        final errAdapter = _MockDioAdapter((options, _) async {
+          errCalls++;
+          return _jsonResponse('not json error page', statusCode: status);
+        });
+        final errProvider = BiliIndexProvider(
+          httpClient: dio.Dio()..httpClientAdapter = errAdapter,
+        );
+        await expectLater(
+          errProvider
+              .translatePage(
+                const TranslatePageRequest(
+                  gid: 'g',
+                  ser: 1,
+                  from: 'ja',
+                  to: 'zh-Hans',
+                  segments: [
+                    SourceSegment('b0', '一', BubbleKind.dialogue),
+                    SourceSegment('b1', '二', BubbleKind.dialogue),
+                  ],
+                ),
+              )
+              .toList(),
+          throwsA(
+            status == 429 ? isA<RateLimited>() : isA<SourceUnavailable>(),
+          ),
+        );
+        expect(errCalls, 1);
+      }
+    });
+
+    test('#8 Bili testConnection & ImageTranslateService.testSource send the exact displayed sample text', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r1_fix8_');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final adapter = _MockDioAdapter((options, _) async {
+        return _jsonResponse('{"choices":[{"message":{"content":"今天天气真好"}}]}');
+      });
+      final http = dio.Dio()..httpClientAdapter = adapter;
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+      final svc = ImageTranslateService(
+        settingsStore: InMemorySettingsStore(),
+        secretStore: InMemorySecretStore(),
+        repository: repo,
+        patchStore: patchStore,
+        modelAssets: ModelAssetsManager(
+          modelsDir: '${tempDir.path}/models',
+          specs: const [],
+          allowUnverifiedForTest: true,
+        ),
+        nativeBridge: _StubBridge(),
+        deviceCondition: _StubProbe(),
+        registry: ProviderRegistry(
+          nativeBridge: _StubBridge(),
+          secretStore: InMemorySecretStore(),
+          httpClient: http,
+          isWindowsOverride: false,
+        ),
+        scheduler: TranslateScheduler(
+          lanes: TranslateLanePool(),
+          repository: repo,
+          patchStore: patchStore,
+          detector: _FixedDetector(),
+          ocr: _FixedOcr(),
+          layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+        ),
+        httpClient: http,
+      );
+
+      final res = await svc.testSource(
+        TranslateSourceDraft(
+          kind: TranslateSourceKind.biliIndex,
+          displayName: 'Bilibili Index',
+          endpoint: Uri.parse(BiliIndexProvider.defaultBaseUrl),
+          model: BiliIndexProvider.defaultModel,
+        ),
+      );
+      expect(res.ok, isTrue);
+      expect(res.sample, '今日はいい天気ですね');
+      final sentBody =
+          adapter.recordedRequests.single.data! as Map<String, Object?>;
+      final sentPrompt =
+          ((sentBody['messages']! as List<Object?>).single!
+                  as Map<Object?, Object?>)['content']!
+              as String;
+      expect(sentPrompt, contains('今日はいい天気ですね'));
+    });
+  });
+}
+
+class _TwoBubbleDetector implements BubbleDetector {
+  @override
+  String get id => 'two-bubble-det';
+
+  @override
+  int get inputSize => 640;
+
+  @override
+  bool get loaded => true;
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  Future<void> unload() async {}
+
+  @override
+  Future<DetectionResult> detect(DetectorInput input) async =>
+      const DetectionResult(<DetectedBox>[
+        DetectedBox(
+          Rect.fromLTRB(0.10, 0.10, 0.45, 0.45),
+          DetectedClass.bubble,
+          0.95,
+        ),
+        DetectedBox(
+          Rect.fromLTRB(0.15, 0.15, 0.40, 0.40),
+          DetectedClass.textBubble,
+          0.95,
+        ),
+        DetectedBox(
+          Rect.fromLTRB(0.55, 0.10, 0.90, 0.45),
+          DetectedClass.bubble,
+          0.95,
+        ),
+        DetectedBox(
+          Rect.fromLTRB(0.60, 0.15, 0.85, 0.40),
+          DetectedClass.textBubble,
+          0.95,
+        ),
+      ], Duration(milliseconds: 5));
+}
+
+class _AsyncBiliTestHost extends _HostWithBili {
+  _AsyncBiliTestHost({
+    required super.initialSettings,
+    required this.onUpdateSettings,
+    required this.onTestSource,
+  });
+
+  final Future<void> Function(
+    ImageTranslateSettings Function(ImageTranslateSettings) update,
+  )
+  onUpdateSettings;
+  final Future<SourceTestResult> Function(TranslateSourceDraft draft)
+  onTestSource;
+
+  @override
+  Future<void> updateSettings(
+    ImageTranslateSettings Function(ImageTranslateSettings) update,
+  ) async {
+    await onUpdateSettings(update);
+    await super.updateSettings(update);
+  }
+
+  @override
+  Future<SourceTestResult> testSource(
+    TranslateSourceDraft draft, {
+    String? apiKey,
+    String? existingSourceId,
+  }) async {
+    testedDrafts.add(draft);
+    return onTestSource(draft);
+  }
 }

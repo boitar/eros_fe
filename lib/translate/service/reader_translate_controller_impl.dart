@@ -99,6 +99,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       Future<void> future,
       bool isPrefetch,
       bool requireEnabled,
+      int prefetchGeneration,
       SimpleCancelToken cancel,
       SimpleCancelToken preDispatchCancel,
       Completer<void> handoff,
@@ -119,6 +120,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   int _generation = 0;
   int _sourceGeneration = 0;
   int _enableGeneration = 0;
+  int _prefetchGeneration = 0;
   int _nextJobId = 0;
   late String _lastTargetLang;
   late String _lastBiliModel;
@@ -304,6 +306,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final enabledChanged = on != old.enabled;
     if (sourceChanged) {
       _sourceGeneration++;
+      _prefetchGeneration++;
       _cancelStaleGenerationFlights(
         prefetchOnly: true,
         currentSourceGeneration: _sourceGeneration,
@@ -334,6 +337,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       // dispatched network requests to finish caching without triggering
       // OpenAiCompatibleProvider's dioCancel.
       _enableGeneration++;
+      _prefetchGeneration++;
       _cancelPreDispatchVisibleFlights();
       _cancelStaleGenerationFlights(
         prefetchOnly: true,
@@ -417,6 +421,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     // generations, and any stale same-(sourceId, targetLang) flights so a late
     // A1 from an earlier generation can never overwrite A2 on A -> B -> A.
     _sourceGeneration++;
+    _prefetchGeneration++;
     _cancelStaleGenerationFlights(
       prefetchOnly: true,
       currentSourceGeneration: _sourceGeneration,
@@ -506,6 +511,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     if (sourceChanged) {
       _hasExplicitGallerySource = true;
       _sourceGeneration++;
+      _prefetchGeneration++;
       _cancelStaleGenerationFlights(
         prefetchOnly: true,
         currentSourceGeneration: _sourceGeneration,
@@ -939,9 +945,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
     if (jump) {
       _generation++;
-      // Cancel all queued (not-started) prefetch tasks; running tasks complete
-      // and write their results into cache.
-      scheduler.lanes.cancelQueuedWhere(_isPrefetchTag);
+      // Cancel queued and waiting (pre-dispatch) prefetch tasks; already-
+      // dispatched running tasks complete and write their results into cache.
+      _cancelQueuedAndWaitingPrefetches();
     }
 
     if (_snapshot.value.enabled) {
@@ -958,7 +964,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
     _foreground = foreground;
     if (!foreground) {
-      scheduler.lanes.cancelQueuedWhere(_isPrefetchTag);
+      _cancelQueuedAndWaitingPrefetches();
     } else if (_snapshot.value.enabled) {
       _schedulePrefetch();
     }
@@ -1180,6 +1186,18 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       _snapshot.value.activeSourceId == sourceId &&
       _settings.targetLang == targetLang;
 
+  /// Invalidates queued and pre-dispatch waiting prefetch flights while
+  /// allowing already-dispatched in-flight prefetches to finish caching.
+  void _cancelQueuedAndWaitingPrefetches() {
+    _prefetchGeneration++;
+    for (final flight in _inFlightPages.values.toList()) {
+      if (flight.isPrefetch && !flight.handoff.isCompleted) {
+        flight.preDispatchCancel.cancel();
+      }
+    }
+    scheduler.lanes.cancelQueuedWhere(_isPrefetchTag);
+  }
+
   /// Cancels stale in-flight page pipelines from earlier `_sourceGeneration`
   /// values matching the optional filters, also removing queued prefetch tasks.
   void _cancelStaleGenerationFlights({
@@ -1256,11 +1274,14 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final jobTargetLang = _settings.targetLang;
     final jobSourceGeneration = _sourceGeneration;
     final jobEnableGeneration = _enableGeneration;
+    final jobPrefetchGeneration = _prefetchGeneration;
     final flightKey = (ser, jobSourceId, jobTargetLang, jobSourceGeneration);
     final existingFlight = _inFlightPages[flightKey];
     if (existingFlight != null) {
       if (!forceRetranslate &&
           !existingFlight.preDispatchCancel.isCancelled &&
+          (!existingFlight.isPrefetch ||
+              existingFlight.prefetchGeneration == _prefetchGeneration) &&
           (isPrefetch || !existingFlight.isPrefetch)) {
         return (
           future: existingFlight.future,
@@ -1297,6 +1318,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           jobId: jobId,
           jobSourceGeneration: jobSourceGeneration,
           jobEnableGeneration: jobEnableGeneration,
+          jobPrefetchGeneration: jobPrefetchGeneration,
           jobSourceId: jobSourceId,
           jobTargetLang: jobTargetLang,
           priority: priority,
@@ -1320,6 +1342,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       future: trackedFuture,
       isPrefetch: isPrefetch,
       requireEnabled: requireEnabled,
+      prefetchGeneration: jobPrefetchGeneration,
       cancel: cancel,
       preDispatchCancel: preDispatchCancel,
       handoff: handoff,
@@ -1332,6 +1355,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     required int jobId,
     required int jobSourceGeneration,
     required int jobEnableGeneration,
+    required int jobPrefetchGeneration,
     required String jobSourceId,
     required String jobTargetLang,
     required int priority,
@@ -1364,6 +1388,10 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     bool canDispatchNewWork() =>
         isStillCurrent() &&
         !cancel.isCancelled &&
+        (!isPrefetch ||
+            (_foreground &&
+                _prefetchGeneration == jobPrefetchGeneration &&
+                !preDispatchCancel.isCancelled)) &&
         (!requireEnabled ||
             (_snapshot.value.enabled &&
                 _enableGeneration == jobEnableGeneration &&
@@ -1481,7 +1509,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         await Future.any<void>([
           waitForPreviousDispatch,
           cancel.whenCancelled,
-          if (requireEnabled) preDispatchCancel.whenCancelled,
+          if (requireEnabled || isPrefetch) preDispatchCancel.whenCancelled,
         ]);
         if (!canDispatchNewWork()) {
           return;
@@ -2300,6 +2328,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       _lastBiliModel = _settings.biliModel;
       if (old.enabled) {
         _sourceGeneration++;
+        _prefetchGeneration++;
         _enableGeneration++;
         _cancelPreDispatchVisibleFlights();
         _cancelStaleGenerationFlights(
@@ -2349,6 +2378,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         _lastFontSize = _settings.fontSize;
         _lastHorizontal = _settings.horizontal;
         _sourceGeneration++;
+        _prefetchGeneration++;
         _enableGeneration++;
         _cancelPreDispatchVisibleFlights();
         _cancelStaleGenerationFlights(
@@ -2454,6 +2484,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       _lastFontSize = _settings.fontSize;
       _lastHorizontal = _settings.horizontal;
       _sourceGeneration++;
+      _prefetchGeneration++;
       _cancelStaleGenerationFlights(
         prefetchOnly: true,
         currentSourceGeneration: _sourceGeneration,
