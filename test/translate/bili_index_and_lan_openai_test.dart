@@ -37,6 +37,7 @@ class _MockDioAdapter implements dio.HttpClientAdapter {
   handler;
 
   final List<dio.RequestOptions> recordedRequests = <dio.RequestOptions>[];
+  int closeCount = 0;
 
   @override
   Future<dio.ResponseBody> fetch(
@@ -49,7 +50,9 @@ class _MockDioAdapter implements dio.HttpClientAdapter {
   }
 
   @override
-  void close({bool force = false}) {}
+  void close({bool force = false}) {
+    closeCount++;
+  }
 }
 
 class _TrackingCancelToken extends SimpleCancelToken {
@@ -1225,10 +1228,12 @@ void main() {
       }
     });
 
-    test('#2 setEnabled(false) during malformed Bili batch or mid per-bubble fallback blocks subsequent fallback HTTP calls', () async {
-      // Case A: disable while batch request is in flight -> malformed batch
-      // response arrives -> 0 fallback bubble requests are dispatched.
-      for (final stopPoint in ['afterBatch', 'afterFirstFallbackBubble']) {
+    test('#2 setEnabled(false) during malformed Bili batch or mid per-bubble fallback blocks subsequent fallback HTTP calls while valid in-flight batch caches cleanly', () async {
+      for (final stopPoint in [
+        'afterBatch',
+        'afterFirstFallbackBubble',
+        'validBatchAfterDisable',
+      ]) {
         final tempDir = await Directory.systemTemp.createTemp('r1_fix2_');
         addTearDown(() => tempDir.delete(recursive: true));
 
@@ -1236,6 +1241,8 @@ void main() {
         final releaseFirst = Completer<void>();
         final secondGate = Completer<void>();
         final releaseSecond = Completer<void>();
+        final translateFinished = Completer<void>();
+        var dispatchCallbackCount = 0;
         var httpCalls = 0;
 
         final adapter = _MockDioAdapter((options, _) async {
@@ -1245,6 +1252,11 @@ void main() {
               firstGate.complete();
             }
             await releaseFirst.future;
+            if (stopPoint == 'validBatchAfterDisable') {
+              return _jsonResponse(
+                '{"choices":[{"message":{"content":"[0] 第一句译文\\n[1] 第二句译文"}}]}',
+              );
+            }
             // Return malformed batch response (missing [1]) to trigger fallback.
             return _jsonResponse(
               '{"choices":[{"message":{"content":"[0] 只有一句"}}]}',
@@ -1271,7 +1283,13 @@ void main() {
         );
         final repo = InMemoryLayerRepository();
         final patchStore = PatchStore('${tempDir.path}/patches');
-        final scheduler = TranslateScheduler(
+        final scheduler = _TrackingTranslateScheduler(
+          onTranslateDone: () {
+            if (!translateFinished.isCompleted) {
+              translateFinished.complete();
+            }
+          },
+          onDispatchedCallback: () => dispatchCallbackCount++,
           lanes: TranslateLanePool(),
           repository: repo,
           patchStore: patchStore,
@@ -1314,22 +1332,37 @@ void main() {
         if (stopPoint == 'afterBatch') {
           await controller.setEnabled(false);
           releaseFirst.complete();
-          await Future<void>.delayed(const Duration(milliseconds: 120));
+          await translateFinished.future.timeout(const Duration(seconds: 3));
           expect(
             httpCalls,
             1,
             reason: 'No per-bubble fallback HTTP call may fire after setEnabled(false)',
           );
-        } else {
+          expect(dispatchCallbackCount, 1);
+        } else if (stopPoint == 'afterFirstFallbackBubble') {
           releaseFirst.complete();
           await secondGate.future.timeout(const Duration(seconds: 3));
           await controller.setEnabled(false);
           releaseSecond.complete();
-          await Future<void>.delayed(const Duration(milliseconds: 120));
+          await translateFinished.future.timeout(const Duration(seconds: 3));
           expect(
             httpCalls,
             2,
             reason: 'Second fallback bubble must not dispatch after setEnabled(false)',
+          );
+          expect(dispatchCallbackCount, 1);
+        } else {
+          await controller.setEnabled(false);
+          releaseFirst.complete();
+          await translateFinished.future.timeout(const Duration(seconds: 3));
+          expect(httpCalls, 1);
+          expect(dispatchCallbackCount, 1);
+          final cached = await repo.getLayer('img-1');
+          final biliKey = BiliIndexProvider().resultKeyFor('zh-Hans');
+          expect(cached?.results.containsKey(biliKey), isTrue);
+          expect(
+            cached?.results[biliKey]?.currentVersion.texts.values.toList(),
+            ['第一句译文', '第二句译文'],
           );
         }
       }
@@ -1487,7 +1520,87 @@ void main() {
       },
     );
 
-    test('#6 ProviderRegistry respects settings.biliModel even with injected biliProvider', () async {
+    testWidgets(
+      '#5b _BiliIndexSourcePage resets selector label back to 9B when save fails immediately in microtask',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(430, 1200);
+        addTearDown(tester.view.reset);
+
+        final host = _AsyncBiliTestHost(
+          initialSettings: const ImageTranslateSettings(
+            sourceOrder: ['system', 'google', 'bili'],
+            biliModel: BiliIndexProvider.defaultModel,
+          ),
+          onUpdateSettings: (_) async {
+            // Fails immediately before the next frame so oldWidget.initVal
+            // equals widget.initVal on SelectorCupertinoListTile.
+            throw StateError('persist-boom');
+          },
+          onTestSource: (draft) async => SourceTestResult(
+            ok: true,
+            sample: BiliIndexProvider.defaultTestSample,
+            translated: 'ok:${draft.model}',
+            latency: const Duration(milliseconds: 50),
+          ),
+        );
+        addTearDown(host.dispose);
+
+        await tester.pumpWidget(
+          _wrapApp(ImageTranslateSettingPage(hostOverride: host)),
+        );
+        await tester.pumpAndSettle();
+
+        final biliRow = find.byKey(
+          const ValueKey<String>('img-tr-source-bili'),
+        );
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey<String>('img-tr-edit-sources-btn')),
+          200,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(biliRow);
+        await tester.pumpAndSettle();
+
+        final selector = find.byKey(
+          const ValueKey<String>('img-tr-bili-model-selector'),
+        );
+        expect(
+          find.descendant(of: selector, matching: find.textContaining('9B')),
+          findsOneWidget,
+        );
+
+        await tester.tap(selector);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Index-Translate-35B-A3B（更大 · 偶发波动）'));
+        await tester.pumpAndSettle();
+
+        // Selector must reset back to 9B (never stuck on 35B-A3B) and surface error.
+        expect(host.settings.value.biliModel, BiliIndexProvider.defaultModel);
+        expect(find.textContaining('persist-boom'), findsOneWidget);
+        expect(
+          find.descendant(of: selector, matching: find.textContaining('9B')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: selector,
+            matching: find.textContaining('35B-A3B'),
+          ),
+          findsNothing,
+        );
+
+        // Running test translate must use rolled-back model Index-Translate-9B.
+        await tester.tap(
+          find.byKey(const ValueKey<String>('img-tr-run-test-translate-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(host.testedDrafts.single.model, BiliIndexProvider.defaultModel);
+        expect(find.textContaining('ok:Index-Translate-9B'), findsOneWidget);
+      },
+    );
+
+    test('#6 ProviderRegistry respects settings.biliModel even with injected biliProvider and never closes shared Dio', () async {
       final adapter = _MockDioAdapter((options, _) async {
         final body = options.data! as Map<String, Object?>;
         return _jsonResponse(
@@ -1519,7 +1632,7 @@ void main() {
       expect(p35.config.model, BiliIndexProvider.largeModel);
       expect(p9.resultKeyFor('zh-Hans'), isNot(p35.resultKeyFor('zh-Hans')));
 
-      final chunks = await p35
+      final chunks35 = await p35
           .translatePage(
             const TranslatePageRequest(
               gid: 'g',
@@ -1530,7 +1643,23 @@ void main() {
             ),
           )
           .toList();
-      expect(chunks.single.text, 'from:Index-Translate-35B-A3B');
+      expect(chunks35.single.text, 'from:Index-Translate-35B-A3B');
+
+      // Switch back to 9B and verify shared Dio was never closed.
+      final p9Again = registry.findById('bili', settings9b)!;
+      final chunks9 = await p9Again
+          .translatePage(
+            const TranslatePageRequest(
+              gid: 'g',
+              ser: 1,
+              from: 'ja',
+              to: 'zh-Hans',
+              segments: [SourceSegment('b0', 'テスト', BubbleKind.dialogue)],
+            ),
+          )
+          .toList();
+      expect(chunks9.single.text, 'from:Index-Translate-9B');
+      expect(adapter.closeCount, 0);
     });
 
     test('#7 HTTP 200 malformed JSON triggers batch per-bubble fallback while 429/504 fail without fallback', () async {
@@ -1732,5 +1861,62 @@ class _AsyncBiliTestHost extends _HostWithBili {
   }) async {
     testedDrafts.add(draft);
     return onTestSource(draft);
+  }
+}
+
+class _TrackingTranslateScheduler extends TranslateScheduler {
+  _TrackingTranslateScheduler({
+    required this.onTranslateDone,
+    required this.onDispatchedCallback,
+    required super.lanes,
+    required super.repository,
+    required super.patchStore,
+    required super.detector,
+    required super.ocr,
+    required super.layoutRunner,
+  });
+
+  final VoidCallback onTranslateDone;
+  final VoidCallback onDispatchedCallback;
+
+  @override
+  Future<TranslationLayer> translateLayer({
+    required TranslationLayer layer,
+    required TranslateProvider provider,
+    required String targetLang,
+    required int priority,
+    required String tag,
+    FreeTextPolicy freeTextPolicy = FreeTextPolicy.dialogueOnly,
+    int requestTimeoutSeconds =
+        ImageTranslateSettings.defaultRequestTimeoutSeconds,
+    List<String>? onlyBubbleIds,
+    bool forceRetranslate = false,
+    List<String> context = const [],
+    CancelToken? cancel,
+    bool Function()? shouldDispatch,
+    void Function()? onRequestDispatched,
+    void Function(String bubbleId, String translated, double progress)? onChunk,
+  }) {
+    return super
+        .translateLayer(
+          layer: layer,
+          provider: provider,
+          targetLang: targetLang,
+          priority: priority,
+          tag: tag,
+          freeTextPolicy: freeTextPolicy,
+          requestTimeoutSeconds: requestTimeoutSeconds,
+          onlyBubbleIds: onlyBubbleIds,
+          forceRetranslate: forceRetranslate,
+          context: context,
+          cancel: cancel,
+          shouldDispatch: shouldDispatch,
+          onRequestDispatched: () {
+            onDispatchedCallback();
+            onRequestDispatched?.call();
+          },
+          onChunk: onChunk,
+        )
+        .whenComplete(onTranslateDone);
   }
 }

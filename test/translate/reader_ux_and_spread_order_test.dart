@@ -4836,6 +4836,584 @@ void main() {
         );
       }
     });
+
+    test('R2-#1 dispatched prefetch is reused across onForeground(false)->onForeground(true) without duplicate HTTP, and skips renderLayer when finishing in background', () async {
+      for (final returnToForeground in [true, false]) {
+        final tempDir = await Directory.systemTemp.createTemp('r2_fg_reuse_');
+        addTearDown(() => tempDir.delete(recursive: true));
+        final png = _samplePagePng();
+        final repo = InMemoryLayerRepository();
+        final patchStore = PatchStore('${tempDir.path}/patches');
+
+        final pf2Started = Completer<void>();
+        final releasePf2 = Completer<void>();
+        final pf2RenderDone = Completer<void>();
+        var pf2TranslateCalls = 0;
+        var pf2RenderCalls = 0;
+
+        final scheduler = _ObservingTranslateScheduler(
+          onRender: (imageKey, resultKey) {
+            if (imageKey == 'eh:fg2') {
+              pf2RenderCalls++;
+              if (!pf2RenderDone.isCompleted) {
+                pf2RenderDone.complete();
+              }
+            }
+          },
+          lanes: TranslateLanePool(),
+          repository: repo,
+          patchStore: patchStore,
+          detector: _RecordingDetector(
+            onDetect: (_) async => const [
+              DetectedBox(
+                Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+                DetectedClass.bubble,
+                0.92,
+              ),
+              DetectedBox(
+                Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+                DetectedClass.textBubble,
+                0.95,
+              ),
+            ],
+          ),
+          ocr: _DynamicOcr((crop) => crop.width > 110 ? 'PF2' : 'CUR1'),
+          layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+        );
+
+        final img2 = img.Image(width: 340, height: 320);
+        img.fill(img2, color: img.ColorRgba8(250, 250, 250, 255));
+        final png2 = Uint8List.fromList(img.encodePng(img2));
+
+        final settings = ValueNotifier(
+          const ImageTranslateSettings(
+            longPressDiscovered: true,
+            prefetch: PrefetchPolicy.p1,
+            sourceOrder: ['google', 'system'],
+          ),
+        );
+        final modelState = ValueNotifier(
+          const ModelDownloadState(ModelPhase.ready),
+        );
+        final controller = ReaderTranslateControllerImpl(
+          session: ReaderTranslateSession(
+            gid: 'r2-fg-$returnToForeground',
+            galleryLanguage: 'japanese',
+            images: _CustomSourceImageSource(
+              fileCount: 2,
+              groupFn: (ser) => [ser],
+              resolveFn: (ser, {cancel}) async => TranslateImageRef(
+                ser: ser,
+                imageKey: 'eh:fg$ser',
+                loadBytes: () async => ser == 2 ? png2 : png,
+              ),
+            ),
+          ),
+          settingsListenable: settings,
+          updateSettings: (fn) async => settings.value = fn(settings.value),
+          modelStateListenable: modelState,
+          registry: ProviderRegistry(
+            nativeBridge: _StubNativeBridge(),
+            secretStore: InMemorySecretStore(),
+            googleProvider: GoogleProvider(
+              translateFn: (text, {required from, required to}) async {
+                if (text.contains('PF2')) {
+                  pf2TranslateCalls++;
+                  if (!pf2Started.isCompleted) {
+                    pf2Started.complete();
+                  }
+                  await releasePf2.future;
+                }
+                return 'G:$text';
+              },
+            ),
+            isWindowsOverride: false,
+          ),
+          repository: repo,
+          patchStore: patchStore,
+          scheduler: scheduler,
+          deviceCondition: _StubProbe(),
+          shouldShowButton: true,
+          modelExpectedBytes: 0,
+          requireModelsReadyOnDevice: false,
+        );
+        addTearDown(() async {
+          await controller.dispose();
+          settings.dispose();
+          modelState.dispose();
+        });
+
+        await controller.setEnabled(true, sourceId: 'google');
+        await pf2Started.future.timeout(const Duration(seconds: 3));
+
+        controller.onForeground(false);
+        if (returnToForeground) {
+          controller.onForeground(true);
+        }
+
+        releasePf2.complete();
+        if (returnToForeground) {
+          await pf2RenderDone.future.timeout(const Duration(seconds: 3));
+          expect(pf2TranslateCalls, 1);
+          expect(pf2RenderCalls, 1);
+        } else {
+          final deadline = DateTime.now().add(const Duration(seconds: 3));
+          while (DateTime.now().isBefore(deadline)) {
+            final layer = await repo.getLayer('eh:fg2');
+            if (layer != null &&
+                layer.results.containsKey('google:v1:-:zh-Hans')) {
+              break;
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 15));
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+          expect(pf2TranslateCalls, 1);
+          expect(
+            pf2RenderCalls,
+            0,
+            reason:
+                'Background prefetch must persist cache but skip renderLayer',
+          );
+        }
+        final cached = await repo.getLayer('eh:fg2');
+        expect(cached?.results.containsKey('google:v1:-:zh-Hans'), isTrue);
+      }
+    });
+
+    test('R2-#2 prefetch cancelled during resolve/getLayer never enters cached fast-path renderLayer or publishes page state', () async {
+      for (final trigger in ['jump', 'background']) {
+        final tempDir = await Directory.systemTemp.createTemp('r2_fastpath_');
+        addTearDown(() => tempDir.delete(recursive: true));
+        final png = _samplePagePng();
+        final repo = InMemoryLayerRepository();
+        final patchStore = PatchStore('${tempDir.path}/patches');
+
+        await repo.saveLayer(
+          TranslationLayer(
+            imageKey: 'eh:fp2',
+            gid: 'r2-fp-$trigger',
+            ser: 2,
+            imageWidth: 240,
+            imageHeight: 320,
+            detectorId: 'recording-det',
+            ocrId: 'fixed-ocr',
+            pipelineVersion: TranslationLayer.currentPipelineVersion,
+            freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+            sourceLang: 'ja',
+            bubbles: const [
+              TranslationBubble(
+                id: 'b0',
+                order: 0,
+                kind: BubbleKind.dialogue,
+                bubbleBox: Rect.fromLTRB(0.2, 0.2, 0.7, 0.6),
+                textBox: Rect.fromLTRB(0.25, 0.25, 0.65, 0.55),
+                orientation: TextOrientation.vertical,
+                sourceText: 'FP2',
+                ocrRevision: 1,
+              ),
+            ],
+            results: {
+              'google:v1:-:zh-Hans': TranslationSourceResult(
+                resultKey: 'google:v1:-:zh-Hans',
+                sourceId: 'google',
+                versions: [
+                  TranslationVersion(
+                    texts: const {'b0': '已缓存译文'},
+                    createdAt: DateTime.now().toUtc(),
+                    ocrRevisions: const {'b0': 1},
+                  ),
+                ],
+                current: 0,
+              ),
+            },
+            updatedAt: DateTime.now().toUtc(),
+          ),
+        );
+
+        final ser2ResolveEntered = Completer<void>();
+        final releaseSer2Resolve = Completer<void>();
+        var ser2RenderCalls = 0;
+
+        final scheduler = _ObservingTranslateScheduler(
+          onRender: (imageKey, _) {
+            if (imageKey == 'eh:fp2') {
+              ser2RenderCalls++;
+            }
+          },
+          lanes: TranslateLanePool(),
+          repository: repo,
+          patchStore: patchStore,
+          detector: _RecordingDetector(
+            onDetect: (_) async => const [
+              DetectedBox(
+                Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+                DetectedClass.bubble,
+                0.92,
+              ),
+              DetectedBox(
+                Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+                DetectedClass.textBubble,
+                0.95,
+              ),
+            ],
+          ),
+          ocr: _FixedOcr('CUR'),
+          layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+        );
+
+        final settings = ValueNotifier(
+          const ImageTranslateSettings(
+            longPressDiscovered: true,
+            prefetch: PrefetchPolicy.p1,
+            sourceOrder: ['google', 'system'],
+          ),
+        );
+        final modelState = ValueNotifier(
+          const ModelDownloadState(ModelPhase.ready),
+        );
+        final controller = ReaderTranslateControllerImpl(
+          session: ReaderTranslateSession(
+            gid: 'r2-fp-$trigger',
+            galleryLanguage: 'japanese',
+            images: _CustomSourceImageSource(
+              fileCount: 5,
+              groupFn: (ser) => [ser],
+              resolveFn: (ser, {cancel}) async {
+                if (ser == 2) {
+                  if (!ser2ResolveEntered.isCompleted) {
+                    ser2ResolveEntered.complete();
+                  }
+                  await releaseSer2Resolve.future;
+                }
+                return TranslateImageRef(
+                  ser: ser,
+                  imageKey: 'eh:fp$ser',
+                  loadBytes: () async => png,
+                );
+              },
+            ),
+          ),
+          settingsListenable: settings,
+          updateSettings: (fn) async => settings.value = fn(settings.value),
+          modelStateListenable: modelState,
+          registry: ProviderRegistry(
+            nativeBridge: _StubNativeBridge(),
+            secretStore: InMemorySecretStore(),
+            googleProvider: GoogleProvider(
+              translateFn: (text, {required from, required to}) async =>
+                  'G:$text',
+            ),
+            isWindowsOverride: false,
+          ),
+          repository: repo,
+          patchStore: patchStore,
+          scheduler: scheduler,
+          deviceCondition: _StubProbe(),
+          shouldShowButton: true,
+          modelExpectedBytes: 0,
+          requireModelsReadyOnDevice: false,
+        );
+        addTearDown(() async {
+          await controller.dispose();
+          settings.dispose();
+          modelState.dispose();
+        });
+
+        await controller.setEnabled(true, sourceId: 'google');
+        await ser2ResolveEntered.future.timeout(const Duration(seconds: 3));
+
+        if (trigger == 'jump') {
+          controller.onVisibleGroupChanged(const [5], jump: true);
+        } else {
+          controller.onForeground(false);
+        }
+
+        releaseSer2Resolve.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+
+        expect(
+          ser2RenderCalls,
+          0,
+          reason: 'trigger=$trigger must block cached fast-path renderLayer',
+        );
+        expect(controller.page(2).value.phase, PageTranslatePhase.idle);
+      }
+    });
+
+    test('R2-#3 setEnabled(false), switchSource(A->B), and bili 9B->35B keep dispatched prefetch caching in its own resultKey, block waiting prefetch, and A->B->A cancels stale A1', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r2_dispatched_');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final png = _samplePagePng();
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      for (final ser in [1, 2, 3]) {
+        await repo.saveLayer(
+          TranslationLayer(
+            imageKey: 'eh:d$ser',
+            gid: 'r2-disp-gid',
+            ser: ser,
+            imageWidth: 240,
+            imageHeight: 320,
+            detectorId: 'recording-det',
+            ocrId: 'fixed-ocr',
+            pipelineVersion: TranslationLayer.currentPipelineVersion,
+            freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+            sourceLang: 'ja',
+            bubbles: [
+              TranslationBubble(
+                id: 'b0',
+                order: 0,
+                kind: BubbleKind.dialogue,
+                bubbleBox: const Rect.fromLTRB(0.2, 0.2, 0.7, 0.6),
+                textBox: const Rect.fromLTRB(0.25, 0.25, 0.65, 0.55),
+                orientation: TextOrientation.vertical,
+                sourceText: 'PAGE$ser',
+                ocrRevision: 1,
+              ),
+            ],
+            updatedAt: DateTime.now().toUtc(),
+          ),
+        );
+      }
+
+      final bili9bSer2Started = Completer<void>();
+      final releaseBili9bSer2 = Completer<void>();
+      final ser3ResolveEntered = Completer<void>();
+      final releaseSer3Resolve = Completer<void>();
+      final bili35bSer2Done = Completer<void>();
+      var bili9bSer3Calls = 0;
+
+      final biliAdapter = _RecordingAdapter((options) async {
+        final body = options.data! as Map<String, Object?>;
+        final model = body['model']! as String;
+        final msg =
+            ((body['messages']! as List<Object?>).single!
+                    as Map<Object?, Object?>)['content']!
+                as String;
+        if (model == BiliIndexProvider.defaultModel && msg.contains('PAGE2')) {
+          if (!bili9bSer2Started.isCompleted) {
+            bili9bSer2Started.complete();
+          }
+          await releaseBili9bSer2.future;
+          return dio.ResponseBody.fromString(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': '9B预取译文'},
+                },
+              ],
+            }),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        }
+        if (model == BiliIndexProvider.defaultModel && msg.contains('PAGE3')) {
+          bili9bSer3Calls++;
+        }
+        if (model == BiliIndexProvider.largeModel && msg.contains('PAGE2')) {
+          if (!bili35bSer2Done.isCompleted) {
+            bili35bSer2Done.complete();
+          }
+        }
+        return dio.ResponseBody.fromString(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {'content': '$model:$msg'},
+              },
+            ],
+          }),
+          200,
+          headers: {
+            dio.Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+      });
+      final biliHttp = dio.Dio()..httpClientAdapter = biliAdapter;
+
+      final a1Ser1Started = Completer<void>();
+      final releaseA1Ser1 = Completer<void>();
+      final googleSer2PrefetchStarted = Completer<void>();
+      final releaseGoogleSer2Prefetch = Completer<void>();
+      var googleCallCountOnSer1 = 0;
+      var holdSer3Resolve = true;
+
+      final settings = ValueNotifier(
+        const ImageTranslateSettings(
+          longPressDiscovered: true,
+          prefetch: PrefetchPolicy.p1,
+          sourceOrder: ['bili', 'google', 'system'],
+          biliModel: BiliIndexProvider.defaultModel,
+        ),
+      );
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(onDetect: (_) async => const []),
+        ocr: _FixedOcr('X'),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'r2-disp-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 3,
+            groupFn: (ser) => ser == 1 ? const [1] : const [2, 3],
+            resolveFn: (ser, {cancel}) async {
+              if (holdSer3Resolve && ser == 3) {
+                if (!ser3ResolveEntered.isCompleted) {
+                  ser3ResolveEntered.complete();
+                }
+                await releaseSer3Resolve.future;
+              }
+              return TranslateImageRef(
+                ser: ser,
+                imageKey: 'eh:d$ser',
+                loadBytes: () async => png,
+              );
+            },
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async => settings.value = fn(settings.value),
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: InMemorySecretStore(),
+          httpClient: biliHttp,
+          googleProvider: GoogleProvider(
+            translateFn: (text, {required from, required to}) async {
+              if (text.contains('PAGE1')) {
+                final n = ++googleCallCountOnSer1;
+                if (n == 1) {
+                  if (!a1Ser1Started.isCompleted) {
+                    a1Ser1Started.complete();
+                  }
+                  await releaseA1Ser1.future;
+                  return 'STALE_A1';
+                }
+                return 'FRESH_A2';
+              }
+              if (text.contains('PAGE2')) {
+                if (!googleSer2PrefetchStarted.isCompleted) {
+                  googleSer2PrefetchStarted.complete();
+                }
+                await releaseGoogleSer2Prefetch.future;
+                return 'G_PF2_CACHED';
+              }
+              return 'G:$text';
+            },
+          ),
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(() async {
+        await controller.dispose();
+        settings.dispose();
+        modelState.dispose();
+      });
+
+      // 1. Bili 9B -> 35B: ser 2 already dispatched, ser 3 waiting in resolve.
+      await controller.setEnabled(true, sourceId: 'bili');
+      await bili9bSer2Started.future.timeout(const Duration(seconds: 3));
+      await ser3ResolveEntered.future.timeout(const Duration(seconds: 3));
+
+      settings.value = settings.value.copyWith(
+        biliModel: BiliIndexProvider.largeModel,
+      );
+      holdSer3Resolve = false;
+      releaseSer3Resolve.complete();
+      releaseBili9bSer2.complete();
+      await bili35bSer2Done.future.timeout(const Duration(seconds: 3));
+
+      final key9b = BiliIndexProvider(model: BiliIndexProvider.defaultModel)
+          .resultKeyFor('zh-Hans');
+      final key35b = BiliIndexProvider(model: BiliIndexProvider.largeModel)
+          .resultKeyFor('zh-Hans');
+      final deadline9b = DateTime.now().add(const Duration(seconds: 3));
+      while (DateTime.now().isBefore(deadline9b)) {
+        final l2 = await repo.getLayer('eh:d2');
+        if (l2 != null &&
+            l2.results.containsKey(key9b) &&
+            l2.results.containsKey(key35b)) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      final layer2AfterModelSwitch = await repo.getLayer('eh:d2');
+      expect(
+        layer2AfterModelSwitch?.results[key9b]?.currentVersion.texts['b0'],
+        '9B预取译文',
+      );
+      expect(layer2AfterModelSwitch?.results.containsKey(key35b), isTrue);
+      expect(
+        bili9bSer3Calls,
+        0,
+        reason: 'Waiting 9B ser 3 prefetch must be blocked on 9B->35B switch',
+      );
+
+      // 2. A -> B -> A on ser 1 + dispatched google ser 2 prefetch survives
+      //    setEnabled(false) and caches into google slot without polluting UI.
+      await controller.switchSource('google');
+      await a1Ser1Started.future.timeout(const Duration(seconds: 3));
+      await controller.switchSource('bili');
+      await controller.switchSource('google');
+
+      final deadlineA2 = DateTime.now().add(const Duration(seconds: 3));
+      while (controller.page(1).value.resultKey != 'google:v1:-:zh-Hans' &&
+          DateTime.now().isBefore(deadlineA2)) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      releaseA1Ser1.complete();
+      await googleSer2PrefetchStarted.future.timeout(
+        const Duration(seconds: 3),
+      );
+
+      // Disable translation while google ser 2 prefetch is already dispatched.
+      await controller.setEnabled(false);
+      releaseGoogleSer2Prefetch.complete();
+
+      final deadlinePf2 = DateTime.now().add(const Duration(seconds: 3));
+      while (DateTime.now().isBefore(deadlinePf2)) {
+        final l2 = await repo.getLayer('eh:d2');
+        if (l2 != null && l2.results.containsKey('google:v1:-:zh-Hans')) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+
+      final layer1 = await repo.getLayer('eh:d1');
+      expect(
+        layer1?.results['google:v1:-:zh-Hans']?.currentVersion.texts['b0'],
+        'FRESH_A2',
+        reason: 'Stale A1 must be cancelled and never overwrite A2',
+      );
+      final layer2AfterDisable = await repo.getLayer('eh:d2');
+      expect(
+        layer2AfterDisable
+            ?.results['google:v1:-:zh-Hans']
+            ?.currentVersion
+            .texts['b0'],
+        'G_PF2_CACHED',
+        reason: 'Already-dispatched prefetch must finish writing into cache after setEnabled(false)',
+      );
+      expect(controller.snapshot.value.enabled, isFalse);
+    });
   });
 }
 

@@ -1702,6 +1702,7 @@ class _BiliIndexSourcePageState extends State<_BiliIndexSourcePage> {
   String? _saveError;
   int _testSeq = 0;
   int _saveSeq = 0;
+  int _selectorResetSeq = 0;
   Future<void>? _pendingSave;
 
   @override
@@ -1743,6 +1744,7 @@ class _BiliIndexSourcePageState extends State<_BiliIndexSourcePage> {
     if (next != _selectedModel) {
       setState(() {
         _selectedModel = next;
+        _selectorResetSeq++;
         _testSeq++;
         _testing = false;
         _testResult = null;
@@ -1785,6 +1787,7 @@ class _BiliIndexSourcePageState extends State<_BiliIndexSourcePage> {
           _selectedModel = ImageTranslateSettings.normalizeBiliModel(
             widget.host.settings.value.biliModel,
           );
+          _selectorResetSeq++;
           _saveError = error.toString();
         });
       }
@@ -1866,22 +1869,27 @@ class _BiliIndexSourcePageState extends State<_BiliIndexSourcePage> {
                         )
                       : Text(l10n.img_tr_bili_footer),
                   children: <Widget>[
-                    SelectorCupertinoListTile<String>(
-                      key: const ValueKey<String>('img-tr-bili-model-selector'),
-                      title: l10n.img_tr_bili_model,
-                      actionMap: <String, String>{
-                        BiliIndexProvider.defaultModel:
-                            l10n.img_tr_bili_model_9b,
-                        BiliIndexProvider.largeModel:
-                            l10n.img_tr_bili_model_35b,
-                      },
-                      simpleActionMap: const <String, String>{
-                        BiliIndexProvider.defaultModel: '9B',
-                        BiliIndexProvider.largeModel: '35B-A3B',
-                      },
-                      initVal: _selectedModel,
-                      onValueChanged: (value) =>
-                          unawaited(_onModelChanged(value)),
+                    KeyedSubtree(
+                      key: ValueKey<int>(_selectorResetSeq),
+                      child: SelectorCupertinoListTile<String>(
+                        key: const ValueKey<String>(
+                          'img-tr-bili-model-selector',
+                        ),
+                        title: l10n.img_tr_bili_model,
+                        actionMap: <String, String>{
+                          BiliIndexProvider.defaultModel:
+                              l10n.img_tr_bili_model_9b,
+                          BiliIndexProvider.largeModel:
+                              l10n.img_tr_bili_model_35b,
+                        },
+                        simpleActionMap: const <String, String>{
+                          BiliIndexProvider.defaultModel: '9B',
+                          BiliIndexProvider.largeModel: '35B-A3B',
+                        },
+                        initVal: _selectedModel,
+                        onValueChanged: (value) =>
+                            unawaited(_onModelChanged(value)),
+                      ),
                     ),
                   ],
                 ),
