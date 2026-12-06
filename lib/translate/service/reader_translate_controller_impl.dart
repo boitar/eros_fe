@@ -2698,6 +2698,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   }
 
   @visibleForTesting
+  int? activePageJobIdForTest(int ser) => _activePageJobId[ser];
+
+  @visibleForTesting
   Future<void> waitForPageFlightsForTest(int ser) async {
     while (true) {
       final pending = [

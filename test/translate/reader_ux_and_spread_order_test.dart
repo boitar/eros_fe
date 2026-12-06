@@ -8752,8 +8752,17 @@ void main() {
       }
     });
 
-    test('R6-#9 zero-microtask publish guard after predecode blocks stale reveal when expanded to [2, 3] or disabled in both fast and slow paths', () async {
-      for (final mode in const ['fastExpand', 'slowExpand', 'fastDisable']) {
+    test('R6-#9 zero-microtask publish guard after predecode verifies 0 extra awaits and blocks stale reveal on expand or disable in fast and slow paths', () async {
+      for (final mode in const [
+        'zeroMicrotaskFast',
+        'zeroMicrotaskSlow',
+        'fastExpand',
+        'slowExpand',
+        'fastDisable',
+      ]) {
+        final isSlowMode = mode == 'slowExpand' || mode == 'zeroMicrotaskSlow';
+        final isZeroMicrotaskMode =
+            mode == 'zeroMicrotaskFast' || mode == 'zeroMicrotaskSlow';
         final tempDir = await Directory.systemTemp.createTemp('r6_zmt_$mode');
         addTearDown(() => tempDir.delete(recursive: true));
         final png = _samplePagePng();
@@ -8764,6 +8773,7 @@ void main() {
         final releasePredecode = Completer<void>();
         final patchStore = _GatedPatchStore(
           '${tempDir.path}/patches',
+          returnNullAfterGate: isZeroMicrotaskMode,
           onReadPatch: () async {
             if (!predecodeEntered.isCompleted) {
               predecodeEntered.complete();
@@ -8773,7 +8783,7 @@ void main() {
         );
 
         String? cachedPatchFile;
-        if (mode != 'slowExpand') {
+        if (!isSlowMode) {
           cachedPatchFile = await patchStore.savePatch(
             gid: 'r6-zmt-$mode',
             imageKey: 'eh:zmt3',
@@ -8837,7 +8847,7 @@ void main() {
                     : const Rect.fromLTRB(0.2, 0.2, 0.7, 0.6),
               ),
             ],
-            results: mode == 'slowExpand'
+            results: isSlowMode
                 ? const {}
                 : {
                     keyBili: TranslationSourceResult(
@@ -8859,10 +8869,12 @@ void main() {
 
         final ser2HttpStarted = Completer<void>();
         final releaseSer2 = Completer<void>();
+        var ser3HttpCalls = 0;
         final biliHttp = dio.Dio()
           ..httpClientAdapter = _RecordingAdapter((options) async {
             final body = jsonEncode(options.data);
             if (body.contains('ZMT3')) {
+              ser3HttpCalls++;
               return dio.ResponseBody.fromString(
                 jsonEncode({
                   'choices': [
@@ -8970,9 +8982,69 @@ void main() {
         controller.onVisibleGroupChanged(const [3], jump: false);
         await controller.setEnabled(true, sourceId: 'bili');
         await predecodeEntered.future.timeout(const Duration(seconds: 3));
+        final initialJobId = controller.activePageJobIdForTest(3)!;
+        expect(initialJobId, greaterThan(0));
         expect(revealed, isEmpty);
 
-        if (mode == 'fastDisable') {
+        if (isZeroMicrotaskMode) {
+          // Mirror the exact microtask chain from releasePredecode ->
+          // readPatchBytes -> getOrLoad -> .then -> .catchError -> Future.wait
+          // -> _predecodePatches -> _runPagePipeline resume.
+          // Because this reference chain is attached right after
+          // releasePredecode already has the production continuation queued,
+          // refPredecode().then runs in the exact same microtask turn right
+          // AFTER _runPagePipeline resumes from `await _predecodePatches`:
+          // - With 0 extra awaits (inline `while (true)`), ready + PageRevealed
+          //   are already published synchronously before refDone runs.
+          // - With ANY extra await (e.g. `await awaitPreviousReveal()`),
+          //   refDone runs BEFORE publish and preemptively disables it -> FAIL.
+          Future<void> refReadPatchBytes() async {
+            await releasePredecode.future;
+          }
+
+          Future<void> refGetOrLoad() async {
+            await refReadPatchBytes();
+          }
+
+          Future<void> refPredecode() async {
+            await Future.wait<void>([
+              refGetOrLoad().then((_) {}).catchError((Object _) {}),
+            ]);
+          }
+
+          var readyAtZeroExtraAwait = false;
+          final probeDone = Completer<void>();
+          unawaited(
+            refPredecode().then((_) {
+              readyAtZeroExtraAwait =
+                  controller.page(3).value.phase == PageTranslatePhase.ready;
+              // Preemptively disable right at the post-predecode microtask
+              // boundary: an extra await would be cancelled before reaching
+              // _setPageState(ready) / _emit(PageRevealed(3)).
+              unawaited(controller.setEnabled(false));
+              probeDone.complete();
+            }),
+          );
+
+          releasePredecode.complete();
+          await probeDone.future.timeout(const Duration(seconds: 3));
+          await controller
+              .waitForPageFlightsForTest(3)
+              .timeout(const Duration(seconds: 3));
+
+          expect(
+            readyAtZeroExtraAwait,
+            isTrue,
+            reason:
+                '$mode must publish ready synchronously on _predecodePatches resume with 0 extra awaits',
+          );
+          expect(
+            revealed,
+            [3],
+            reason:
+                '$mode must already have queued PageRevealed(3) before the post-predecode disable microtask',
+          );
+        } else if (mode == 'fastDisable') {
           await controller.setEnabled(false);
           releasePredecode.complete();
           await controller
@@ -8985,16 +9057,37 @@ void main() {
           );
         } else {
           // Expand [3] -> [2, 3] while ser 3 is still inside _predecodePatches.
+          if (mode == 'slowExpand') {
+            expect(ser3HttpCalls, 1);
+          }
           controller.onVisibleGroupChanged(const [2, 3], jump: false);
           await ser2HttpStarted.future.timeout(const Duration(seconds: 3));
 
-          // Release predecode: ser 3 must immediately see the new revealDependency
-          // on ser 2 and enter the gate instead of prematurely revealing!
+          // Release predecode:
+          // - fastExpand: undispatched cached flight (initialJobId) was
+          //   superseded & cancelled; replacement flight (waitJobId != initialJobId)
+          //   enters the reveal gate behind ser 2 without leaking initialJobId.
+          // - slowExpand: dispatched flight (initialJobId) is reused (still 1
+          //   HTTP) and the exact same initialJobId enters the reveal gate!
           releasePredecode.complete();
           final waitJobId = await ser3WaitEntered.future.timeout(
             const Duration(seconds: 3),
           );
-          expect(waitJobId, greaterThan(0));
+          if (mode == 'fastExpand') {
+            expect(
+              waitJobId,
+              isNot(initialJobId),
+              reason: 'fastExpand must supersede undispatched initialJobId with a newer gated flight',
+            );
+            expect(waitJobId, greaterThan(initialJobId));
+          } else {
+            expect(
+              waitJobId,
+              initialJobId,
+              reason: 'slowExpand must reuse the exact same dispatched initialJobId',
+            );
+            expect(ser3HttpCalls, 1);
+          }
           expect(revealed, isEmpty);
           expect(
             controller.page(3).value.phase,
@@ -9008,6 +9101,9 @@ void main() {
           await controller
               .waitForPageFlightsForTest(3)
               .timeout(const Duration(seconds: 3));
+          if (mode == 'slowExpand') {
+            expect(ser3HttpCalls, 1);
+          }
           expect(revealed, [2, 3]);
           expect(controller.page(2).value.phase, PageTranslatePhase.ready);
           expect(controller.page(3).value.phase, PageTranslatePhase.ready);
@@ -9402,13 +9498,21 @@ class _GatedGetLayerRepository extends InMemoryLayerRepository {
 }
 
 class _GatedPatchStore extends PatchStore {
-  _GatedPatchStore(super.baseDir, {required this.onReadPatch});
+  _GatedPatchStore(
+    super.baseDir, {
+    required this.onReadPatch,
+    this.returnNullAfterGate = false,
+  });
 
   final Future<void> Function() onReadPatch;
+  final bool returnNullAfterGate;
 
   @override
   Future<Uint8List?> readPatchBytes(String patchFile) async {
     await onReadPatch();
+    if (returnNullAfterGate) {
+      return null;
+    }
     return super.readPatchBytes(patchFile);
   }
 }
