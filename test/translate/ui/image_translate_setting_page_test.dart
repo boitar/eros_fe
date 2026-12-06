@@ -626,7 +626,202 @@ void main() {
         expect(host.settings.value.sourceOrder, equals(['system', 'google']));
       },
     );
+
+    testWidgets(
+      'aligns custom API and built-in source titles in non-edit mode, edit mode with custom sources, and edit mode after deleting all custom sources',
+      (tester) async {
+        PlatformCapabilities.debugHostPlatformOverride = TargetPlatform.iOS;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(412, 1600);
+        addTearDown(tester.view.reset);
+
+        final host = _BuiltinWithBiliTranslateHost(
+          initialSettings: const ImageTranslateSettings(
+            customSources: [
+              TranslateSourceConfig(
+                id: 'custom:4h',
+                kind: TranslateSourceKind.openAiCompatible,
+                displayName: '4h',
+                builtin: false,
+                cost: TranslateCostTier.paid,
+                model: 'gpt-5-mini',
+              ),
+              TranslateSourceConfig(
+                id: 'custom:magpie',
+                kind: TranslateSourceKind.openAiCompatible,
+                displayName: 'magpie',
+                builtin: false,
+                cost: TranslateCostTier.paid,
+                model: 'claude-sonnet',
+              ),
+            ],
+            sourceOrder: [
+              'custom:4h',
+              'custom:magpie',
+              'system',
+              'google',
+              'bili',
+            ],
+          ),
+        );
+        addTearDown(host.dispose);
+
+        await tester.pumpWidget(
+          app(ImageTranslateSettingPage(hostOverride: host)),
+        );
+        await tester.pumpAndSettle();
+
+        Finder titleInRow(String rowKey, String text) => find.descendant(
+          of: find.byKey(ValueKey<String>(rowKey)),
+          matching: find.text(text),
+        );
+
+        // 1. Non-edit mode: custom APIs, all built-in sources, and "Add API"
+        // must align on the exact same leading x coordinate, with no delete buttons.
+        final normalCustom4hDx = tester
+            .getTopLeft(titleInRow('img-tr-source-custom:4h', '4h'))
+            .dx;
+        final normalCustomMagpieDx = tester
+            .getTopLeft(titleInRow('img-tr-source-custom:magpie', 'magpie'))
+            .dx;
+        final normalSystemDx = tester
+            .getTopLeft(titleInRow('img-tr-source-system', '本机系统翻译'))
+            .dx;
+        final normalGoogleDx = tester
+            .getTopLeft(titleInRow('img-tr-source-google', '谷歌翻译'))
+            .dx;
+        final normalBiliDx = tester
+            .getTopLeft(titleInRow('img-tr-source-bili', '哔哩哔哩 Index'))
+            .dx;
+        final addApiDx = tester
+            .getTopLeft(
+              find.descendant(
+                of: find.byKey(const ValueKey('img-tr-add-api-row')),
+                matching: find.byType(Text),
+              ),
+            )
+            .dx;
+
+        expect(normalCustom4hDx, normalSystemDx);
+        expect(normalCustomMagpieDx, normalSystemDx);
+        expect(normalGoogleDx, normalSystemDx);
+        expect(normalBiliDx, normalSystemDx);
+        expect(addApiDx, normalSystemDx);
+        expect(
+          find.byKey(const ValueKey('img-tr-delete-custom:4h')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('img-tr-delete-custom:magpie')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('img-tr-delete-system')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('img-tr-delete-google')),
+          findsNothing,
+        );
+        expect(find.byKey(const ValueKey('img-tr-delete-bili')), findsNothing);
+
+        // 2. Edit mode with custom sources: custom APIs show delete button,
+        // built-ins do not, and ALL source titles stay flush on the same x.
+        await tester.tap(find.byKey(const ValueKey('img-tr-edit-sources-btn')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('img-tr-delete-custom:4h')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('img-tr-delete-custom:magpie')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('img-tr-delete-system')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('img-tr-delete-google')),
+          findsNothing,
+        );
+        expect(find.byKey(const ValueKey('img-tr-delete-bili')), findsNothing);
+
+        final editCustom4hDx = tester
+            .getTopLeft(titleInRow('img-tr-source-custom:4h', '4h'))
+            .dx;
+        final editCustomMagpieDx = tester
+            .getTopLeft(titleInRow('img-tr-source-custom:magpie', 'magpie'))
+            .dx;
+        final editSystemDx = tester
+            .getTopLeft(titleInRow('img-tr-source-system', '本机系统翻译'))
+            .dx;
+        final editGoogleDx = tester
+            .getTopLeft(titleInRow('img-tr-source-google', '谷歌翻译'))
+            .dx;
+        final editBiliDx = tester
+            .getTopLeft(titleInRow('img-tr-source-bili', '哔哩哔哩 Index'))
+            .dx;
+
+        expect(editCustom4hDx, greaterThan(normalSystemDx));
+        expect(editCustomMagpieDx, editCustom4hDx);
+        expect(editSystemDx, editCustom4hDx);
+        expect(editGoogleDx, editCustom4hDx);
+        expect(editBiliDx, editCustom4hDx);
+
+        // 3. Edit mode after deleting all custom sources: delete gutter collapses
+        // and built-in titles return strictly to the non-edit leading x.
+        await tester.tap(find.byKey(const ValueKey('img-tr-delete-custom:4h')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('img-tr-delete-custom:magpie')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(host.settings.value.customSources, isEmpty);
+        final editNoCustomSystemDx = tester
+            .getTopLeft(titleInRow('img-tr-source-system', '本机系统翻译'))
+            .dx;
+        final editNoCustomGoogleDx = tester
+            .getTopLeft(titleInRow('img-tr-source-google', '谷歌翻译'))
+            .dx;
+        final editNoCustomBiliDx = tester
+            .getTopLeft(titleInRow('img-tr-source-bili', '哔哩哔哩 Index'))
+            .dx;
+        expect(editNoCustomSystemDx, normalSystemDx);
+        expect(editNoCustomGoogleDx, normalSystemDx);
+        expect(editNoCustomBiliDx, normalSystemDx);
+      },
+    );
   });
+}
+
+class _BuiltinWithBiliTranslateHost extends FakeImageTranslateHost {
+  _BuiltinWithBiliTranslateHost({super.initialSettings});
+
+  @override
+  Future<List<SourceMenuEntry>> listSources() async {
+    final base = await super.listSources();
+    final byId = <String, SourceMenuEntry>{
+      for (final entry in base) entry.config.id: entry,
+      'bili': const SourceMenuEntry(
+        TranslateSourceConfig(
+          id: 'bili',
+          kind: TranslateSourceKind.biliIndex,
+          displayName: 'Bilibili Index',
+          builtin: true,
+          cost: TranslateCostTier.free,
+          model: 'Index-Translate-9B',
+        ),
+        SourcePageStatus.notYet,
+      ),
+    };
+    return [
+      for (final id in {...settings.value.sourceOrder, ...byId.keys})
+        if (byId[id] case final entry?) entry,
+    ];
+  }
 }
 
 class _ThrowingTranslateHost extends FakeImageTranslateHost {

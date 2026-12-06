@@ -1035,6 +1035,9 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
           : ClipRSuperellipse(borderRadius: radius, child: child);
     }
 
+    final showDeleteGutter =
+        _editingSources && _sources.any((e) => !e.config.builtin);
+
     final Widget cardSliver = SliverPadding(
       padding: isAndroid
           ? const EdgeInsets.symmetric(horizontal: 16)
@@ -1104,6 +1107,7 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                       total: _sources.length,
                       host: host,
                       targetLang: settings.targetLang,
+                      showDeleteGutter: showDeleteGutter,
                     ),
                   );
                   final Widget content = !config.builtin
@@ -1140,7 +1144,9 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                       if (index > 0)
                         Container(
                           height: hairlineHeight,
-                          margin: const EdgeInsetsDirectional.only(start: 16),
+                          margin: EdgeInsetsDirectional.only(
+                            start: showDeleteGutter ? 56 : 16,
+                          ),
                           color: hairlineColor,
                         ),
                       clipCorners(
@@ -1277,6 +1283,7 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
     required int total,
     required ImageTranslateHost host,
     required String targetLang,
+    required bool showDeleteGutter,
   }) {
     final l10n = L10n.of(context);
     final config = entry.config;
@@ -1296,24 +1303,21 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
 
     return EhCupertinoListTile(
       key: ValueKey<String>('img-tr-source-${config.id}'),
-      leading: !config.builtin
-          ? AnimatedSize(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeInOut,
-              child: _editingSources
-                  ? CupertinoButton(
-                      key: ValueKey<String>('img-tr-delete-${config.id}'),
-                      padding: EdgeInsets.zero,
-                      minimumSize: const Size(28, 28),
-                      onPressed: () => unawaited(_removeSource(config)),
-                      child: const Icon(
-                        CupertinoIcons.minus_circle_fill,
-                        color: CupertinoColors.systemRed,
-                        size: 22,
-                      ),
-                    )
-                  : const SizedBox.shrink(),
-            )
+      leadingToTitle: 12,
+      leading: showDeleteGutter
+          ? (!config.builtin
+                ? CupertinoButton(
+                    key: ValueKey<String>('img-tr-delete-${config.id}'),
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(28, 28),
+                    onPressed: () => unawaited(_removeSource(config)),
+                    child: const Icon(
+                      CupertinoIcons.minus_circle_fill,
+                      color: CupertinoColors.systemRed,
+                      size: 22,
+                    ),
+                  )
+                : const SizedBox.shrink())
           : null,
       title: Row(
         children: <Widget>[
