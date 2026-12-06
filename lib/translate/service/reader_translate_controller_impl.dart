@@ -1271,7 +1271,10 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           !existingFlight.cancel.isCancelled &&
           !existingFlight.preDispatchCancel.isCancelled &&
           !existingFlight.isPrefetch &&
-          sameResultKey;
+          sameResultKey &&
+          (!existingFlight.requireEnabled ||
+              existingFlight.dispatched ||
+              existingFlight.enableGeneration == _enableGeneration);
       final canReusePrefetch =
           !forceRetranslate &&
           !existingFlight.cancel.isCancelled &&
@@ -1282,7 +1285,15 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
               (!existingFlight.preDispatchCancel.isCancelled &&
                   existingFlight.prefetchGeneration == _prefetchGeneration));
       if (canReuseVisible || canReusePrefetch) {
-        if (canReusePrefetch && existingFlight.dispatched) {
+        if (canReuseVisible &&
+            existingFlight.requireEnabled &&
+            existingFlight.dispatched &&
+            _snapshot.value.enabled) {
+          existingFlight.enableGeneration = _enableGeneration;
+        }
+        if (canReusePrefetch &&
+            existingFlight.dispatched &&
+            _snapshot.value.enabled) {
           existingFlight.prefetchGeneration = _prefetchGeneration;
           existingFlight.enableGeneration = _enableGeneration;
         }
@@ -1777,7 +1788,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       }
       if (!canPublishUi()) {
         if (!_disposed) {
-          await _refreshSourceStatusesForCurrentPage();
+          unawaited(_refreshSourceStatusesForCurrentPage());
         }
         return;
       }
@@ -1820,7 +1831,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
       if (!canPublishUi() || !rendered.committed) {
         if (!_disposed && rendered.committed) {
-          await _refreshSourceStatusesForCurrentPage();
+          unawaited(_refreshSourceStatusesForCurrentPage());
         }
         return;
       }
@@ -1831,7 +1842,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         await _predecodePatches(ser, rendered.renders);
         if (!canPublishUi()) {
           if (!_disposed) {
-            await _refreshSourceStatusesForCurrentPage();
+            unawaited(_refreshSourceStatusesForCurrentPage());
           }
           return;
         }
@@ -2551,6 +2562,20 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   void _emit(ReaderTranslateEvent event) {
     if (!_disposed && !_events.isClosed) {
       _events.add(event);
+    }
+  }
+
+  @visibleForTesting
+  Future<void> waitForPageFlightsForTest(int ser) async {
+    while (true) {
+      final pending = [
+        for (final entry in _inFlightPages.entries)
+          if (entry.key.$1 == ser) entry.value.future,
+      ];
+      if (pending.isEmpty) {
+        return;
+      }
+      await Future.wait(pending);
     }
   }
 

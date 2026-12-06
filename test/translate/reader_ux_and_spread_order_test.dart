@@ -5107,6 +5107,11 @@ void main() {
               renderDone.complete();
             }
           },
+          onOutboundDispatchedHook: (imageKey) {
+            if (imageKey == 'eh:fp3' && !ser3Dispatched.isCompleted) {
+              ser3Dispatched.complete();
+            }
+          },
           lanes: TranslateLanePool(),
           repository: repo,
           patchStore: patchStore,
@@ -5173,12 +5178,8 @@ void main() {
             nativeBridge: _StubNativeBridge(),
             secretStore: InMemorySecretStore(),
             googleProvider: GoogleProvider(
-              translateFn: (text, {required from, required to}) async {
-                if (text.contains('FP3') && !ser3Dispatched.isCompleted) {
-                  ser3Dispatched.complete();
-                }
-                return 'G:$text';
-              },
+              translateFn: (text, {required from, required to}) async =>
+                  'G:$text',
             ),
             isWindowsOverride: false,
           ),
@@ -5213,35 +5214,41 @@ void main() {
           await resolveEntered.future.timeout(const Duration(seconds: 3));
           controller.onVisibleGroupChanged(const [5], jump: true);
           releaseResolve.complete();
-          await Future<void>.delayed(Duration.zero);
-          await Future<void>.delayed(Duration.zero);
+          await controller
+              .waitForPageFlightsForTest(2)
+              .timeout(const Duration(seconds: 3));
           expect(ser2RenderCalls, 0);
         } else if (window == 'getLayer') {
           await getLayerEntered.future.timeout(const Duration(seconds: 3));
           controller.onForeground(false);
           releaseGetLayer.complete();
-          await Future<void>.delayed(Duration.zero);
-          await Future<void>.delayed(Duration.zero);
+          await controller
+              .waitForPageFlightsForTest(2)
+              .timeout(const Duration(seconds: 3));
           expect(ser2RenderCalls, 0);
         } else if (window == 'renderLayer') {
           await renderEntered.future.timeout(const Duration(seconds: 3));
           // Fast path called completeHandoff() before renderLayer, so secondary
-          // spread prefetch page 3 was unblocked to proceed!
+          // spread prefetch page 3 (eh:fp3) was unblocked to dispatch outbound!
           await ser3Dispatched.future.timeout(const Duration(seconds: 3));
           controller.onForeground(false);
           releaseRender.complete();
           await renderDone.future.timeout(const Duration(seconds: 3));
-          await Future<void>.delayed(Duration.zero);
+          await controller
+              .waitForPageFlightsForTest(2)
+              .timeout(const Duration(seconds: 3));
           expect(ser2RenderCalls, 1);
         } else {
           // predecode window on visible spread [2, 3]: ser 2 handoff released ser 3;
-          // disable while ser 2 is predecoding -> no ready state / no PageRevealed!
+          // disable while ser 2 is predecoding -> deterministic barrier waits for
+          // actual decode + controller continuation to exit before asserting.
           await predecodeEntered.future.timeout(const Duration(seconds: 3));
           await ser3Dispatched.future.timeout(const Duration(seconds: 3));
           await controller.setEnabled(false);
           releasePredecode.complete();
-          await Future<void>.delayed(Duration.zero);
-          await Future<void>.delayed(Duration.zero);
+          await controller
+              .waitForPageFlightsForTest(2)
+              .timeout(const Duration(seconds: 3));
         }
 
         expect(
@@ -6659,6 +6666,169 @@ void main() {
             .text,
         'FRESH_35B_3',
       );
+    });
+
+    test('R5-#1 reusing dispatched visible flight across setEnabled(false)->setEnabled(true) refreshes enableGeneration, avoids duplicate HTTP, caches, and reaches ready + PageRevealed', () async {
+      final tempDir = await Directory.systemTemp.createTemp('r5_vis_reuse_');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final png = _samplePagePng();
+      final repo = InMemoryLayerRepository();
+      final patchStore = PatchStore('${tempDir.path}/patches');
+
+      await repo.saveLayer(
+        TranslationLayer(
+          imageKey: 'eh:vis1',
+          gid: 'r5-vis-gid',
+          ser: 1,
+          imageWidth: 240,
+          imageHeight: 320,
+          detectorId: 'recording-det',
+          ocrId: 'fixed-ocr',
+          pipelineVersion: TranslationLayer.currentPipelineVersion,
+          freeTextPolicy: FreeTextPolicy.dialogueOnly.name,
+          sourceLang: 'ja',
+          bubbles: const [
+            TranslationBubble(
+              id: 'b0',
+              order: 0,
+              kind: BubbleKind.dialogue,
+              bubbleBox: Rect.fromLTRB(0.2, 0.2, 0.7, 0.6),
+              textBox: Rect.fromLTRB(0.25, 0.25, 0.65, 0.55),
+              orientation: TextOrientation.vertical,
+              sourceText: 'VIS1',
+              ocrRevision: 1,
+            ),
+          ],
+          updatedAt: DateTime.now().toUtc(),
+        ),
+      );
+
+      final requestDispatched = Completer<void>();
+      final releaseResponse = Completer<void>();
+      var httpCalls = 0;
+
+      final biliHttp = dio.Dio()
+        ..httpClientAdapter = _RecordingAdapter((options) async {
+          httpCalls++;
+          if (!requestDispatched.isCompleted) {
+            requestDispatched.complete();
+          }
+          await releaseResponse.future;
+          return dio.ResponseBody.fromString(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': 'REUSED_VISIBLE_OK'},
+                },
+              ],
+            }),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+
+      final scheduler = TranslateScheduler(
+        lanes: TranslateLanePool(),
+        repository: repo,
+        patchStore: patchStore,
+        detector: _RecordingDetector(
+          onDetect: (_) async => const [
+            DetectedBox(
+              Rect.fromLTRB(0.25, 0.25, 0.75, 0.65),
+              DetectedClass.bubble,
+              0.92,
+            ),
+            DetectedBox(
+              Rect.fromLTRB(0.32, 0.30, 0.68, 0.60),
+              DetectedClass.textBubble,
+              0.95,
+            ),
+          ],
+        ),
+        ocr: _FixedOcr('VIS1'),
+        layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+      );
+
+      final settings = ValueNotifier(
+        const ImageTranslateSettings(
+          longPressDiscovered: true,
+          sourceOrder: ['bili', 'google'],
+        ),
+      );
+      final modelState = ValueNotifier(
+        const ModelDownloadState(ModelPhase.ready),
+      );
+      final controller = ReaderTranslateControllerImpl(
+        session: ReaderTranslateSession(
+          gid: 'r5-vis-gid',
+          galleryLanguage: 'japanese',
+          images: _CustomSourceImageSource(
+            fileCount: 1,
+            groupFn: (ser) => [ser],
+            resolveFn: (ser, {cancel}) async => TranslateImageRef(
+              ser: ser,
+              imageKey: 'eh:vis$ser',
+              loadBytes: () async => png,
+            ),
+          ),
+        ),
+        settingsListenable: settings,
+        updateSettings: (fn) async => settings.value = fn(settings.value),
+        modelStateListenable: modelState,
+        registry: ProviderRegistry(
+          nativeBridge: _StubNativeBridge(),
+          secretStore: InMemorySecretStore(),
+          httpClient: biliHttp,
+          isWindowsOverride: false,
+        ),
+        repository: repo,
+        patchStore: patchStore,
+        scheduler: scheduler,
+        deviceCondition: _StubProbe(),
+        shouldShowButton: true,
+        modelExpectedBytes: 0,
+        requireModelsReadyOnDevice: false,
+      );
+      addTearDown(() async {
+        await controller.dispose();
+        settings.dispose();
+        modelState.dispose();
+      });
+
+      final revealed = <int>[];
+      final sub = controller.events.listen((e) {
+        if (e is PageRevealed) {
+          revealed.add(e.ser);
+        }
+      });
+      addTearDown(sub.cancel);
+
+      await controller.setEnabled(true, sourceId: 'bili');
+      await requestDispatched.future.timeout(const Duration(seconds: 3));
+      expect(httpCalls, 1);
+
+      // Disable then re-enable same source while visible request is in-flight:
+      // controller must reuse the dispatched flight and refresh enableGeneration.
+      await controller.setEnabled(false);
+      await controller.setEnabled(true, sourceId: 'bili');
+
+      releaseResponse.complete();
+      await controller
+          .waitForPageFlightsForTest(1)
+          .timeout(const Duration(seconds: 3));
+
+      expect(httpCalls, 1);
+      final keyBili = BiliIndexProvider().resultKeyFor('zh-Hans');
+      final cached = await repo.getLayer('eh:vis1');
+      expect(
+        cached?.results[keyBili]?.currentVersion.texts['b0'],
+        'REUSED_VISIBLE_OK',
+      );
+      expect(controller.page(1).value.phase, PageTranslatePhase.ready);
+      expect(controller.page(1).value.bubbles.first.text, 'REUSED_VISIBLE_OK');
+      expect(revealed, contains(1));
     });
   });
 }
