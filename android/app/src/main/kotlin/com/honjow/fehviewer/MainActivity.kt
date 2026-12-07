@@ -15,6 +15,7 @@ import dev.darttools.flutter_android_volume_keydown.FlutterAndroidVolumeKeydownF
 
 class MainActivity: FlutterAndroidVolumeKeydownFragmentActivity() {
     private var updater: AndroidUpdater? = null
+    private var translateNative: ErosTranslateNativePlugin? = null
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -24,6 +25,8 @@ class MainActivity: FlutterAndroidVolumeKeydownFragmentActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         updater?.close()
         updater = null
+        translateNative?.close()
+        translateNative = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
@@ -50,6 +53,10 @@ class MainActivity: FlutterAndroidVolumeKeydownFragmentActivity() {
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         GeneratedPluginRegistrant.registerWith(flutterEngine)
         updater = AndroidUpdater(this, flutterEngine.dartExecutor.binaryMessenger)
+        translateNative = ErosTranslateNativePlugin(
+            applicationContext,
+            flutterEngine.dartExecutor.binaryMessenger,
+        )
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "eros/app_icon"

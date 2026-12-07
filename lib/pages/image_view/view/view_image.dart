@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -19,6 +20,8 @@ import 'package:get/get.dart';
 
 import '../common.dart';
 import '../controller/view_controller.dart';
+import '../translate/reader_bubble_menu.dart';
+import '../translate/translate_layer_painter.dart';
 import 'reader_image_gesture.dart';
 import 'view_widget.dart';
 
@@ -63,6 +66,9 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
       : null;
   double _acceptanceInitialScale = 1;
   double _gestureFittedScale = 1;
+  GestureDetails? _latestGestureDetails;
+  Size? _latestImagePixelSize;
+  final GlobalKey _imageSurfaceKey = GlobalKey();
   final int _acceptanceInstance =
       offlineAcceptanceEnabled &&
           const bool.fromEnvironment('EROS_DUO_ACCEPTANCE')
@@ -150,6 +156,7 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
   }
 
   void _recordReaderScale(GestureDetails? details) {
+    _latestGestureDetails = details;
     final totalScale = details?.totalScale;
     if (totalScale != null) {
       controller.recordReaderZoom(
@@ -161,6 +168,98 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
     if (_acceptanceScale != null) {
       _recordAcceptanceScale(details);
     }
+  }
+
+  Offset? _normalizedPointFor(Offset globalPosition) {
+    final box =
+        _imageSurfaceKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || box.size.isEmpty) {
+      return null;
+    }
+    final local = box.globalToLocal(globalPosition);
+    final layoutRect = Offset.zero & box.size;
+    final pixelSize = _latestImagePixelSize ?? vState.imageSizeMap[widget.imageSer];
+    Rect destRect;
+    if (pixelSize != null && !pixelSize.isEmpty) {
+      destRect = getDestinationRect(
+        rect: layoutRect,
+        inputSize: pixelSize,
+        fit: BoxFit.contain,
+      );
+      final gd = _latestGestureDetails;
+      if (gd != null && gd.totalScale != null && gd.offset != null) {
+        destRect = gd.calculateFinalDestinationRect(layoutRect, destRect);
+        if (gd.slidePageOffset != null) {
+          destRect = destRect.shift(gd.slidePageOffset!);
+        }
+      }
+    } else {
+      destRect = layoutRect;
+    }
+    if (destRect.isEmpty || !destRect.contains(local)) {
+      return null;
+    }
+    return Offset(
+      ((local.dx - destRect.left) / destRect.width).clamp(0.0, 1.0),
+      ((local.dy - destRect.top) / destRect.height).clamp(0.0, 1.0),
+    );
+  }
+
+  Future<void> _handleLongPressStart(
+    LongPressStartDetails details, {
+    required bool allowImageSheetFallback,
+  }) async {
+    final bridge = controller.translateBridge;
+    if (bridge != null &&
+        bridge.snapshot.enabled &&
+        !bridge.peekOriginal.value) {
+      final normalized = _normalizedPointFor(details.globalPosition);
+      if (normalized != null) {
+        final hit = bridge.controller.hitTest(widget.imageSer, normalized);
+        if (hit != null) {
+          vibrateUtil.medium();
+          await showReaderBubbleMenu(
+            context: context,
+            bridge: bridge,
+            hit: hit,
+          );
+          return;
+        }
+      }
+    }
+
+    if (!allowImageSheetFallback) {
+      return;
+    }
+    logger.t('long press');
+    vibrateUtil.medium();
+    final GalleryImage? currentImage =
+        vState.pageState?.imageMap[widget.imageSer];
+
+    logger.d('_currentImage ${currentImage?.toJson()}');
+
+    await showImageSheet(
+      context,
+      () => controller.reloadImage(
+        widget.imageSer,
+        changeSource: !controller.isImage509(widget.imageSer),
+      ),
+      imageUrl: currentImage?.imageUrl ?? '',
+      filePath: currentImage?.filePath,
+      tempPath: currentImage?.tempPath,
+      cacheKey: currentImage?.cacheKey,
+      originalCacheKey: currentImage?.getCacheKey(
+        currentImage.originImageUrl ?? '',
+      ),
+      origImageUrl: currentImage?.originImageUrl,
+      title: '${vState.pageState?.mainTitle} [${widget.imageSer}]',
+      ser: widget.imageSer,
+      gid: vState.pageState?.gid,
+      filename: currentImage?.filename,
+      isLocal:
+          vState.loadFrom == LoadFrom.download ||
+          vState.loadFrom == LoadFrom.archiver,
+    );
   }
 
   InitGestureConfigHandler get _initGestureConfigHandler =>
@@ -273,14 +372,40 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
         case LoadFrom.download:
           // 从已下载查看
           final path = vState.imagePathList[widget.imageSer - 1];
-          return fileImage(path);
+          final child = fileImage(path);
+          return controller.translateBridge == null
+              ? child
+              : GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onLongPressStart: (details) => unawaited(
+                    _handleLongPressStart(
+                      details,
+                      allowImageSheetFallback: false,
+                    ),
+                  ),
+                  child: child,
+                );
         case LoadFrom.gallery:
           // 从画廊页查看
           return getViewImage();
         case LoadFrom.archiver:
-          return archiverImage();
+          final child = archiverImage();
+          return controller.translateBridge == null
+              ? child
+              : GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onLongPressStart: (details) => unawaited(
+                    _handleLongPressStart(
+                      details,
+                      allowImageSheetFallback: false,
+                    ),
+                  ),
+                  child: child,
+                );
       }
     }();
+
+    image = KeyedSubtree(key: _imageSurfaceKey, child: image);
 
     final acceptanceScale = _acceptanceScale;
     if (acceptanceScale != null) {
@@ -328,7 +453,11 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
       if (state.extendedImageLoadState == LoadState.completed ||
           imageInfo != null) {
         // 加载完成 显示图片
-        controller.setScale100(imageInfo!, size);
+        _latestImagePixelSize = Size(
+          imageInfo!.image.width.toDouble(),
+          imageInfo.image.height.toDouble(),
+        );
+        controller.setScale100(imageInfo, size);
 
         // 重新设置图片容器大小
         if (vState.imageSizeMap[widget.imageSer] == null) {
@@ -373,29 +502,35 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
       return null;
     }
 
-    return path.isContentUri
-        ? ExtendedImage(
-            image: ExtendedSafImageProvider(Uri.parse(path)),
-            fit: BoxFit.contain,
-            clearMemoryCacheWhenDispose: true,
-            filterQuality: FilterQuality.medium,
-            enableSlideOutPage: widget.enableSlideOutPage,
-            mode: widget.mode,
-            initGestureConfigHandler: _initGestureConfigHandler,
-            onDoubleTap: widget.enableDoubleTap ? _onDoubleTap : null,
-            loadStateChanged: loadStateChanged,
-          )
-        : ExtendedImage(
-            image: ExtendedFileImageProvider(File(path)),
-            fit: BoxFit.contain,
-            clearMemoryCacheWhenDispose: true,
-            filterQuality: FilterQuality.medium,
-            enableSlideOutPage: widget.enableSlideOutPage,
-            mode: widget.mode,
-            initGestureConfigHandler: _initGestureConfigHandler,
-            onDoubleTap: widget.enableDoubleTap ? _onDoubleTap : null,
-            loadStateChanged: loadStateChanged,
-          );
+    return ReaderTranslatePaintHost(
+      ser: widget.imageSer,
+      bridge: controller.translateBridge,
+      builder: (context, afterPaintImage) => path.isContentUri
+          ? ExtendedImage(
+              image: ExtendedSafImageProvider(Uri.parse(path)),
+              fit: BoxFit.contain,
+              clearMemoryCacheWhenDispose: true,
+              filterQuality: FilterQuality.medium,
+              enableSlideOutPage: widget.enableSlideOutPage,
+              mode: widget.mode,
+              initGestureConfigHandler: _initGestureConfigHandler,
+              onDoubleTap: widget.enableDoubleTap ? _onDoubleTap : null,
+              loadStateChanged: loadStateChanged,
+              afterPaintImage: afterPaintImage,
+            )
+          : ExtendedImage(
+              image: ExtendedFileImageProvider(File(path)),
+              fit: BoxFit.contain,
+              clearMemoryCacheWhenDispose: true,
+              filterQuality: FilterQuality.medium,
+              enableSlideOutPage: widget.enableSlideOutPage,
+              mode: widget.mode,
+              initGestureConfigHandler: _initGestureConfigHandler,
+              onDoubleTap: widget.enableDoubleTap ? _onDoubleTap : null,
+              loadStateChanged: loadStateChanged,
+              afterPaintImage: afterPaintImage,
+            ),
+    );
   }
 
   /// 归档页查看
@@ -479,43 +614,15 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
 
   /// 网络图片 （从画廊页查看）
   Widget getViewImage() {
-    // 长按菜单
+    // 长按菜单（命中已译气泡走气泡菜单，其余走原图菜单）
     return GetBuilder<ViewExtController>(
       id: '$idImageListView${widget.imageSer}',
       builder: (logic) {
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onLongPress: () async {
-            logger.t('long press');
-            vibrateUtil.medium();
-            final GalleryImage? currentImage =
-                vState.pageState?.imageMap[widget.imageSer];
-
-            logger.d('_currentImage ${currentImage?.toJson()}');
-
-            showImageSheet(
-              context,
-              () => controller.reloadImage(
-                widget.imageSer,
-                changeSource: !controller.isImage509(widget.imageSer),
-              ),
-              imageUrl: currentImage?.imageUrl ?? '',
-              filePath: currentImage?.filePath,
-              tempPath: currentImage?.tempPath,
-              cacheKey: currentImage?.cacheKey,
-              originalCacheKey: currentImage?.getCacheKey(
-                currentImage.originImageUrl ?? '',
-              ),
-              origImageUrl: currentImage?.originImageUrl,
-              title: '${vState.pageState?.mainTitle} [${widget.imageSer}]',
-              ser: widget.imageSer,
-              gid: vState.pageState?.gid,
-              filename: currentImage?.filename,
-              isLocal:
-                  vState.loadFrom == LoadFrom.download ||
-                  vState.loadFrom == LoadFrom.archiver,
-            );
-          },
+          onLongPressStart: (details) => unawaited(
+            _handleLongPressStart(details, allowImageSheetFallback: true),
+          ),
           child: _buildViewImageWidgetProvider(),
         );
       },
@@ -672,7 +779,11 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
             // 图片加载完成
             void onLoadCompleted(ExtendedImageState state) {
               final ImageInfo? imageInfo = state.extendedImageInfo;
-              controller.setScale100(imageInfo!, context.mediaQuerySize);
+              _latestImagePixelSize = Size(
+                imageInfo!.image.width.toDouble(),
+                imageInfo.image.height.toDouble(),
+              );
+              controller.setScale100(imageInfo, context.mediaQuerySize);
 
               widget.imageSizeChanged?.call(
                 Size(

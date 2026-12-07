@@ -38,6 +38,7 @@ class MainFlutterWindow: BitsdojoWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     AppKitGlassPlugin.register(with: flutterViewController.registrar(forPlugin: "AppKitGlassPlugin"))
+    ErosTranslateNativePlugin.register(with: flutterViewController.registrar(forPlugin: "ErosTranslateNativePlugin"))
     updateChannel = SparkleUpdateChannel(messenger: flutterViewController.engine.binaryMessenger)
     (NSApplication.shared.delegate as? AppDelegate)?.sparkleUpdateChannel = updateChannel
     registerAppIconChannel(with: flutterViewController)

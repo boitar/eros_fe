@@ -17,7 +17,9 @@ import 'package:eros_fe/network/app_dio/pdio.dart';
 import 'package:eros_fe/network/request.dart';
 import 'package:eros_fe/pages/gallery/gallery_repository.dart';
 import 'package:eros_fe/pages/gallery/view/const.dart';
+import 'package:eros_fe/pages/image_view/translate/view_ext_reader_image_source.dart';
 import 'package:eros_fe/pages/tab/controller/download_view_controller.dart';
+import 'package:eros_fe/translate/translate.dart' hide CancelToken;
 import 'package:eros_fe/widget/liquid_glass_popup.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:get/get.dart';
@@ -54,6 +56,27 @@ class GalleryPageController extends GetxController
   final CacheController _cacheController = Get.find();
 
   final imageLoadLock = Lock();
+  String? _prewarmedTranslateGid;
+
+  void _maybePrewarmImageTranslate() {
+    if (!Get.isRegistered<ImageTranslateHost>()) {
+      return;
+    }
+    final request = buildGalleryPrewarmRequest(this);
+    if (request == null || _prewarmedTranslateGid == request.gid) {
+      return;
+    }
+    _prewarmedTranslateGid = request.gid;
+    unawaited(Get.find<ImageTranslateHost>().prewarmGallery(request));
+  }
+
+  void _cancelPrewarmImageTranslate() {
+    final gid = _prewarmedTranslateGid;
+    _prewarmedTranslateGid = null;
+    if (gid != null && Get.isRegistered<ImageTranslateHost>()) {
+      Get.find<ImageTranslateHost>().cancelPrewarm(gid);
+    }
+  }
 
   @override
   void onInit() {
@@ -119,6 +142,7 @@ class GalleryPageController extends GetxController
 
   @override
   void onClose() {
+    _cancelPrewarmImageTranslate();
     _readingProgressSubscription?.cancel();
     // The route's PrimaryScrollController owns this controller.
     scrollController = null;
@@ -223,6 +247,7 @@ class GalleryPageController extends GetxController
 
       gState.currentImagePage = 0;
       setImageAfterRequest(gState.galleryProvider?.galleryImages);
+      _maybePrewarmImageTranslate();
 
       // 评论
       gState.comments(gState.galleryProvider?.galleryComment);
@@ -302,6 +327,7 @@ class GalleryPageController extends GetxController
           _historyController.addHistory(_galleryProvider);
         });
       }
+      _maybePrewarmImageTranslate();
       return true;
     } else {
       return false;

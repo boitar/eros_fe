@@ -1,5 +1,5 @@
 # source 'https://github.com/CocoaPods/Specs.git'
-$iOSVersion = '15.5'
+$iOSVersion = '16.0'
 platform :ios, $iOSVersion
 # Pod::PICKER_MEDIA = false, Pod::PICKER_AUDIO = false
 
@@ -29,6 +29,15 @@ end
 
 require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
 
+# iOS uses native CoreML and Apple Translation.framework for on-device translation;
+# replace flutter_onnxruntime and google_mlkit_translation with zero-dependency stub pods
+# so onnxruntime-c/objc and MLKitTranslate/TFLite are omitted from the IPA (Android retains both).
+def flutter_get_plugins_list(dependencies_hash, platform)
+  super(dependencies_hash, platform).reject do |plugin|
+    %w[flutter_onnxruntime google_mlkit_translation].include?(plugin['name'])
+  end
+end
+
 flutter_ios_podfile_setup
 
 # pod 'GoogleMLKit/LanguageID'
@@ -36,6 +45,9 @@ flutter_ios_podfile_setup
 target 'Runner' do
   use_frameworks!
   use_modular_headers!
+
+  pod 'flutter_onnxruntime', :path => 'Runner/Podspecs/flutter_onnxruntime_stub'
+  pod 'google_mlkit_translation', :path => 'Runner/Podspecs/google_mlkit_translation_stub'
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
 end
@@ -52,6 +64,7 @@ post_install do |installer|
     google_mlkit_barcode_scanning
     google_mlkit_commons
     google_mlkit_language_id
+    google_mlkit_translation
   ]
 
   installer.pods_project.build_configurations.each do |config|

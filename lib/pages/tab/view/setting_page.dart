@@ -15,9 +15,11 @@ import 'package:eros_fe/const/eh_palette.dart';
 import 'package:eros_fe/index.dart';
 import 'package:eros_fe/network/sni_bypass/sni_bypass_models.dart';
 import 'package:eros_fe/pages/setting/advanced_setting_page.dart';
+import 'package:eros_fe/pages/setting/image_translate/image_translate_setting_page.dart';
 import 'package:eros_fe/pages/setting/layout_setting_page.dart';
 import 'package:eros_fe/pages/setting/read_setting_page.dart';
 import 'package:eros_fe/pages/tab/controller/setting_controller.dart';
+import 'package:eros_fe/translate/translate.dart';
 import 'package:eros_fe/utils/liquid_glass.dart';
 import 'package:eros_fe/widget/app_update_badge.dart';
 import 'package:eros_fe/widget/canvas_grain.dart';
@@ -149,6 +151,15 @@ class SettingTab extends GetView<SettingViewController> {
                                   value: () => readingDirectionLabels(
                                     context,
                                   )[ehSettingService.viewMode.value],
+                                ),
+                                _SettingLink(
+                                  icon: CupertinoIcons.textformat,
+                                  title: l10n.img_tr_title,
+                                  route: EHRoutes.imageTranslateSetting,
+                                  valueWidget:
+                                      const _ImageTranslateSummaryText(),
+                                  semanticValue: () =>
+                                      imageTranslateSettingSummary(context),
                                 ),
                                 _SettingLink(
                                   icon: CupertinoIcons.search,
@@ -347,6 +358,27 @@ class SettingLargeTitle extends StatelessWidget {
               .navLargeTitleTextStyle
               .copyWith(color: ehTheme.palette.text1.resolveFrom(context)),
         ),
+      ),
+    );
+  }
+}
+
+/// Reactive summary text for the Image Translation row in [SettingTab].
+class _ImageTranslateSummaryText extends StatelessWidget {
+  const _ImageTranslateSummaryText();
+
+  @override
+  Widget build(BuildContext context) {
+    if (!Get.isRegistered<ImageTranslateHost>()) {
+      return Text(L10n.of(context).img_tr_off);
+    }
+    final host = Get.find<ImageTranslateHost>();
+    return ValueListenableBuilder<ImageTranslateSettings>(
+      valueListenable: host.settings,
+      builder: (context, settings, _) => Text(
+        imageTranslateSettingSummary(context, settings: settings),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       ),
     );
   }
@@ -724,6 +756,15 @@ class _SplitMasterSettingsViewState extends State<_SplitMasterSettingsView> {
                 currentValue: readingDirectionLabels(
                   context,
                 )[ehSettingService.viewMode.value],
+              ),
+              _SplitCategoryItem(
+                icon: CupertinoIcons.textformat,
+                title: l10n.img_tr_title,
+                route: EHRoutes.imageTranslateSetting,
+                currentValue: imageTranslateSettingSummary(context),
+                trailingWidget: const _ImageTranslateSummaryText(),
+                semanticValueBuilder: () =>
+                    imageTranslateSettingSummary(context),
               ),
               _SplitCategoryItem(
                 icon: CupertinoIcons.search,

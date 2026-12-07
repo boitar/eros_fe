@@ -111,6 +111,7 @@ class ReaderSurfaceLayout extends StatefulWidget {
     this.fillScreen = false,
     this.nativeChrome = false,
     this.glassChrome = false,
+    this.translateOverlay,
   });
 
   final AdaptiveEnvironmentSnapshot environment;
@@ -122,6 +123,7 @@ class ReaderSurfaceLayout extends StatefulWidget {
   final double bottomBarHeight;
   final ReaderSurfacePreference preference;
   final bool singlePage;
+  final Widget? translateOverlay;
 
   /// Images ignore the safe area; the bars still avoid it.
   final bool fillScreen;
@@ -284,6 +286,8 @@ class _ReaderSurfaceLayoutState extends State<ReaderSurfaceLayout> {
                 ),
               ),
             ),
+            if (widget.translateOverlay != null)
+              Positioned.fill(child: widget.translateOverlay!),
           ],
         ),
       );
@@ -356,6 +360,8 @@ class _ReaderSurfaceLayoutState extends State<ReaderSurfaceLayout> {
                 ),
               ),
             ),
+            if (widget.translateOverlay != null)
+              Positioned.fill(child: widget.translateOverlay!),
           ],
         ),
       );
@@ -409,6 +415,8 @@ class _ReaderSurfaceLayoutState extends State<ReaderSurfaceLayout> {
               ),
             ),
           ),
+          if (widget.translateOverlay != null)
+            Positioned.fill(child: widget.translateOverlay!),
         ],
       ),
     );

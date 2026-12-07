@@ -9803,6 +9803,1601 @@ class L10n {
       args: [],
     );
   }
+
+  /// `Image Translation`
+  String get img_tr_title {
+    return Intl.message(
+      'Image Translation',
+      name: 'img_tr_title',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Off`
+  String get img_tr_off {
+    return Intl.message('Off', name: 'img_tr_off', desc: '', args: []);
+  }
+
+  /// `Translate`
+  String get img_tr_button_label {
+    return Intl.message(
+      'Translate',
+      name: 'img_tr_button_label',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `On · {percent}%`
+  String img_tr_semantic_on_progress(Object percent) {
+    return Intl.message(
+      'On · $percent%',
+      name: 'img_tr_semantic_on_progress',
+      desc: '',
+      args: [percent],
+    );
+  }
+
+  /// `On`
+  String get img_tr_semantic_on {
+    return Intl.message('On', name: 'img_tr_semantic_on', desc: '', args: []);
+  }
+
+  /// `Off`
+  String get img_tr_semantic_off {
+    return Intl.message('Off', name: 'img_tr_semantic_off', desc: '', args: []);
+  }
+
+  /// `Switch source`
+  String get img_tr_action_switch_source {
+    return Intl.message(
+      'Switch source',
+      name: 'img_tr_action_switch_source',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Retranslate page`
+  String get img_tr_action_retranslate_page {
+    return Intl.message(
+      'Retranslate page',
+      name: 'img_tr_action_retranslate_page',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Retranslate gallery`
+  String get img_tr_action_retranslate_gallery {
+    return Intl.message(
+      'Retranslate gallery',
+      name: 'img_tr_action_retranslate_gallery',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Translation Settings…`
+  String get img_tr_action_settings {
+    return Intl.message(
+      'Translation Settings…',
+      name: 'img_tr_action_settings',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Translate this gallery`
+  String get img_tr_menu_enable_gallery {
+    return Intl.message(
+      'Translate this gallery',
+      name: 'img_tr_menu_enable_gallery',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Turn off translation for this gallery`
+  String get img_tr_menu_disable_gallery {
+    return Intl.message(
+      'Turn off translation for this gallery',
+      name: 'img_tr_menu_disable_gallery',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Pick a source to start translating`
+  String get img_tr_menu_pick_source_start {
+    return Intl.message(
+      'Pick a source to start translating',
+      name: 'img_tr_menu_pick_source_start',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sources · Switch anytime, cached results stay`
+  String get img_tr_menu_sources_header {
+    return Intl.message(
+      'Sources · Switch anytime, cached results stay',
+      name: 'img_tr_menu_sources_header',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Showing`
+  String get img_tr_status_showing {
+    return Intl.message(
+      'Showing',
+      name: 'img_tr_status_showing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Cached for this page · instant switch`
+  String get img_tr_status_cached {
+    return Intl.message(
+      'Cached for this page · instant switch',
+      name: 'img_tr_status_cached',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not translated yet`
+  String get img_tr_status_not_yet {
+    return Intl.message(
+      'Not translated yet',
+      name: 'img_tr_status_not_yet',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Translating this page…`
+  String get img_tr_status_translating_page {
+    return Intl.message(
+      'Translating this page…',
+      name: 'img_tr_status_translating_page',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Failed on this page · tap to retry`
+  String get img_tr_status_failed_retry {
+    return Intl.message(
+      'Failed on this page · tap to retry',
+      name: 'img_tr_status_failed_retry',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Long-press Translate to switch source or retranslate`
+  String get img_tr_coach_title {
+    return Intl.message(
+      'Long-press Translate to switch source or retranslate',
+      name: 'img_tr_coach_title',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Hold and slide onto an item, release to select`
+  String get img_tr_coach_subtitle {
+    return Intl.message(
+      'Hold and slide onto an item, release to select',
+      name: 'img_tr_coach_subtitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Preparing models…`
+  String get img_tr_phase_model {
+    return Intl.message(
+      'Preparing models…',
+      name: 'img_tr_phase_model',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Detecting text`
+  String get img_tr_phase_detecting {
+    return Intl.message(
+      'Detecting text',
+      name: 'img_tr_phase_detecting',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Recognizing text`
+  String get img_tr_phase_recognizing {
+    return Intl.message(
+      'Recognizing text',
+      name: 'img_tr_phase_recognizing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Translating…`
+  String get img_tr_phase_translating {
+    return Intl.message(
+      'Translating…',
+      name: 'img_tr_phase_translating',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Typesetting`
+  String get img_tr_phase_rendering {
+    return Intl.message(
+      'Typesetting',
+      name: 'img_tr_phase_rendering',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Translated`
+  String get img_tr_phase_ready {
+    return Intl.message(
+      'Translated',
+      name: 'img_tr_phase_ready',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Queued`
+  String get img_tr_phase_queued {
+    return Intl.message(
+      'Queued',
+      name: 'img_tr_phase_queued',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Translation failed`
+  String get img_tr_phase_failed {
+    return Intl.message(
+      'Translation failed',
+      name: 'img_tr_phase_failed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Source unavailable or rate-limited`
+  String get img_tr_notice_switch_source {
+    return Intl.message(
+      'Source unavailable or rate-limited',
+      name: 'img_tr_notice_switch_source',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Switch to {source}`
+  String img_tr_notice_switch_action(Object source) {
+    return Intl.message(
+      'Switch to $source',
+      name: 'img_tr_notice_switch_action',
+      desc: '',
+      args: [source],
+    );
+  }
+
+  /// `Download recognition models ({size}) to translate`
+  String img_tr_notice_model_required(Object size) {
+    return Intl.message(
+      'Download recognition models ($size) to translate',
+      name: 'img_tr_notice_model_required',
+      desc: '',
+      args: [size],
+    );
+  }
+
+  /// `Download`
+  String get img_tr_notice_download {
+    return Intl.message(
+      'Download',
+      name: 'img_tr_notice_download',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Language pack needed ({from} → {to})`
+  String img_tr_notice_lang_pack(Object from, Object to) {
+    return Intl.message(
+      'Language pack needed ($from → $to)',
+      name: 'img_tr_notice_lang_pack',
+      desc: '',
+      args: [from, to],
+    );
+  }
+
+  /// `On-device recognition is slow. Switch to Cloud Recognition in settings?`
+  String get img_tr_notice_cloud_ocr {
+    return Intl.message(
+      'On-device recognition is slow. Switch to Cloud Recognition in settings?',
+      name: 'img_tr_notice_cloud_ocr',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Retranslate the whole gallery with a paid API? Estimated cost: {cost}`
+  String img_tr_notice_confirm_paid(Object cost) {
+    return Intl.message(
+      'Retranslate the whole gallery with a paid API? Estimated cost: $cost',
+      name: 'img_tr_notice_confirm_paid',
+      desc: '',
+      args: [cost],
+    );
+  }
+
+  /// `Retranslate the whole gallery with a paid API?`
+  String get img_tr_notice_confirm_paid_unknown {
+    return Intl.message(
+      'Retranslate the whole gallery with a paid API?',
+      name: 'img_tr_notice_confirm_paid_unknown',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Original: {text}`
+  String img_tr_bubble_original_prefix(Object text) {
+    return Intl.message(
+      'Original: $text',
+      name: 'img_tr_bubble_original_prefix',
+      desc: '',
+      args: [text],
+    );
+  }
+
+  /// `Show original`
+  String get img_tr_bubble_show_original {
+    return Intl.message(
+      'Show original',
+      name: 'img_tr_bubble_show_original',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Show translation`
+  String get img_tr_bubble_show_translation {
+    return Intl.message(
+      'Show translation',
+      name: 'img_tr_bubble_show_translation',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Switch source for this bubble`
+  String get img_tr_bubble_switch_source {
+    return Intl.message(
+      'Switch source for this bubble',
+      name: 'img_tr_bubble_switch_source',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Retranslate this bubble`
+  String get img_tr_bubble_retranslate {
+    return Intl.message(
+      'Retranslate this bubble',
+      name: 'img_tr_bubble_retranslate',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Re-recognize text (OCR)`
+  String get img_tr_bubble_rerecognize {
+    return Intl.message(
+      'Re-recognize text (OCR)',
+      name: 'img_tr_bubble_rerecognize',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Edit translation…`
+  String get img_tr_bubble_edit {
+    return Intl.message(
+      'Edit translation…',
+      name: 'img_tr_bubble_edit',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Version history ({current}/{total})`
+  String img_tr_bubble_version_select(Object current, Object total) {
+    return Intl.message(
+      'Version history ($current/$total)',
+      name: 'img_tr_bubble_version_select',
+      desc: '',
+      args: [current, total],
+    );
+  }
+
+  /// `Version {version}`
+  String img_tr_bubble_version_item(Object version) {
+    return Intl.message(
+      'Version $version',
+      name: 'img_tr_bubble_version_item',
+      desc: '',
+      args: [version],
+    );
+  }
+
+  /// `Restore page source`
+  String get img_tr_bubble_restore_page {
+    return Intl.message(
+      'Restore page source',
+      name: 'img_tr_bubble_restore_page',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Show Translate button in reader`
+  String get img_tr_set_show_button {
+    return Intl.message(
+      'Show Translate button in reader',
+      name: 'img_tr_set_show_button',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `When off, the Translate button is hidden and recognition models will not download.`
+  String get img_tr_set_show_button_footer {
+    return Intl.message(
+      'When off, the Translate button is hidden and recognition models will not download.',
+      name: 'img_tr_set_show_button_footer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Translate to`
+  String get img_tr_set_target_lang {
+    return Intl.message(
+      'Translate to',
+      name: 'img_tr_set_target_lang',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `When opening a gallery`
+  String get img_tr_set_on_open {
+    return Intl.message(
+      'When opening a gallery',
+      name: 'img_tr_set_on_open',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Remember per gallery`
+  String get img_tr_set_on_open_remember {
+    return Intl.message(
+      'Remember per gallery',
+      name: 'img_tr_set_on_open_remember',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Always show original first`
+  String get img_tr_set_on_open_original {
+    return Intl.message(
+      'Always show original first',
+      name: 'img_tr_set_on_open_original',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Auto-translate non-target language`
+  String get img_tr_set_on_open_auto {
+    return Intl.message(
+      'Auto-translate non-target language',
+      name: 'img_tr_set_on_open_auto',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Auto-translate only uses on-device or free sources and never invokes paid APIs automatically.`
+  String get img_tr_set_on_open_footer {
+    return Intl.message(
+      'Auto-translate only uses on-device or free sources and never invokes paid APIs automatically.',
+      name: 'img_tr_set_on_open_footer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Translation Sources`
+  String get img_tr_set_sources_header {
+    return Intl.message(
+      'Translation Sources',
+      name: 'img_tr_set_sources_header',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Drag to reorder. The first source is the default (built-in sources cannot be deleted). Long-press Translate while reading to switch anytime.`
+  String get img_tr_set_sources_footer {
+    return Intl.message(
+      'Drag to reorder. The first source is the default (built-in sources cannot be deleted). Long-press Translate while reading to switch anytime.',
+      name: 'img_tr_set_sources_footer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Default`
+  String get img_tr_set_default_badge {
+    return Intl.message(
+      'Default',
+      name: 'img_tr_set_default_badge',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add API source…`
+  String get img_tr_set_add_api {
+    return Intl.message(
+      'Add API source…',
+      name: 'img_tr_set_add_api',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `When a source fails`
+  String get img_tr_set_on_error {
+    return Intl.message(
+      'When a source fails',
+      name: 'img_tr_set_on_error',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Ask me to switch`
+  String get img_tr_set_on_error_ask {
+    return Intl.message(
+      'Ask me to switch',
+      name: 'img_tr_set_on_error_ask',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Auto-switch to next free source`
+  String get img_tr_set_on_error_free {
+    return Intl.message(
+      'Auto-switch to next free source',
+      name: 'img_tr_set_on_error_free',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Request timeout`
+  String get img_tr_set_timeout {
+    return Intl.message(
+      'Request timeout',
+      name: 'img_tr_set_timeout',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{seconds}s`
+  String img_tr_set_timeout_seconds(Object seconds) {
+    return Intl.message(
+      '${seconds}s',
+      name: 'img_tr_set_timeout_seconds',
+      desc: '',
+      args: [seconds],
+    );
+  }
+
+  /// `Unlimited (wait forever)`
+  String get img_tr_set_timeout_unlimited {
+    return Intl.message(
+      'Unlimited (wait forever)',
+      name: 'img_tr_set_timeout_unlimited',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Auto-switch fallback on timeout`
+  String get img_tr_set_fallback_on_timeout {
+    return Intl.message(
+      'Auto-switch fallback on timeout',
+      name: 'img_tr_set_fallback_on_timeout',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Increase the timeout or choose Unlimited for slower high-quality APIs. When auto-switch on timeout is off, timeouts only prompt to retry without leaving your chosen source.`
+  String get img_tr_set_timeout_footer {
+    return Intl.message(
+      'Increase the timeout or choose Unlimited for slower high-quality APIs. When auto-switch on timeout is off, timeouts only prompt to retry without leaving your chosen source.',
+      name: 'img_tr_set_timeout_footer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Timeout is set to Unlimited; requests wait until the server responds and timeout fallback is disabled.`
+  String get img_tr_set_timeout_unlimited_footer {
+    return Intl.message(
+      'Timeout is set to Unlimited; requests wait until the server responds and timeout fallback is disabled.',
+      name: 'img_tr_set_timeout_unlimited_footer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Typesetting`
+  String get img_tr_set_typeset_header {
+    return Intl.message(
+      'Typesetting',
+      name: 'img_tr_set_typeset_header',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Hold to peek original`
+  String get img_tr_set_preview_hold {
+    return Intl.message(
+      'Hold to peek original',
+      name: 'img_tr_set_preview_hold',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Original`
+  String get img_tr_set_preview_original {
+    return Intl.message(
+      'Original',
+      name: 'img_tr_set_preview_original',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Font`
+  String get img_tr_set_font {
+    return Intl.message('Font', name: 'img_tr_set_font', desc: '', args: []);
+  }
+
+  /// `System Sans`
+  String get img_tr_set_font_system {
+    return Intl.message(
+      'System Sans',
+      name: 'img_tr_set_font_system',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Song / Serif`
+  String get img_tr_set_font_song {
+    return Intl.message(
+      'Song / Serif',
+      name: 'img_tr_set_font_song',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Kai / Script`
+  String get img_tr_set_font_kai {
+    return Intl.message(
+      'Kai / Script',
+      name: 'img_tr_set_font_kai',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Font size`
+  String get img_tr_set_font_size {
+    return Intl.message(
+      'Font size',
+      name: 'img_tr_set_font_size',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Adapt per bubble`
+  String get img_tr_set_font_size_bubble {
+    return Intl.message(
+      'Adapt per bubble',
+      name: 'img_tr_set_font_size_bubble',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Unify across page`
+  String get img_tr_set_font_size_page {
+    return Intl.message(
+      'Unify across page',
+      name: 'img_tr_set_font_size_page',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Sound effects (SFX)`
+  String get img_tr_set_sfx {
+    return Intl.message(
+      'Sound effects (SFX)',
+      name: 'img_tr_set_sfx',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Keep original`
+  String get img_tr_set_sfx_keep {
+    return Intl.message(
+      'Keep original',
+      name: 'img_tr_set_sfx_keep',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Horizontal text`
+  String get img_tr_set_horizontal {
+    return Intl.message(
+      'Horizontal text',
+      name: 'img_tr_set_horizontal',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Follow original`
+  String get img_tr_set_horizontal_follow {
+    return Intl.message(
+      'Follow original',
+      name: 'img_tr_set_horizontal_follow',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Always horizontal`
+  String get img_tr_set_horizontal_h {
+    return Intl.message(
+      'Always horizontal',
+      name: 'img_tr_set_horizontal_h',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Always vertical`
+  String get img_tr_set_horizontal_v {
+    return Intl.message(
+      'Always vertical',
+      name: 'img_tr_set_horizontal_v',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Pre-translation`
+  String get img_tr_set_prefetch_header {
+    return Intl.message(
+      'Pre-translation',
+      name: 'img_tr_set_prefetch_header',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Pages ahead`
+  String get img_tr_set_prefetch_ahead {
+    return Intl.message(
+      'Pages ahead',
+      name: 'img_tr_set_prefetch_ahead',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Auto`
+  String get img_tr_set_prefetch_auto {
+    return Intl.message(
+      'Auto',
+      name: 'img_tr_set_prefetch_auto',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{count} pages`
+  String img_tr_set_prefetch_pages(Object count) {
+    return Intl.message(
+      '$count pages',
+      name: 'img_tr_set_prefetch_pages',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `Pre-translate on Wi-Fi only`
+  String get img_tr_set_wifi_only {
+    return Intl.message(
+      'Pre-translate on Wi-Fi only',
+      name: 'img_tr_set_wifi_only',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Pause in Low Power Mode`
+  String get img_tr_set_low_power {
+    return Intl.message(
+      'Pause in Low Power Mode',
+      name: 'img_tr_set_low_power',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `When paused, only the currently visible page is translated.`
+  String get img_tr_set_prefetch_footer {
+    return Intl.message(
+      'When paused, only the currently visible page is translated.',
+      name: 'img_tr_set_prefetch_footer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Recognition & Storage`
+  String get img_tr_set_recog_header {
+    return Intl.message(
+      'Recognition & Storage',
+      name: 'img_tr_set_recog_header',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Recognition mode`
+  String get img_tr_set_recog_mode {
+    return Intl.message(
+      'Recognition mode',
+      name: 'img_tr_set_recog_mode',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `On-device`
+  String get img_tr_set_recog_on_device {
+    return Intl.message(
+      'On-device',
+      name: 'img_tr_set_recog_on_device',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Cloud recognition`
+  String get img_tr_set_recog_cloud {
+    return Intl.message(
+      'Cloud recognition',
+      name: 'img_tr_set_recog_cloud',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Warning: Full-page images will be uploaded when Cloud recognition is selected.`
+  String get img_tr_set_recog_cloud_warning {
+    return Intl.message(
+      'Warning: Full-page images will be uploaded when Cloud recognition is selected.',
+      name: 'img_tr_set_recog_cloud_warning',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Recognition models`
+  String get img_tr_set_models {
+    return Intl.message(
+      'Recognition models',
+      name: 'img_tr_set_models',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Ready`
+  String get img_tr_set_models_ready {
+    return Intl.message(
+      'Ready',
+      name: 'img_tr_set_models_ready',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not downloaded`
+  String get img_tr_set_models_not_downloaded {
+    return Intl.message(
+      'Not downloaded',
+      name: 'img_tr_set_models_not_downloaded',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Delete models`
+  String get img_tr_set_models_delete {
+    return Intl.message(
+      'Delete models',
+      name: 'img_tr_set_models_delete',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Translation cache`
+  String get img_tr_set_cache {
+    return Intl.message(
+      'Translation cache',
+      name: 'img_tr_set_cache',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{galleries} galleries · {size}`
+  String img_tr_set_cache_summary(Object galleries, Object size) {
+    return Intl.message(
+      '$galleries galleries · $size',
+      name: 'img_tr_set_cache_summary',
+      desc: '',
+      args: [galleries, size],
+    );
+  }
+
+  /// `Keep cache for`
+  String get img_tr_set_cache_retention {
+    return Intl.message(
+      'Keep cache for',
+      name: 'img_tr_set_cache_retention',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `7 days`
+  String get img_tr_set_cache_7d {
+    return Intl.message(
+      '7 days',
+      name: 'img_tr_set_cache_7d',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `30 days`
+  String get img_tr_set_cache_30d {
+    return Intl.message(
+      '30 days',
+      name: 'img_tr_set_cache_30d',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Forever`
+  String get img_tr_set_cache_forever {
+    return Intl.message(
+      'Forever',
+      name: 'img_tr_set_cache_forever',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Clear all translation cache`
+  String get img_tr_set_cache_clear {
+    return Intl.message(
+      'Clear all translation cache',
+      name: 'img_tr_set_cache_clear',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `On-device translation and recognition work completely offline. Online sources only receive recognized text, not images.`
+  String get img_tr_set_privacy_footer {
+    return Intl.message(
+      'On-device translation and recognition work completely offline. Online sources only receive recognized text, not images.',
+      name: 'img_tr_set_privacy_footer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add API Source`
+  String get img_tr_api_title {
+    return Intl.message(
+      'Add API Source',
+      name: 'img_tr_api_title',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `OpenAI Compatible`
+  String get img_tr_api_kind_openai {
+    return Intl.message(
+      'OpenAI Compatible',
+      name: 'img_tr_api_kind_openai',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `DeepL`
+  String get img_tr_api_kind_deepl {
+    return Intl.message(
+      'DeepL',
+      name: 'img_tr_api_kind_deepl',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Custom`
+  String get img_tr_api_kind_custom {
+    return Intl.message(
+      'Custom',
+      name: 'img_tr_api_kind_custom',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Name`
+  String get img_tr_api_name {
+    return Intl.message('Name', name: 'img_tr_api_name', desc: '', args: []);
+  }
+
+  /// `Endpoint URL`
+  String get img_tr_api_endpoint {
+    return Intl.message(
+      'Endpoint URL',
+      name: 'img_tr_api_endpoint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `API Key`
+  String get img_tr_api_key {
+    return Intl.message('API Key', name: 'img_tr_api_key', desc: '', args: []);
+  }
+
+  /// `Model`
+  String get img_tr_api_model {
+    return Intl.message('Model', name: 'img_tr_api_model', desc: '', args: []);
+  }
+
+  /// `Price (CNY / 1K tokens)`
+  String get img_tr_api_price {
+    return Intl.message(
+      'Price (CNY / 1K tokens)',
+      name: 'img_tr_api_price',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Estimated ~¥{cost} / page`
+  String img_tr_api_estimate_per_page(Object cost) {
+    return Intl.message(
+      'Estimated ~¥$cost / page',
+      name: 'img_tr_api_estimate_per_page',
+      desc: '',
+      args: [cost],
+    );
+  }
+
+  /// `Test connection`
+  String get img_tr_api_test {
+    return Intl.message(
+      'Test connection',
+      name: 'img_tr_api_test',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Testing…`
+  String get img_tr_api_testing {
+    return Intl.message(
+      'Testing…',
+      name: 'img_tr_api_testing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Connection succeeded`
+  String get img_tr_api_test_ok {
+    return Intl.message(
+      'Connection succeeded',
+      name: 'img_tr_api_test_ok',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Connection failed`
+  String get img_tr_api_test_fail {
+    return Intl.message(
+      'Connection failed',
+      name: 'img_tr_api_test_fail',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Language pack downloaded`
+  String get img_tr_pack_ready {
+    return Intl.message(
+      'Language pack downloaded',
+      name: 'img_tr_pack_ready',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Download language pack`
+  String get img_tr_pack_missing {
+    return Intl.message(
+      'Download language pack',
+      name: 'img_tr_pack_missing',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Downloading language pack…`
+  String get img_tr_pack_downloading {
+    return Intl.message(
+      'Downloading language pack…',
+      name: 'img_tr_pack_downloading',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not supported on this device`
+  String get img_tr_pack_unsupported {
+    return Intl.message(
+      'Not supported on this device',
+      name: 'img_tr_pack_unsupported',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Offline · Free`
+  String get img_tr_cost_offline {
+    return Intl.message(
+      'Offline · Free',
+      name: 'img_tr_cost_offline',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Free`
+  String get img_tr_cost_free {
+    return Intl.message('Free', name: 'img_tr_cost_free', desc: '', args: []);
+  }
+
+  /// `Paid API`
+  String get img_tr_cost_paid {
+    return Intl.message(
+      'Paid API',
+      name: 'img_tr_cost_paid',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Image translation service is not initialized yet.`
+  String get img_tr_service_unavailable {
+    return Intl.message(
+      'Image translation service is not initialized yet.',
+      name: 'img_tr_service_unavailable',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Recognition failed: {reason}`
+  String img_tr_notice_recog_failed(Object reason) {
+    return Intl.message(
+      'Recognition failed: $reason',
+      name: 'img_tr_notice_recog_failed',
+      desc: '',
+      args: [reason],
+    );
+  }
+
+  /// `{source} failed: {reason}`
+  String img_tr_notice_source_failed(Object source, Object reason) {
+    return Intl.message(
+      '$source failed: $reason',
+      name: 'img_tr_notice_source_failed',
+      desc: '',
+      args: [source, reason],
+    );
+  }
+
+  /// `{source} failed: {reason}`
+  String img_tr_notice_switch_reason(Object source, Object reason) {
+    return Intl.message(
+      '$source failed: $reason',
+      name: 'img_tr_notice_switch_reason',
+      desc: '',
+      args: [source, reason],
+    );
+  }
+
+  /// `Retry`
+  String get img_tr_notice_retry {
+    return Intl.message(
+      'Retry',
+      name: 'img_tr_notice_retry',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Recognition Models (Required · ~127 MB)`
+  String get img_tr_set_models_section_header {
+    return Intl.message(
+      'Recognition Models (Required · ~127 MB)',
+      name: 'img_tr_set_models_section_header',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Not downloaded · Required`
+  String get img_tr_set_models_required_badge {
+    return Intl.message(
+      'Not downloaded · Required',
+      name: 'img_tr_set_models_required_badge',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Download failed`
+  String get img_tr_set_models_failed_badge {
+    return Intl.message(
+      'Download failed',
+      name: 'img_tr_set_models_failed_badge',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Ready · ~127 MB`
+  String get img_tr_set_models_ready_badge {
+    return Intl.message(
+      'Ready · ~127 MB',
+      name: 'img_tr_set_models_ready_badge',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `On-device bubble detection & Japanese OCR models. Required before using System or Google Translate.`
+  String get img_tr_set_models_desc {
+    return Intl.message(
+      'On-device bubble detection & Japanese OCR models. Required before using System or Google Translate.',
+      name: 'img_tr_set_models_desc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Download Now`
+  String get img_tr_set_models_download_now {
+    return Intl.message(
+      'Download Now',
+      name: 'img_tr_set_models_download_now',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Model Files & Licenses`
+  String get img_tr_set_models_details {
+    return Intl.message(
+      'Model Files & Licenses',
+      name: 'img_tr_set_models_details',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Storage`
+  String get img_tr_set_storage_header {
+    return Intl.message(
+      'Storage',
+      name: 'img_tr_set_storage_header',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Test Translation`
+  String get img_tr_set_test_translate {
+    return Intl.message(
+      'Test Translation',
+      name: 'img_tr_set_test_translate',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Success: {text}`
+  String img_tr_set_test_translate_ok(Object text) {
+    return Intl.message(
+      'Success: $text',
+      name: 'img_tr_set_test_translate_ok',
+      desc: '',
+      args: [text],
+    );
+  }
+
+  /// `Failed: {reason}`
+  String img_tr_set_test_translate_fail(Object reason) {
+    return Intl.message(
+      'Failed: $reason',
+      name: 'img_tr_set_test_translate_fail',
+      desc: '',
+      args: [reason],
+    );
+  }
+
+  /// `Out-of-bubble Text`
+  String get img_tr_set_free_text {
+    return Intl.message(
+      'Out-of-bubble Text',
+      name: 'img_tr_set_free_text',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Off`
+  String get img_tr_set_free_text_off {
+    return Intl.message(
+      'Off',
+      name: 'img_tr_set_free_text_off',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Dialogue & narration`
+  String get img_tr_set_free_text_dialogue {
+    return Intl.message(
+      'Dialogue & narration',
+      name: 'img_tr_set_free_text_dialogue',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `All (incl. SFX)`
+  String get img_tr_set_free_text_all {
+    return Intl.message(
+      'All (incl. SFX)',
+      name: 'img_tr_set_free_text_all',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Edit Translate API`
+  String get img_tr_api_edit_title {
+    return Intl.message(
+      'Edit Translate API',
+      name: 'img_tr_api_edit_title',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Leave blank to keep existing`
+  String get img_tr_api_key_keep_hint {
+    return Intl.message(
+      'Leave blank to keep existing',
+      name: 'img_tr_api_key_keep_hint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Confirm before translating`
+  String get img_tr_api_confirm_paid {
+    return Intl.message(
+      'Confirm before translating',
+      name: 'img_tr_api_confirm_paid',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `When on, prompts once per gallery before translating with this paid source. When off, starts translating immediately.`
+  String get img_tr_api_confirm_paid_desc {
+    return Intl.message(
+      'When on, prompts once per gallery before translating with this paid source. When off, starts translating immediately.',
+      name: 'img_tr_api_confirm_paid_desc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Current default`
+  String get img_tr_status_current_default {
+    return Intl.message(
+      'Current default',
+      name: 'img_tr_status_current_default',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Default: {source} · {tier}`
+  String img_tr_menu_default_source_subtitle(Object source, Object tier) {
+    return Intl.message(
+      'Default: $source · $tier',
+      name: 'img_tr_menu_default_source_subtitle',
+      desc: '',
+      args: [source, tier],
+    );
+  }
+
+  /// `Translate with paid source "{source}" (~{cost}/page)?`
+  String img_tr_notice_confirm_paid_enable(Object source, Object cost) {
+    return Intl.message(
+      'Translate with paid source "$source" (~$cost/page)?',
+      name: 'img_tr_notice_confirm_paid_enable',
+      desc: '',
+      args: [source, cost],
+    );
+  }
+
+  /// `Translate with paid source "{source}"?`
+  String img_tr_notice_confirm_paid_enable_unknown(Object source) {
+    return Intl.message(
+      'Translate with paid source "$source"?',
+      name: 'img_tr_notice_confirm_paid_enable_unknown',
+      desc: '',
+      args: [source],
+    );
+  }
+
+  /// `Continue`
+  String get img_tr_notice_continue_translate {
+    return Intl.message(
+      'Continue',
+      name: 'img_tr_notice_continue_translate',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Use {source}`
+  String img_tr_notice_use_free_source(Object source) {
+    return Intl.message(
+      'Use $source',
+      name: 'img_tr_notice_use_free_source',
+      desc: '',
+      args: [source],
+    );
+  }
+
+  /// `Model`
+  String get img_tr_bili_model {
+    return Intl.message('Model', name: 'img_tr_bili_model', desc: '', args: []);
+  }
+
+  /// `Index-Translate-9B (Recommended · Faster)`
+  String get img_tr_bili_model_9b {
+    return Intl.message(
+      'Index-Translate-9B (Recommended · Faster)',
+      name: 'img_tr_bili_model_9b',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Index-Translate-35B-A3B (Larger · Occasional 504)`
+  String get img_tr_bili_model_35b {
+    return Intl.message(
+      'Index-Translate-35B-A3B (Larger · Occasional 504)',
+      name: 'img_tr_bili_model_35b',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Bilibili official free public translation API (no key required). Sends OCR text only and never uploads original images. Experimental service with no SLA; switch or fall back to Google or System Translate if rate-limited or experiencing 504 errors.`
+  String get img_tr_bili_footer {
+    return Intl.message(
+      'Bilibili official free public translation API (no key required). Sends OCR text only and never uploads original images. Experimental service with no SLA; switch or fall back to Google or System Translate if rate-limited or experiencing 504 errors.',
+      name: 'img_tr_bili_footer',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Optional for local / LAN endpoints`
+  String get img_tr_api_key_optional_local_hint {
+    return Intl.message(
+      'Optional for local / LAN endpoints',
+      name: 'img_tr_api_key_optional_local_hint',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<L10n> {

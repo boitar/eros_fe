@@ -30,6 +30,7 @@ import 'package:eros_fe/pages/setting/eh_mysettings_page.dart';
 import 'package:eros_fe/pages/setting/eh_setting_page.dart';
 import 'package:eros_fe/pages/setting/image_block/image_block_page.dart';
 import 'package:eros_fe/pages/setting/image_block/phash_list_page.dart';
+import 'package:eros_fe/pages/setting/image_translate/image_translate_setting_page.dart';
 import 'package:eros_fe/pages/setting/item_width_setting_page.dart';
 import 'package:eros_fe/pages/setting/layout_setting_page.dart';
 import 'package:eros_fe/pages/setting/license_page.dart';
@@ -146,6 +147,10 @@ class AppPages {
     GetPage(
       name: EHRoutes.readSetting,
       page: () => const ReadSettingPage(),
+    ),
+    GetPage(
+      name: EHRoutes.imageTranslateSetting,
+      page: () => const ImageTranslateSettingPage(),
     ),
     GetPage(
       name: EHRoutes.login,
@@ -372,6 +377,13 @@ class AppPages {
             return GetPageRoute(
               settings: settings,
               page: () => const ReadSettingPage(),
+              transition: Transition.fadeIn,
+              showCupertinoParallax: false,
+            );
+          case EHRoutes.imageTranslateSetting:
+            return GetPageRoute(
+              settings: settings,
+              page: () => const ImageTranslateSettingPage(),
               transition: Transition.fadeIn,
               showCupertinoParallax: false,
             );

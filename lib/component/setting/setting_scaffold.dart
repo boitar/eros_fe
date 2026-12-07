@@ -618,6 +618,13 @@ class SliverSettingCategoryHero extends StatelessWidget {
             ? '自定义阅读翻页方向、双页智能拼接、预加载页数与屏幕控制选项，适配桌面与触控操作。'
             : 'Configure reading direction, double-page spread pairing, preloading, and viewer controls.',
       ),
+      EHRoutes.imageTranslateSetting => (
+        CupertinoIcons.textformat,
+        l10n.img_tr_title,
+        zh
+            ? '管理漫画图片翻译来源顺序、本机语言包与自建 API、嵌字排版预览、预翻译档位与缓存清理。'
+            : 'Configure manga image translation sources, on-device packs and custom APIs, typesetting preview, pre-translation, and cache.',
+      ),
       EHRoutes.searchSetting => (
         CupertinoIcons.search,
         l10n.search,

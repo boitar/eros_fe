@@ -31,6 +31,7 @@ import 'package:sleek_circular_slider/sleek_circular_slider.dart';
 
 import '../common.dart';
 import '../controller/view_controller.dart';
+import '../translate/translate_layer_painter.dart';
 
 const double kPageViewPadding = 4.0;
 
@@ -345,17 +346,21 @@ class ImageExt extends GetView<ViewExtController> {
   Widget build(BuildContext context) {
     logger.t('ser:$ser, url:$url');
 
-    return ExtendedImage.network(
-      url,
-      fit: BoxFit.contain,
-      handleLoadingProgress: true,
-      clearMemoryCacheIfFailed: true,
-      enableSlideOutPage: enableSlideOutPage,
-      mode: mode,
-      timeLimit: const Duration(seconds: 10),
-      initGestureConfigHandler: initGestureConfigHandler,
-      onDoubleTap: onDoubleTap,
-      loadStateChanged: (ExtendedImageState state) {
+    return ReaderTranslatePaintHost(
+      ser: ser,
+      bridge: controller.translateBridge,
+      builder: (context, afterPaintImage) => ExtendedImage.network(
+        url,
+        fit: BoxFit.contain,
+        handleLoadingProgress: true,
+        clearMemoryCacheIfFailed: true,
+        enableSlideOutPage: enableSlideOutPage,
+        mode: mode,
+        timeLimit: const Duration(seconds: 10),
+        initGestureConfigHandler: initGestureConfigHandler,
+        onDoubleTap: onDoubleTap,
+        afterPaintImage: afterPaintImage,
+        loadStateChanged: (ExtendedImageState state) {
         switch (state.extendedImageLoadState) {
           case LoadState.loading:
             fadeAnimationController.reset();
@@ -449,7 +454,8 @@ class ImageExt extends GetView<ViewExtController> {
           default:
             return null;
         }
-      },
+        },
+      ),
     );
   }
 }
@@ -488,16 +494,20 @@ class ImageExtProvider extends GetView<ViewExtController> {
 
   @override
   Widget build(BuildContext context) {
-    return ExtendedImage(
-      image: image,
-      fit: BoxFit.contain,
-      handleLoadingProgress: true,
-      clearMemoryCacheIfFailed: true,
-      enableSlideOutPage: enableSlideOutPage,
-      mode: mode,
-      initGestureConfigHandler: initGestureConfigHandler,
-      onDoubleTap: onDoubleTap,
-      loadStateChanged: (ExtendedImageState state) {
+    return ReaderTranslatePaintHost(
+      ser: ser,
+      bridge: controller.translateBridge,
+      builder: (context, afterPaintImage) => ExtendedImage(
+        image: image,
+        fit: BoxFit.contain,
+        handleLoadingProgress: true,
+        clearMemoryCacheIfFailed: true,
+        enableSlideOutPage: enableSlideOutPage,
+        mode: mode,
+        initGestureConfigHandler: initGestureConfigHandler,
+        onDoubleTap: onDoubleTap,
+        afterPaintImage: afterPaintImage,
+        loadStateChanged: (ExtendedImageState state) {
         logger.t(
             'loadStateChanged ser:$ser, state:${state.extendedImageLoadState}, image:$image');
         switch (state.extendedImageLoadState) {
@@ -586,7 +596,8 @@ class ImageExtProvider extends GetView<ViewExtController> {
               );
             }
         }
-      },
+        },
+      ),
     );
   }
 }

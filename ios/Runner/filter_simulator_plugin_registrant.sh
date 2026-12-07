@@ -55,9 +55,9 @@ awk '
     }
   }
 
-  # The closing #endif immediately following the language-id import closes
+  # The closing #endif immediately following the translation import closes
   # the generated block; add our outer guard after it.
-  import_guard_open && ($0 ~ /^@import google_mlkit_language_id;$/) {
+  import_guard_open && ($0 ~ /^@import google_mlkit_translation;$/) {
     close_import_guard = 1
   }
 
@@ -91,7 +91,7 @@ awk '
       close_downloader_import = 0
     }
 
-    if (registration_guard_open && ($0 ~ /GoogleMlKitLanguageIdPlugin registerWithRegistrar:/)) {
+    if (registration_guard_open && ($0 ~ /GoogleMlKitTranslationPlugin registerWithRegistrar:/)) {
       print "#endif // EROS_SIMULATOR_UI_TEST"
       registration_guard_open = 0
     }

@@ -6,6 +6,7 @@ import 'package:eros_fe/adaptive/platform_capabilities.dart';
 import 'package:eros_fe/const/const.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/route/routes.dart';
+import 'package:eros_fe/translate/translate.dart';
 import 'package:eros_fe/utils/gallery_title.dart';
 import 'package:eros_fe/utils/liquid_glass.dart';
 import 'package:eros_fe/utils/vibrate.dart';
@@ -15,6 +16,8 @@ import 'package:get/get.dart';
 
 import '../common.dart';
 import '../controller/view_controller.dart';
+import '../translate/reader_translate_button.dart';
+import '../translate/reader_translate_menu.dart';
 import 'view_widget.dart';
 import 'package:eros_fe/widget/eh_svg_icon.dart';
 
@@ -249,12 +252,21 @@ class ReaderDock extends GetView<ViewExtController> {
 
   @override
   Widget build(BuildContext context) {
+    final adaptive = AdaptiveEnvironment.maybeOf(context);
+    final duoRightClearance =
+        (adaptive?.duoVerticalBar ?? false) ||
+        (adaptive?.hasVerticalBar ?? false);
     return GetBuilder<ViewExtController>(
       id: idViewBottomBar,
       // The dock sits in a scroll view inside its pane; size it to the pane.
       builder: (logic) => Container(
         width: MediaQuery.sizeOf(context).width,
-        padding: const EdgeInsets.fromLTRB(16, margin, 16, margin),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          margin,
+          duoRightClearance ? 24 : 16,
+          margin,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -269,34 +281,69 @@ class ReaderDock extends GetView<ViewExtController> {
               id: idViewPageSlider,
               builder: (logic) {
                 final count = logic.vState.fileCount;
-                if (count <= 1) {
-                  return const SizedBox(height: scrubberHeight);
-                }
-                return ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: maxScrubberWidth,
-                    minHeight: scrubberHeight,
-                    maxHeight: scrubberHeight,
-                  ),
-                  child: LiquidGlassSurface(
-                    enabled: true,
-                    // A wide shell stays in Flutter composition; the slider
-                    // and labels are drawn above it.
-                    useNativeGlass: false,
-                    borderRadius:
-                        BorderRadius.circular(scrubberHeight / 2),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: ViewPageSlider(
-                        max: count - 1.0,
-                        sliderValue:
-                            math.min(logic.vState.sliderValue, count - 1.0),
-                        onChangedEnd: logic.handOnSliderChangedEnd,
-                        onChanged: logic.handOnSliderChanged,
-                        reverse: logic.vState.viewMode == ViewMode.rightToLeft,
-                      ),
+                final bridge = logic.translateBridge;
+                Widget buildRow(bool showTranslate) {
+                  if (count <= 1 && !showTranslate) {
+                    return const SizedBox(height: scrubberHeight);
+                  }
+                  return ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: maxScrubberWidth,
+                      minHeight: scrubberHeight,
+                      maxHeight: scrubberHeight,
                     ),
-                  ),
+                    child: Row(
+                      textDirection: TextDirection.ltr,
+                      children: [
+                        Expanded(
+                          child: count <= 1
+                              ? const SizedBox.shrink()
+                              : LiquidGlassSurface(
+                                  enabled: true,
+                                  // A wide shell stays in Flutter composition;
+                                  // the slider and labels are drawn above it.
+                                  useNativeGlass: false,
+                                  borderRadius: BorderRadius.circular(
+                                    scrubberHeight / 2,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    child: ViewPageSlider(
+                                      max: count - 1.0,
+                                      sliderValue: math.min(
+                                        logic.vState.sliderValue,
+                                        count - 1.0,
+                                      ),
+                                      onChangedEnd: logic.handOnSliderChangedEnd,
+                                      onChanged: logic.handOnSliderChanged,
+                                      reverse: logic.vState.viewMode ==
+                                          ViewMode.rightToLeft,
+                                    ),
+                                  ),
+                                ),
+                        ),
+                        if (showTranslate && bridge != null) ...[
+                          const SizedBox(width: 8),
+                          ReaderTranslateButton(
+                            bridge: bridge,
+                            size: scrubberHeight,
+                            style: TranslateButtonChromeStyle.nativeGlassCircle,
+                            menuDirection: TranslateMenuDirection.topLeft,
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                }
+
+                if (bridge == null) {
+                  return buildRow(false);
+                }
+                return ValueListenableBuilder<ReaderTranslateSnapshot>(
+                  valueListenable: bridge.controller.snapshot,
+                  builder: (_, snap, _) => buildRow(snap.available),
                 );
               },
             ),
@@ -536,21 +583,50 @@ class ReaderGlassBottomBar extends GetView<ViewExtController> {
                             id: idViewPageSlider,
                             builder: (logic) {
                               final count = logic.vState.fileCount;
-                              return SizedBox(
+                              final bridge = logic.translateBridge;
+                              Widget buildRow(bool showTranslate) => SizedBox(
                                 height: sliderHeight,
-                                child: count <= 1
-                                    ? const SizedBox.shrink()
-                                    : ViewPageSlider(
-                                        max: count - 1.0,
-                                        sliderValue: math.min(
-                                            logic.vState.sliderValue,
-                                            count - 1.0),
-                                        onChangedEnd:
-                                            logic.handOnSliderChangedEnd,
-                                        onChanged: logic.handOnSliderChanged,
-                                        reverse: logic.vState.viewMode ==
-                                            ViewMode.rightToLeft,
+                                child: Row(
+                                  textDirection: TextDirection.ltr,
+                                  children: [
+                                    Expanded(
+                                      child: count <= 1
+                                          ? const SizedBox.shrink()
+                                          : ViewPageSlider(
+                                              max: count - 1.0,
+                                              sliderValue: math.min(
+                                                logic.vState.sliderValue,
+                                                count - 1.0,
+                                              ),
+                                              onChangedEnd:
+                                                  logic.handOnSliderChangedEnd,
+                                              onChanged:
+                                                  logic.handOnSliderChanged,
+                                              reverse: logic.vState.viewMode ==
+                                                  ViewMode.rightToLeft,
+                                            ),
+                                    ),
+                                    if (showTranslate && bridge != null) ...[
+                                      const SizedBox(width: 8),
+                                      ReaderTranslateButton(
+                                        bridge: bridge,
+                                        size: sliderHeight,
+                                        style: TranslateButtonChromeStyle.bare,
+                                        menuDirection:
+                                            TranslateMenuDirection.topLeft,
                                       ),
+                                    ],
+                                  ],
+                                ),
+                              );
+                              if (bridge == null) {
+                                return buildRow(false);
+                              }
+                              return ValueListenableBuilder<
+                                  ReaderTranslateSnapshot>(
+                                valueListenable: bridge.controller.snapshot,
+                                builder: (_, snap, _) =>
+                                    buildRow(snap.available),
                               );
                             },
                           ),
