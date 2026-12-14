@@ -77,6 +77,25 @@ bool isSlideOutPageEnabled() {
       Get.find<EhSettingService>().enableSlideOutPage;
 }
 
+/// Edge-swipe predicate for the reader route (`EHRoutes.galleryViewExt`).
+/// Preserves the standard 20pt edge-back gesture in horizontal reading modes
+/// and unzoomed vertical mode, while blocking edge-back whenever the vertical
+/// continuous reader is zoomed so panning near the left edge never mis-pops.
+bool isVerticalReaderEdgeBackEnabled(
+  BuildContext context,
+  PageRoute<dynamic> route,
+) {
+  if (!Get.isRegistered<ViewExtController>()) {
+    return true;
+  }
+  final ViewExtController controller = Get.find<ViewExtController>();
+  if (controller.vState.viewMode == ViewMode.topToBottom &&
+      controller.isVerticalReaderZoomed) {
+    return false;
+  }
+  return true;
+}
+
 /// Dynamic full-screen back predicate for the vertical continuous reader
 /// (`ViewMode.topToBottom`). Disables itself when zoomed or in horizontal mode.
 bool isVerticalReaderFullScreenBackEnabled(
@@ -140,6 +159,7 @@ bool isGallerySubPageFullScreenBackEnabled(
 class AppPages {
   static final FullScreenBackCupertinoTransition
       readerFullScreenBackTransition = FullScreenBackCupertinoTransition(
+    edgeEnabled: isVerticalReaderEdgeBackEnabled,
     fullScreenEnabled: isVerticalReaderFullScreenBackEnabled,
   );
 
@@ -251,18 +271,21 @@ class AppPages {
       name: EHRoutes.galleryComment,
       page: () => const ControllerTagRoute(child: CommentPage()),
       customTransition: gallerySubPageFullScreenBackTransition,
+      transitionDuration: CupertinoRouteTransitionMixin.kTransitionDuration,
       popGesture: false,
     ),
     GetPage(
       name: EHRoutes.galleryAllThumbnails,
       page: () => const ControllerTagRoute(child: AllThumbnailsPage()),
       customTransition: gallerySubPageFullScreenBackTransition,
+      transitionDuration: CupertinoRouteTransitionMixin.kTransitionDuration,
       popGesture: false,
     ),
     GetPage(
       name: EHRoutes.addTag,
       page: () => const ControllerTagRoute(child: AddTagPage()),
       customTransition: gallerySubPageFullScreenBackTransition,
+      transitionDuration: CupertinoRouteTransitionMixin.kTransitionDuration,
       popGesture: false,
       binding: BindingsBuilder(
         () => Get.lazyPut(() => TagInfoController(), tag: pageCtrlTag),
@@ -272,6 +295,7 @@ class AppPages {
       name: EHRoutes.galleryInfo,
       page: () => const ControllerTagRoute(child: GalleryInfoPage()),
       customTransition: gallerySubPageFullScreenBackTransition,
+      transitionDuration: CupertinoRouteTransitionMixin.kTransitionDuration,
       popGesture: false,
     ),
     GetPage(
@@ -317,6 +341,7 @@ class AppPages {
       opaque: readerRouteOpaque,
       showCupertinoParallax: false,
       customTransition: readerFullScreenBackTransition,
+      transitionDuration: CupertinoRouteTransitionMixin.kTransitionDuration,
       popGesture: false,
     ),
     GetPage(
@@ -325,6 +350,7 @@ class AppPages {
       page: () => const ControllerTagRoute(child: GalleryPage()),
       preventDuplicates: false,
       customTransition: galleryFullScreenBackTransition,
+      transitionDuration: CupertinoRouteTransitionMixin.kTransitionDuration,
       popGesture: false,
     ),
     GetPage(
@@ -605,6 +631,8 @@ class AppPages {
               // page: () => const GallerySliverPage(),
               page: () => const GalleryPage(),
               customTransition: galleryFullScreenBackTransition,
+              transitionDuration:
+                  CupertinoRouteTransitionMixin.kTransitionDuration,
               popGesture: false,
               showCupertinoParallax: false,
               // fullscreenDialog: true,
@@ -614,6 +642,8 @@ class AppPages {
               settings: settings,
               page: () => const CommentPage(),
               customTransition: gallerySubPageFullScreenBackTransition,
+              transitionDuration:
+                  CupertinoRouteTransitionMixin.kTransitionDuration,
               popGesture: false,
             );
           case EHRoutes.galleryAllThumbnails:
@@ -621,6 +651,8 @@ class AppPages {
               settings: settings,
               page: () => const AllThumbnailsPage(),
               customTransition: gallerySubPageFullScreenBackTransition,
+              transitionDuration:
+                  CupertinoRouteTransitionMixin.kTransitionDuration,
               popGesture: false,
             );
           case EHRoutes.addTag:
@@ -628,6 +660,8 @@ class AppPages {
               settings: settings,
               page: () => const AddTagPage(),
               customTransition: gallerySubPageFullScreenBackTransition,
+              transitionDuration:
+                  CupertinoRouteTransitionMixin.kTransitionDuration,
               popGesture: false,
               binding: BindingsBuilder(
                 () => Get.lazyPut(() => TagInfoController(), tag: pageCtrlTag),
@@ -638,6 +672,8 @@ class AppPages {
               settings: settings,
               page: () => const GalleryInfoPage(),
               customTransition: gallerySubPageFullScreenBackTransition,
+              transitionDuration:
+                  CupertinoRouteTransitionMixin.kTransitionDuration,
               popGesture: false,
             );
           case EHRoutes.pageSetting:

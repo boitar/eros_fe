@@ -18,9 +18,19 @@ import 'reader_image_gesture.dart';
 import 'reader_slide_out.dart';
 import 'view_image.dart';
 
-class ImagePageView extends GetView<ViewExtController> {
+class ImagePageView extends StatefulWidget {
   const ImagePageView({super.key, this.reverse = false});
   final bool reverse;
+
+  @override
+  State<ImagePageView> createState() => _ImagePageViewState();
+}
+
+class _ImagePageViewState extends State<ImagePageView> {
+  final ReaderSlideTracker _slideTracker = ReaderSlideTracker();
+
+  ViewExtController get controller => Get.find();
+  bool get reverse => widget.reverse;
 
   @override
   Widget build(BuildContext context) {
@@ -51,12 +61,14 @@ class ImagePageView extends GetView<ViewExtController> {
         ScaleEndDetails? details,
       }) {
         if (!controller.enableSlideOutPage) {
+          _slideTracker.reset();
           return false;
         }
         return readerSlideEndHandler(
           offset,
           state: state,
           details: details,
+          tracker: _slideTracker,
         );
       },
       slidePageBackgroundHandler: (Offset offset, Size pageSize) {
@@ -67,12 +79,20 @@ class ImagePageView extends GetView<ViewExtController> {
             .withOpacity(min(1.0, max(1.0 - opacity, 0.0)));
       },
       onSlidingPage: (ExtendedImageSlidePageState state) {
+        _slideTracker.record(
+          state.offset,
+          state.widget.slideAxis,
+          isSliding: state.isSliding,
+        );
         if (controller.vState.showBar) {
           controller.vState.showBar = !state.isSliding;
           controller.update([idViewBar]);
         }
       },
-      child: imageView,
+      child: ReaderSlideTrackerScope(
+        tracker: _slideTracker,
+        child: imageView,
+      ),
     );
   }
 
@@ -196,15 +216,17 @@ class ImagePageView extends GetView<ViewExtController> {
             logger.t('pageIndex $index ser ${index + 1}');
 
             /// 单页
-            return ViewImage(
-              imageSer: index + 1,
-              // enableDoubleTap: false,
-              // initialScale:
-              //     logic.vState.showPageInterval ? 1.000001 : 1.000001,
-              // initialScale: GetPlatform.isAndroid ? 1.000001 : 1.0,
-              mode: ExtendedImageMode.gesture,
-              // enableSlideOutPage: !GetPlatform.isAndroid,
-              enableSlideOutPage: logic.enableSlideOutPage,
+            return Obx(
+              () => ViewImage(
+                imageSer: index + 1,
+                // enableDoubleTap: false,
+                // initialScale:
+                //     logic.vState.showPageInterval ? 1.000001 : 1.000001,
+                // initialScale: GetPlatform.isAndroid ? 1.000001 : 1.0,
+                mode: ExtendedImageMode.gesture,
+                // enableSlideOutPage: !GetPlatform.isAndroid,
+                enableSlideOutPage: logic.enableSlideOutPage,
+              ),
             );
           },
         );
@@ -301,13 +323,18 @@ class ImagePageView extends GetView<ViewExtController> {
               controller: logic.photoViewController,
               // scaleStateController: logic.photoViewScaleStateController,
               // disableGestures: true,
-              child: ReaderPhotoViewScroll(
-                controller: logic.photoViewController,
-                minScale: 1,
-                maxScale: 5,
-                child: DoublePageView(
-                  pageIndex: pageIndex,
-                  key: ValueKey(controller.vState.columnMode),
+              child: ReaderVerticalSlideOutBridge(
+                enabled: () =>
+                    logic.enableSlideOutPage &&
+                    (logic.photoViewController.scale ?? 1.0) <= 1.01,
+                child: ReaderPhotoViewScroll(
+                  controller: logic.photoViewController,
+                  minScale: 1,
+                  maxScale: 5,
+                  child: DoublePageView(
+                    pageIndex: pageIndex,
+                    key: ValueKey(controller.vState.columnMode),
+                  ),
                 ),
               ),
             );
@@ -331,13 +358,18 @@ class ImagePageView extends GetView<ViewExtController> {
               minScale: PhotoViewComputedScale.contained,
               maxScale: PhotoViewComputedScale.covered * 5,
               controller: logic.photoViewController,
-              child: ReaderPhotoViewScroll(
-                controller: logic.photoViewController,
-                minScale: 1,
-                maxScale: 5,
-                child: DoublePageView(
-                  pageIndex: pageIndex,
-                  key: ValueKey(controller.vState.columnMode),
+              child: ReaderVerticalSlideOutBridge(
+                enabled: () =>
+                    logic.enableSlideOutPage &&
+                    (logic.photoViewController.scale ?? 1.0) <= 1.01,
+                child: ReaderPhotoViewScroll(
+                  controller: logic.photoViewController,
+                  minScale: 1,
+                  maxScale: 5,
+                  child: DoublePageView(
+                    pageIndex: pageIndex,
+                    key: ValueKey(controller.vState.columnMode),
+                  ),
                 ),
               ),
             );
@@ -369,23 +401,30 @@ class _DoublePhotoViewState extends State<_DoublePhotoView> {
   }
 
   @override
-  Widget build(BuildContext context) => PhotoViewGallery.builder(
-        backgroundDecoration: const BoxDecoration(color: Colors.transparent),
-        itemCount: 1,
-        builder: (_, _) => PhotoViewGalleryPageOptions.customChild(
-          controller: _photoController,
-          scaleStateController: _reader.photoViewScaleStateController,
-          initialScale: PhotoViewComputedScale.contained,
-          minScale: PhotoViewComputedScale.contained,
-          maxScale: PhotoViewComputedScale.contained * 2,
-          scaleStateCycle: listViewScaleStateCycle,
-          child: ReaderPhotoViewScroll(
+  Widget build(BuildContext context) => PhotoViewGestureDetectorScope(
+        axis: Axis.horizontal,
+        child: ClipRect(
+          child: PhotoView.customChild(
+            backgroundDecoration: const BoxDecoration(color: Colors.transparent),
             controller: _photoController,
-            minScale: 1,
-            maxScale: 2,
-            child: DoublePageView(
-              pageIndex: widget.pageIndex,
-              key: ValueKey(_reader.vState.columnMode),
+            scaleStateController: _reader.photoViewScaleStateController,
+            initialScale: PhotoViewComputedScale.contained,
+            minScale: PhotoViewComputedScale.contained,
+            maxScale: PhotoViewComputedScale.contained * 2,
+            scaleStateCycle: listViewScaleStateCycle,
+            child: ReaderVerticalSlideOutBridge(
+              enabled: () =>
+                  _reader.enableSlideOutPage &&
+                  (_photoController.scale ?? 1.0) <= 1.01,
+              child: ReaderPhotoViewScroll(
+                controller: _photoController,
+                minScale: 1,
+                maxScale: 2,
+                child: DoublePageView(
+                  pageIndex: widget.pageIndex,
+                  key: ValueKey(_reader.vState.columnMode),
+                ),
+              ),
             ),
           ),
         ),

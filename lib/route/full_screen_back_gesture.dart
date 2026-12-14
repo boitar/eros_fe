@@ -28,7 +28,11 @@ const int _kMaxDroppedSwipePageForwardAnimationTime = 800;
 const int _kMaxPageBackAnimationTime = 300;
 const int _kMaxPagePopAnimationTime = 350;
 
-const Set<PointerDeviceKind> _kInteriorPointerKinds = <PointerDeviceKind>{
+/// Interactive back swipe only responds to touch/stylus input, excluding
+/// desktop mouse pointers so text selection in [SelectionArea] /
+/// [SelectableText] works undisturbed across the entire viewport (including
+/// near the left edge).
+const Set<PointerDeviceKind> _kTouchPointerKinds = <PointerDeviceKind>{
   PointerDeviceKind.touch,
   PointerDeviceKind.stylus,
   PointerDeviceKind.invertedStylus,
@@ -147,9 +151,16 @@ class FullScreenBackGestureController<T> {
     controller.value = next;
   }
 
+  /// Explicitly cancels the interactive drag (e.g. on [PointerCancelEvent] or
+  /// a second touch joining mid-drag). Always springs back to `1.0` when this
+  /// route is still current, never popping even past the distance threshold.
+  void cancel() {
+    dragEnd(0.0, cancelled: true);
+  }
+
   /// Finishes the interactive drag with [velocity] in logical screen widths per
   /// second (`> 0` flings toward dismissal, `< 0` flings back to stay).
-  void dragEnd(double velocity) {
+  void dragEnd(double velocity, {bool cancelled = false}) {
     if (_ended) {
       return;
     }
@@ -161,6 +172,8 @@ class FullScreenBackGestureController<T> {
 
     if (!isCurrent) {
       animateForward = getIsActive();
+    } else if (cancelled) {
+      animateForward = true;
     } else if (velocity.abs() >= minFlingVelocity) {
       animateForward = velocity <= 0;
     } else {
@@ -233,18 +246,21 @@ class FullScreenBackGestureController<T> {
 
 /// Cupertino page transition with dual-zone interactive back gestures:
 /// - A high-priority start-edge strip (20pt + safe area) that stays active
-///   whenever standard Cupertino back swipe is allowed.
+///   whenever standard Cupertino back swipe is allowed and [edgeEnabled]
+///   (if provided) returns `true`.
 /// - An ancestor full-screen interior drag recognizer that yields to child
 ///   horizontal scrollables/drags, filters out mouse pointers and multi-touch,
 ///   and only activates when [fullScreenEnabled] returns `true`.
 class FullScreenBackCupertinoTransition extends CustomTransition {
   FullScreenBackCupertinoTransition({
     required this.fullScreenEnabled,
+    this.edgeEnabled,
     this.shortenedThresholdEnabled,
     this.edgeGestureWidth = kFullScreenBackEdgeWidth,
   });
 
   final FullScreenBackPredicate fullScreenEnabled;
+  final FullScreenBackPredicate? edgeEnabled;
   final FullScreenBackPredicate? shortenedThresholdEnabled;
   final double edgeGestureWidth;
 
@@ -277,6 +293,7 @@ class FullScreenBackCupertinoTransition extends CustomTransition {
         : FullScreenBackGestureDetector<dynamic>(
             route: route,
             edgeGestureWidth: edgeGestureWidth,
+            edgeEnabled: edgeEnabled,
             fullScreenEnabled: fullScreenEnabled,
             shortenedThresholdEnabled:
                 shortenedThresholdEnabled ?? fullScreenEnabled,
@@ -292,6 +309,141 @@ class FullScreenBackCupertinoTransition extends CustomTransition {
   }
 }
 
+/// Host interface exposed through [FullScreenBackGestureScope] so descendant
+/// widgets wrapped inside a [ScaleGestureRecognizer] (such as `PhotoView`) can
+/// arbitrate single-finger return drags before `ScaleGestureRecognizer` claims
+/// fast single-frame moves (`>= kPanSlop`), while sharing the route's single
+/// gesture controller and multi-touch cancellation state.
+abstract class FullScreenBackGestureHost {
+  bool canStartInteriorGesture();
+  TextDirection get textDirection;
+  int get activePointerCount;
+  void registerAbortCallback(VoidCallback onAbort);
+  void unregisterAbortCallback(VoidCallback onAbort);
+  void handleDragStart();
+  void handleDragUpdate(double dx);
+  void handleDragEnd(double velocityDx);
+  void handleDragCancel();
+}
+
+/// Provides the enclosing [FullScreenBackGestureDetector] host to descendants.
+class FullScreenBackGestureScope extends InheritedWidget {
+  const FullScreenBackGestureScope({
+    super.key,
+    required this.host,
+    required super.child,
+  });
+
+  final FullScreenBackGestureHost host;
+
+  static FullScreenBackGestureHost? maybeOf(BuildContext context) {
+    return context
+        .dependOnInheritedWidgetOfExactType<FullScreenBackGestureScope>()
+        ?.host;
+  }
+
+  @override
+  bool updateShouldNotify(FullScreenBackGestureScope oldWidget) {
+    return !identical(host, oldWidget.host);
+  }
+}
+
+/// Places a directional back-drag participant inside a descendant subtree (e.g.
+/// inside `PhotoView.customChild`'s `child`) so return-direction drags are
+/// arbitrated before an enclosing `ScaleGestureRecognizer`, while yielding to
+/// inner vertical scrollables and aborting on multi-touch.
+class FullScreenBackGestureParticipant extends StatefulWidget {
+  const FullScreenBackGestureParticipant({
+    super.key,
+    required this.child,
+    this.enabled,
+  });
+
+  final Widget child;
+  final ValueGetter<bool>? enabled;
+
+  @override
+  State<FullScreenBackGestureParticipant> createState() =>
+      _FullScreenBackGestureParticipantState();
+}
+
+class _FullScreenBackGestureParticipantState
+    extends State<FullScreenBackGestureParticipant> {
+  FullScreenBackGestureHost? _host;
+  _DirectionalBackDragGestureRecognizer? _recognizer;
+
+  void _abortRecognizer() {
+    _recognizer?.abortOrCancel();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final FullScreenBackGestureHost? nextHost =
+        FullScreenBackGestureScope.maybeOf(context);
+    if (!identical(_host, nextHost)) {
+      _host?.unregisterAbortCallback(_abortRecognizer);
+      _host = nextHost;
+      _host?.registerAbortCallback(_abortRecognizer);
+    }
+  }
+
+  @override
+  void dispose() {
+    _host?.unregisterAbortCallback(_abortRecognizer);
+    _recognizer = null;
+    _host = null;
+    super.dispose();
+  }
+
+  bool _canStart() {
+    final FullScreenBackGestureHost? host = _host;
+    if (host == null) {
+      return false;
+    }
+    if (widget.enabled != null && !widget.enabled!()) {
+      return false;
+    }
+    return host.canStartInteriorGesture();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final FullScreenBackGestureHost? host = _host;
+    if (host == null) {
+      return widget.child;
+    }
+    return RawGestureDetector(
+      behavior: HitTestBehavior.translucent,
+      gestures: <Type, GestureRecognizerFactory>{
+        _DirectionalBackDragGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<
+              _DirectionalBackDragGestureRecognizer
+            >(
+              () => _DirectionalBackDragGestureRecognizer(
+                debugOwner: this,
+                supportedDevices: _kTouchPointerKinds,
+                canStart: _canStart,
+                textDirection: () => host.textDirection,
+                activePointerCount: () => host.activePointerCount,
+              ),
+              (_DirectionalBackDragGestureRecognizer instance) {
+                _recognizer = instance;
+                instance.canStart = _canStart;
+                instance.textDirection = () => host.textDirection;
+                instance.activePointerCount = () => host.activePointerCount;
+                instance.onStart = host.handleDragStart;
+                instance.onUpdate = host.handleDragUpdate;
+                instance.onEnd = host.handleDragEnd;
+                instance.onCancel = host.handleDragCancel;
+              },
+            ),
+      },
+      child: widget.child,
+    );
+  }
+}
+
 /// Dual-zone interactive Cupertino back gesture detector.
 class FullScreenBackGestureDetector<T> extends StatefulWidget {
   const FullScreenBackGestureDetector({
@@ -300,10 +452,12 @@ class FullScreenBackGestureDetector<T> extends StatefulWidget {
     required this.fullScreenEnabled,
     required this.shortenedThresholdEnabled,
     required this.child,
+    this.edgeEnabled,
     this.edgeGestureWidth = kFullScreenBackEdgeWidth,
   });
 
   final PageRoute<T> route;
+  final FullScreenBackPredicate? edgeEnabled;
   final FullScreenBackPredicate fullScreenEnabled;
   final FullScreenBackPredicate shortenedThresholdEnabled;
   final double edgeGestureWidth;
@@ -315,35 +469,45 @@ class FullScreenBackGestureDetector<T> extends StatefulWidget {
 }
 
 class _FullScreenBackGestureDetectorState<T>
-    extends State<FullScreenBackGestureDetector<T>> {
+    extends State<FullScreenBackGestureDetector<T>>
+    implements FullScreenBackGestureHost {
   FullScreenBackGestureController<T>? _backGestureController;
   FullScreenBackGestureController<T>? _settlingGestureController;
 
   late _DirectionalBackDragGestureRecognizer _edgeRecognizer;
   _DirectionalBackDragGestureRecognizer? _interiorRecognizer;
+  final Set<VoidCallback> _abortCallbacks = <VoidCallback>{};
 
   final Set<int> _downPointers = <int>{};
   TextDirection _textDirection = TextDirection.ltr;
+
+  @override
+  TextDirection get textDirection => _textDirection;
+
+  @override
+  int get activePointerCount => _downPointers.length;
 
   @override
   void initState() {
     super.initState();
     _edgeRecognizer = _DirectionalBackDragGestureRecognizer(
       debugOwner: this,
+      supportedDevices: _kTouchPointerKinds,
       canStart: _canStartEdgeGesture,
       textDirection: () => _textDirection,
       activePointerCount: () => _downPointers.length,
     )
-      ..onStart = _handleDragStart
-      ..onUpdate = _handleDragUpdate
-      ..onEnd = _handleDragEnd
-      ..onCancel = _handleDragCancel;
+      ..onStart = handleDragStart
+      ..onUpdate = handleDragUpdate
+      ..onEnd = handleDragEnd
+      ..onCancel = handleDragCancel;
   }
 
   @override
   void dispose() {
     _edgeRecognizer.dispose();
     _interiorRecognizer = null;
+    _abortCallbacks.clear();
     _downPointers.clear();
     _backGestureController?.dispose();
     _backGestureController = null;
@@ -352,14 +516,32 @@ class _FullScreenBackGestureDetectorState<T>
     super.dispose();
   }
 
+  @override
+  void registerAbortCallback(VoidCallback onAbort) {
+    _abortCallbacks.add(onAbort);
+  }
+
+  @override
+  void unregisterAbortCallback(VoidCallback onAbort) {
+    _abortCallbacks.remove(onAbort);
+  }
+
   bool _canStartEdgeGesture() {
     if (!mounted || _backGestureController != null) {
       return false;
     }
-    return isRoutePopGestureAllowed(widget.route);
+    if (!isRoutePopGestureAllowed(widget.route)) {
+      return false;
+    }
+    final FullScreenBackPredicate? edgePredicate = widget.edgeEnabled;
+    if (edgePredicate != null && !edgePredicate(context, widget.route)) {
+      return false;
+    }
+    return true;
   }
 
-  bool _canStartInteriorGesture() {
+  @override
+  bool canStartInteriorGesture() {
     if (!_canStartEdgeGesture()) {
       return false;
     }
@@ -376,8 +558,17 @@ class _FullScreenBackGestureDetectorState<T>
   void _handleGlobalPointerDown(PointerDownEvent event) {
     _downPointers.add(event.pointer);
     if (_downPointers.length > 1) {
-      _edgeRecognizer.abortIfNotStarted();
-      _interiorRecognizer?.abortIfNotStarted();
+      _edgeRecognizer.abortOrCancel();
+      _interiorRecognizer?.abortOrCancel();
+      for (final VoidCallback onAbort in List<VoidCallback>.of(_abortCallbacks)) {
+        onAbort();
+      }
+      if (_backGestureController != null) {
+        final FullScreenBackGestureController<T> active =
+            _backGestureController!;
+        _backGestureController = null;
+        active.cancel();
+      }
     }
   }
 
@@ -391,11 +582,12 @@ class _FullScreenBackGestureDetectorState<T>
     }
   }
 
-  void _handleDragStart() {
+  @override
+  void handleDragStart() {
     if (!mounted || _backGestureController != null) {
       return;
     }
-    if (!isRoutePopGestureAllowed(widget.route)) {
+    if (!_canStartEdgeGesture()) {
       return;
     }
     final AnimationController? controller = _routeControllerOf(widget.route);
@@ -427,7 +619,8 @@ class _FullScreenBackGestureDetectorState<T>
     _settlingGestureController = gestureController;
   }
 
-  void _handleDragUpdate(double dx) {
+  @override
+  void handleDragUpdate(double dx) {
     if (!mounted || _backGestureController == null) {
       return;
     }
@@ -438,7 +631,8 @@ class _FullScreenBackGestureDetectorState<T>
     _backGestureController!.dragUpdate(_convertToLogical(dx / width));
   }
 
-  void _handleDragEnd(double velocityDx) {
+  @override
+  void handleDragEnd(double velocityDx) {
     if (!mounted || _backGestureController == null) {
       return;
     }
@@ -451,14 +645,15 @@ class _FullScreenBackGestureDetectorState<T>
     controller.dragEnd(logicalVelocity);
   }
 
-  void _handleDragCancel() {
+  @override
+  void handleDragCancel() {
     if (!mounted) {
       return;
     }
     final FullScreenBackGestureController<T>? controller =
         _backGestureController;
     _backGestureController = null;
-    controller?.dragEnd(0.0);
+    controller?.cancel();
   }
 
   @override
@@ -488,24 +683,27 @@ class _FullScreenBackGestureDetectorState<T>
                   >(
                     () => _DirectionalBackDragGestureRecognizer(
                       debugOwner: this,
-                      supportedDevices: _kInteriorPointerKinds,
-                      canStart: _canStartInteriorGesture,
+                      supportedDevices: _kTouchPointerKinds,
+                      canStart: canStartInteriorGesture,
                       textDirection: () => _textDirection,
                       activePointerCount: () => _downPointers.length,
                     ),
                     (_DirectionalBackDragGestureRecognizer instance) {
                       _interiorRecognizer = instance;
-                      instance.canStart = _canStartInteriorGesture;
+                      instance.canStart = canStartInteriorGesture;
                       instance.textDirection = () => _textDirection;
                       instance.activePointerCount = () => _downPointers.length;
-                      instance.onStart = _handleDragStart;
-                      instance.onUpdate = _handleDragUpdate;
-                      instance.onEnd = _handleDragEnd;
-                      instance.onCancel = _handleDragCancel;
+                      instance.onStart = handleDragStart;
+                      instance.onUpdate = handleDragUpdate;
+                      instance.onEnd = handleDragEnd;
+                      instance.onCancel = handleDragCancel;
                     },
                   ),
             },
-            child: widget.child,
+            child: FullScreenBackGestureScope(
+              host: this,
+              child: widget.child,
+            ),
           ),
           PositionedDirectional(
             start: 0.0,
@@ -567,7 +765,7 @@ class _DirectionalBackDragGestureRecognizer
       return false;
     }
     if (_primaryPointer != null) {
-      return !_started;
+      return true;
     }
     if ((activePointerCount?.call() ?? 0) > 1) {
       return false;
@@ -578,7 +776,7 @@ class _DirectionalBackDragGestureRecognizer
   @override
   void addAllowedPointer(PointerDownEvent event) {
     if (_primaryPointer != null) {
-      abortIfNotStarted();
+      abortOrCancel();
       return;
     }
     if (!canStart()) {
@@ -596,13 +794,18 @@ class _DirectionalBackDragGestureRecognizer
     startTrackingPointer(event.pointer, event.transform);
   }
 
-  void abortIfNotStarted() {
+  void abortOrCancel() {
     final int? pointer = _primaryPointer;
-    if (pointer == null || _started) {
+    if (pointer == null) {
       return;
     }
-    resolvePointer(pointer, GestureDisposition.rejected);
-    stopTrackingPointer(pointer);
+    if (!_started) {
+      resolvePointer(pointer, GestureDisposition.rejected);
+      stopTrackingPointer(pointer);
+    } else {
+      _cancelled = true;
+      stopTrackingPointer(pointer);
+    }
   }
 
   void _startGesture() {
@@ -636,7 +839,7 @@ class _DirectionalBackDragGestureRecognizer
       }
       if (!_started) {
         if ((activePointerCount?.call() ?? 0) > 1) {
-          abortIfNotStarted();
+          abortOrCancel();
           return;
         }
         _accumulatedDelta += event.localDelta;
@@ -648,16 +851,16 @@ class _DirectionalBackDragGestureRecognizer
         final double touchSlop = computeHitSlop(event.kind, gestureSettings);
 
         if (absDy > touchSlop && absDy >= absDx) {
-          abortIfNotStarted();
+          abortOrCancel();
           return;
         }
         if (logicalDx < -(touchSlop * 0.5)) {
-          abortIfNotStarted();
+          abortOrCancel();
           return;
         }
         if (logicalDx > touchSlop && logicalDx > absDy) {
           if (!canStart()) {
-            abortIfNotStarted();
+            abortOrCancel();
             return;
           }
           final double excessLogical = logicalDx - touchSlop;
@@ -672,6 +875,10 @@ class _DirectionalBackDragGestureRecognizer
           }
         }
       } else {
+        if ((activePointerCount?.call() ?? 0) > 1) {
+          abortOrCancel();
+          return;
+        }
         final double dx = event.localDelta.dx;
         if (dx != 0.0) {
           invokeCallback<void>('onUpdate', () => onUpdate?.call(dx));

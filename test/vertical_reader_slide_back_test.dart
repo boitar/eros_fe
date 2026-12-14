@@ -2,7 +2,6 @@
 // ignore_for_file: must_call_super
 
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
 import 'package:eros_fe/common/controller/gallerycache_controller.dart';
@@ -19,6 +18,8 @@ import 'package:eros_fe/pages/image_view/view/view_page.dart';
 import 'package:eros_fe/route/app_pages.dart';
 import 'package:eros_fe/route/routes.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -128,13 +129,13 @@ void main() {
     required ViewMode viewMode,
     bool enableSlideOutPage = true,
     TargetPlatform hostPlatform = TargetPlatform.iOS,
+    Size viewport = const Size(400, 800),
   }) async {
     PlatformCapabilities.debugHostPlatformOverride = hostPlatform;
     addTearDown(() {
       PlatformCapabilities.debugHostPlatformOverride = null;
     });
 
-    const Size viewport = Size(400, 800);
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = viewport;
     addTearDown(tester.view.reset);
@@ -186,7 +187,7 @@ void main() {
 
     await tester.tap(find.text('Underlying Gallery Detail'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 600));
     await tester.pump();
     return settings;
   }
@@ -216,7 +217,62 @@ void main() {
     await drainReaderTimers(tester);
   });
 
-  testWidgets('zoomed vertical reader pans horizontally instead of popping',
+  testWidgets(
+      'fast first-frame right swipes (40pt, 80pt, 150pt) and short fling win over PhotoView',
+      (WidgetTester tester) async {
+    for (final double firstFrameJump in <double>[40.0, 80.0, 150.0]) {
+      await pumpReaderRoute(
+        tester,
+        viewMode: ViewMode.topToBottom,
+        enableSlideOutPage: true,
+      );
+      expect(find.byType(ImageListView), findsOneWidget);
+
+      final TestGesture fast = await tester.startGesture(
+        const Offset(180, 400),
+      );
+      // Single first-frame jump directly >= 40pt (> PhotoView's 36pt kPanSlop)!
+      await fast.moveBy(
+        Offset(firstFrameJump, 0),
+        timeStamp: const Duration(milliseconds: 16),
+      );
+      await tester.pump();
+      // Complete remaining travel if first frame jump was < 150pt.
+      if (firstFrameJump < 150.0) {
+        await fast.moveBy(
+          Offset(150.0 - firstFrameJump, 0),
+          timeStamp: const Duration(milliseconds: 80),
+        );
+        await tester.pump();
+      }
+      await fast.up(timeStamp: const Duration(milliseconds: 96));
+      await _settle(tester);
+
+      expect(
+        find.byType(ViewPage),
+        findsNothing,
+        reason: 'First-frame jump of ${firstFrameJump}pt must exit vertical reader',
+      );
+      expect(find.text('Underlying Gallery Detail'), findsOneWidget);
+      await drainReaderTimers(tester);
+    }
+
+    // Short-distance fast fling (< 28% screen width) also exits cleanly.
+    await pumpReaderRoute(
+      tester,
+      viewMode: ViewMode.topToBottom,
+      enableSlideOutPage: true,
+    );
+    await tester.flingFrom(const Offset(200, 400), const Offset(75, 0), 750);
+    await _settle(tester);
+    expect(find.byType(ViewPage), findsNothing);
+    expect(find.text('Underlying Gallery Detail'), findsOneWidget);
+
+    await drainReaderTimers(tester);
+  });
+
+  testWidgets(
+      'zoomed vertical reader blocks BOTH interior AND x=10 left-edge swipe even at image boundary',
       (WidgetTester tester) async {
     await pumpReaderRoute(
       tester,
@@ -235,16 +291,33 @@ void main() {
 
     final Offset initialPos = reader.verticalPhotoController!.position;
     await _swipeRight(tester, const Offset(200, 400), dragDx: 160.0);
-
-    // Must remain in reader and have panned horizontally rather than popping.
     expect(find.byType(ImageListView), findsOneWidget);
-    expect(reader.verticalPhotoController!.position.dx, greaterThan(initialPos.dx));
+    expect(
+      reader.verticalPhotoController!.position.dx,
+      greaterThan(initialPos.dx),
+    );
 
-    // Even at the far left edge of the zoomed image, dragging right must NOT pop.
-    await _swipeRight(tester, const Offset(200, 400), dragDx: 180.0);
+    // Pan all the way to the left edge boundary (position.dx = +200 on 400pt width @ 2x).
+    reader.verticalPhotoController!.position = const Offset(200.0, 0.0);
+    await tester.pump();
+
+    // Drag right from x = 10 (inside 20pt left edge!) at boundary -> MUST NOT pop!
+    await _swipeRight(tester, const Offset(10, 400), dragDx: 220.0);
+    expect(find.byType(ImageListView), findsOneWidget);
+    // Also test a fast single-frame jump from x = 10 -> MUST NOT pop!
+    final TestGesture edgeFast = await tester.startGesture(
+      const Offset(10, 400),
+    );
+    await edgeFast.moveBy(
+      const Offset(180, 0),
+      timeStamp: const Duration(milliseconds: 24),
+    );
+    await tester.pump();
+    await edgeFast.up(timeStamp: const Duration(milliseconds: 40));
+    await _settle(tester);
     expect(find.byType(ImageListView), findsOneWidget);
 
-    // Resetting zoom back to 1.0 restores full-screen right-swipe exit.
+    // Resetting zoom back to 1.0 restores both edge and interior back swipe.
     reader.verticalPhotoController!.scale = 1.0;
     await tester.pump();
     expect(reader.isVerticalReaderZoomed, isFalse);
@@ -252,6 +325,114 @@ void main() {
     await _swipeRight(tester, const Offset(200, 400));
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(ViewPage), findsNothing);
+
+    await drainReaderTimers(tester);
+  });
+
+  testWidgets(
+      'real double-tap toggles 1x <-> 2x zoom, blocks back swipe while zoomed, and restores on second double-tap',
+      (WidgetTester tester) async {
+    await pumpReaderRoute(
+      tester,
+      viewMode: ViewMode.topToBottom,
+      enableSlideOutPage: true,
+    );
+
+    final ViewExtController reader = Get.find<ViewExtController>();
+    expect(reader.isVerticalReaderZoomed, isFalse);
+
+    // 1) Real double-tap -> zooms from 1x to ~2x!
+    await tester.tapAt(const Offset(200, 400));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(const Offset(200, 400));
+    await _settle(tester);
+
+    expect(reader.isVerticalReaderZoomed, isTrue);
+    expect(reader.verticalPhotoController!.scale, closeTo(2.0, 0.05));
+
+    // 2) While double-tap zoomed, horizontal drags from interior and x=10 pan and do NOT pop.
+    await _swipeRight(tester, const Offset(200, 400), dragDx: 160.0);
+    expect(find.byType(ImageListView), findsOneWidget);
+    await _swipeRight(tester, const Offset(10, 400), dragDx: 200.0);
+    expect(find.byType(ImageListView), findsOneWidget);
+
+    // 3) Second real double-tap -> zooms back out to 1x!
+    await tester.tapAt(const Offset(200, 400));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(const Offset(200, 400));
+    await _settle(tester);
+
+    expect(reader.isVerticalReaderZoomed, isFalse);
+    expect(reader.verticalPhotoController!.scale, closeTo(1.0, 0.05));
+
+    // 4) Right-swipe now exits reader cleanly!
+    await _swipeRight(tester, const Offset(200, 400));
+    expect(find.byType(ViewPage), findsNothing);
+    expect(find.text('Underlying Gallery Detail'), findsOneWidget);
+
+    await drainReaderTimers(tester);
+  });
+
+  testWidgets('desktop Ctrl+wheel zooms vertical reader and blocks swipe until reset',
+      (WidgetTester tester) async {
+    await pumpReaderRoute(
+      tester,
+      viewMode: ViewMode.topToBottom,
+      enableSlideOutPage: true,
+      hostPlatform: TargetPlatform.macOS,
+    );
+
+    final ViewExtController reader = Get.find<ViewExtController>();
+    expect(reader.isVerticalReaderZoomed, isFalse);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    try {
+      tester.binding.handlePointerEvent(
+        const PointerScrollEvent(
+          position: Offset(200, 400),
+          scrollDelta: Offset(0, 600),
+        ),
+      );
+      await tester.pump();
+    } finally {
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    }
+
+    expect(reader.isVerticalReaderZoomed, isTrue);
+    expect(reader.verticalPhotoController!.scale, greaterThan(1.01));
+
+    // Swiping while Ctrl+wheel zoomed does NOT pop.
+    await _swipeRight(tester, const Offset(200, 400), dragDx: 180.0);
+    expect(find.byType(ImageListView), findsOneWidget);
+
+    await drainReaderTimers(tester);
+  });
+
+  testWidgets('reader bottom bar Slider horizontal drag does not trigger back swipe',
+      (WidgetTester tester) async {
+    await pumpReaderRoute(
+      tester,
+      viewMode: ViewMode.topToBottom,
+      enableSlideOutPage: true,
+    );
+
+    final ViewExtController reader = Get.find<ViewExtController>();
+    reader.vState.showBar = true;
+    reader.update(<Object>[idViewBar]);
+    await _settle(tester);
+
+    final Finder sliderFinder = find.byType(CupertinoSlider);
+    expect(sliderFinder, findsOneWidget);
+    final Rect sliderRect = tester.getRect(sliderFinder);
+
+    final double beforeSlider = reader.vState.sliderValue;
+    await _swipeRight(
+      tester,
+      Offset(sliderRect.left + 12, sliderRect.center.dy),
+      dragDx: sliderRect.width * 0.7,
+    );
+    expect(find.byType(ViewPage), findsOneWidget);
+    expect(reader.vState.sliderValue, greaterThan(beforeSlider));
 
     await drainReaderTimers(tester);
   });
@@ -316,89 +497,107 @@ void main() {
   });
 
   testWidgets(
-      'horizontal modes (leftToRight/rightToLeft) and disabled switch block full-screen back',
+      'horizontal modes, disabled switch, and mode round-trip keep controller ownership clean',
       (WidgetTester tester) async {
     final EhSettingService settings = await pumpReaderRoute(
       tester,
-      viewMode: ViewMode.leftToRight,
+      viewMode: ViewMode.topToBottom,
       enableSlideOutPage: true,
     );
-    expect(find.byType(ImagePageView), findsOneWidget);
+    final ViewExtController reader = Get.find<ViewExtController>();
+    final PhotoViewControllerBase firstController =
+        reader.verticalPhotoController!;
+    expect(find.byType(ImageListView), findsOneWidget);
 
-    // Mid-screen right swipe in leftToRight must NOT pop reader.
+    // Switch topToBottom -> leftToRight: vertical controller detaches and horizontal back disabled.
+    settings.viewMode.value = ViewMode.leftToRight;
+    await reader.handOnViewModeChanged(ViewMode.leftToRight);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(ImagePageView), findsOneWidget);
+    expect(reader.verticalPhotoController, isNull);
+
     await _swipeRight(tester, const Offset(200, 400), dragDx: 180.0);
     expect(find.byType(ViewPage), findsOneWidget);
 
-    // Switch to rightToLeft -> mid-screen right swipe must still NOT pop.
-    final ViewExtController reader = Get.find<ViewExtController>();
+    // Switch to rightToLeft -> mid-screen right swipe still blocked.
     settings.viewMode.value = ViewMode.rightToLeft;
     await reader.handOnViewModeChanged(ViewMode.rightToLeft);
     await tester.pump(const Duration(milliseconds: 200));
     await _swipeRight(tester, const Offset(200, 400), dragDx: 180.0);
     expect(find.byType(ViewPage), findsOneWidget);
 
-    // Switch to topToBottom with enableSlideOutPage == false -> must NOT pop.
+    // Switch back to topToBottom with switch OFF -> fresh vertical controller attached, blocked.
     settings.enableSlideOutPage = false;
     settings.viewMode.value = ViewMode.topToBottom;
     await reader.handOnViewModeChanged(ViewMode.topToBottom);
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.byType(ImageListView), findsOneWidget);
+    expect(reader.verticalPhotoController, isNotNull);
+    expect(identical(reader.verticalPhotoController, firstController), isFalse);
 
     await _swipeRight(tester, const Offset(200, 400), dragDx: 180.0);
     expect(find.byType(ViewPage), findsOneWidget);
+
+    // Re-enable switch -> exits cleanly!
+    settings.enableSlideOutPage = true;
+    await _swipeRight(tester, const Offset(200, 400));
+    expect(find.byType(ViewPage), findsNothing);
 
     await drainReaderTimers(tester);
   });
 
   testWidgets(
-      'opaque iOS reader route reveals underlying gallery page live while dragging',
+      'opaque iOS and macOS reader routes reveal underlying gallery immediately on first move and restore opaque on cancel',
       (WidgetTester tester) async {
-    // TargetPlatform.iOS enables PlatformCapabilities.uiKitGlass, making
-    // AppPages.readerRouteOpaque == true.
-    await pumpReaderRoute(
-      tester,
-      viewMode: ViewMode.topToBottom,
-      enableSlideOutPage: true,
-      hostPlatform: TargetPlatform.iOS,
-    );
+    for (final TargetPlatform platform in <TargetPlatform>[
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+    ]) {
+      await pumpReaderRoute(
+        tester,
+        viewMode: ViewMode.topToBottom,
+        enableSlideOutPage: true,
+        hostPlatform: platform,
+      );
 
-    expect(AppPages.readerRouteOpaque, isTrue);
-    final ModalRoute<dynamic> readerRoute = ModalRoute.of(
-      tester.element(find.byType(ViewPage)),
-    )!;
-    expect(readerRoute.opaque, isTrue);
-    expect(readerRoute.overlayEntries.first.opaque, isTrue);
-    expect(find.text('Underlying Gallery Detail'), findsNothing);
+      expect(AppPages.readerRouteOpaque, isTrue);
+      final ModalRoute<dynamic> readerRoute = ModalRoute.of(
+        tester.element(find.byType(ViewPage)),
+      )!;
+      expect(readerRoute.opaque, isTrue);
+      expect(readerRoute.overlayEntries.first.opaque, isTrue);
+      expect(find.text('Underlying Gallery Detail'), findsNothing);
 
-    // Start dragging right from mid-screen -> opaque flips to false and the
-    // underlying gallery page becomes visible immediately.
-    final TestGesture drag = await tester.startGesture(const Offset(200, 400));
-    await drag.moveBy(
-      const Offset(20, 0),
-      timeStamp: const Duration(milliseconds: 40),
-    );
-    await tester.pump();
-    await drag.moveBy(
-      const Offset(60, 0),
-      timeStamp: const Duration(milliseconds: 120),
-    );
-    await tester.pump();
+      // Assert immediately after the FIRST effective move (40pt)!
+      final TestGesture drag = await tester.startGesture(
+        const Offset(200, 400),
+      );
+      await drag.moveBy(
+        const Offset(40, 0),
+        timeStamp: const Duration(milliseconds: 20),
+      );
+      await tester.pump();
 
-    expect(readerRoute.overlayEntries.first.opaque, isFalse);
-    expect(find.text('Underlying Gallery Detail'), findsOneWidget);
+      expect(
+        readerRoute.overlayEntries.first.opaque,
+        isFalse,
+        reason: '$platform opaque reader must clear opaque on first move',
+      );
+      expect(find.text('Underlying Gallery Detail'), findsOneWidget);
 
-    // Release early (< 28%) -> snaps back and restores opaque = true.
-    await drag.moveBy(
-      Offset.zero,
-      timeStamp: const Duration(milliseconds: 500),
-    );
-    await drag.up(timeStamp: const Duration(milliseconds: 520));
-    await _settle(tester);
+      // Cancel / release early (< 28%) -> snaps back and restores opaque = true.
+      await drag.moveBy(
+        Offset.zero,
+        timeStamp: const Duration(milliseconds: 500),
+      );
+      await drag.up(timeStamp: const Duration(milliseconds: 520));
+      await _settle(tester);
 
-    expect(find.byType(ViewPage), findsOneWidget);
-    expect(readerRoute.overlayEntries.first.opaque, isTrue);
-    expect(find.text('Underlying Gallery Detail'), findsNothing);
+      expect(find.byType(ViewPage), findsOneWidget);
+      expect(readerRoute.overlayEntries.first.opaque, isTrue);
+      expect(find.text('Underlying Gallery Detail'), findsNothing);
 
-    await drainReaderTimers(tester);
+      await drainReaderTimers(tester);
+    }
   });
 }

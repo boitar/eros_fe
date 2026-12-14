@@ -3,6 +3,9 @@ import 'package:eros_fe/route/eh_observer.dart';
 import 'package:eros_fe/route/full_screen_back_gesture.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart'
+    show DefaultMaterialLocalizations, SelectionArea;
+import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 
@@ -12,7 +15,10 @@ class _GestureCountObserver extends NavigatorObserver {
   int popCount = 0;
 
   @override
-  void didStartUserGesture(Route<dynamic> route, Route<dynamic>? previousRoute) {
+  void didStartUserGesture(
+    Route<dynamic> route,
+    Route<dynamic>? previousRoute,
+  ) {
     startCount++;
   }
 
@@ -40,11 +46,13 @@ void main() {
     WidgetTester tester, {
     required ValueGetter<bool> fullScreenEnabled,
     required _GestureCountObserver observer,
+    ValueGetter<bool>? edgeEnabled,
     TextDirection textDirection = TextDirection.ltr,
     EdgeInsets padding = EdgeInsets.zero,
     bool opaqueSecondPage = true,
     bool fullscreenDialog = false,
     bool canPop = true,
+    Transition? routeTransition,
     Widget? secondChild,
     GlobalKey<NavigatorState>? navigatorKey,
     EhNavigatorObserver? coverObserver,
@@ -55,6 +63,9 @@ void main() {
 
     final FullScreenBackCupertinoTransition transition =
         FullScreenBackCupertinoTransition(
+      edgeEnabled: edgeEnabled == null
+          ? null
+          : (BuildContext _, PageRoute<dynamic> _) => edgeEnabled(),
       fullScreenEnabled: (BuildContext _, PageRoute<dynamic> _) =>
           fullScreenEnabled(),
     );
@@ -64,57 +75,63 @@ void main() {
         data: MediaQueryData(size: viewport, padding: padding),
         child: GetCupertinoApp(
           navigatorKey: navigatorKey,
+          localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+            DefaultMaterialLocalizations.delegate,
+            DefaultCupertinoLocalizations.delegate,
+            DefaultWidgetsLocalizations.delegate,
+          ],
           builder: (BuildContext context, Widget? child) => Directionality(
             textDirection: textDirection,
             child: child!,
           ),
           navigatorObservers: <NavigatorObserver>[
-              observer,
-              if (coverObserver != null) coverObserver,
-            ],
-            home: Builder(
-              builder: (BuildContext context) {
-                Widget base = CupertinoPageScaffold(
-                  child: Center(
-                    child: CupertinoButton(
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          GetPageRoute<void>(
-                            opaque: opaqueSecondPage,
-                            fullscreenDialog: fullscreenDialog,
-                            customTransition: transition,
-                            popGesture: false,
-                            page: () {
-                              Widget page = secondChild ??
-                                  const CupertinoPageScaffold(
-                                    child: Center(child: Text('Second Page')),
-                                  );
-                              if (!canPop) {
-                                page = PopScope(canPop: false, child: page);
-                              }
-                              if (coverObserver != null) {
-                                page = CoveredPage(
-                                  observer: coverObserver,
-                                  child: page,
+            observer,
+            if (coverObserver != null) coverObserver,
+          ],
+          home: Builder(
+            builder: (BuildContext context) {
+              Widget base = CupertinoPageScaffold(
+                child: Center(
+                  child: CupertinoButton(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        GetPageRoute<void>(
+                          opaque: opaqueSecondPage,
+                          fullscreenDialog: fullscreenDialog,
+                          transition: routeTransition,
+                          customTransition: transition,
+                          popGesture: false,
+                          page: () {
+                            Widget page = secondChild ??
+                                const CupertinoPageScaffold(
+                                  child: Center(child: Text('Second Page')),
                                 );
-                              }
-                              return page;
-                            },
-                          ),
-                        );
-                      },
-                      child: const Text('First Page'),
-                    ),
+                            if (!canPop) {
+                              page = PopScope(canPop: false, child: page);
+                            }
+                            if (coverObserver != null) {
+                              page = CoveredPage(
+                                observer: coverObserver,
+                                child: page,
+                              );
+                            }
+                            return page;
+                          },
+                        ),
+                      );
+                    },
+                    child: const Text('First Page'),
                   ),
-                );
-                if (coverObserver != null) {
-                  base = CoveredPage(observer: coverObserver, child: base);
-                }
-                return base;
-              },
-            ),
+                ),
+              );
+              if (coverObserver != null) {
+                base = CoveredPage(observer: coverObserver, child: base);
+              }
+              return base;
+            },
           ),
         ),
+      ),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('First Page'));
@@ -131,16 +148,25 @@ void main() {
     );
     expect(find.text('Second Page'), findsOneWidget);
 
-    // Drag slowly across 18pt slop + 114pt (28.5% of 400pt) -> should pop.
-    final TestGesture gesture = await tester.startGesture(const Offset(200, 400));
-    await gesture.moveBy(const Offset(20, 0), timeStamp: const Duration(milliseconds: 50));
+    final TestGesture gesture = await tester.startGesture(
+      const Offset(200, 400),
+    );
+    await gesture.moveBy(
+      const Offset(20, 0),
+      timeStamp: const Duration(milliseconds: 50),
+    );
     await tester.pump();
-    await gesture.moveBy(const Offset(112, 0), timeStamp: const Duration(milliseconds: 400));
+    await gesture.moveBy(
+      const Offset(112, 0),
+      timeStamp: const Duration(milliseconds: 400),
+    );
     await tester.pump();
     expect(observer.startCount, 1);
     expect(observer.stopCount, 0);
-    // Hold briefly before lifting so velocity is ~0 and distance decides.
-    await gesture.moveBy(Offset.zero, timeStamp: const Duration(milliseconds: 700));
+    await gesture.moveBy(
+      Offset.zero,
+      timeStamp: const Duration(milliseconds: 700),
+    );
     await gesture.up(timeStamp: const Duration(milliseconds: 720));
     await tester.pumpAndSettle();
 
@@ -160,13 +186,23 @@ void main() {
       observer: observer,
     );
 
-    // Drag slowly across 18pt slop + 90pt (22.5% < 28%) -> should snap back.
-    final TestGesture gesture = await tester.startGesture(const Offset(200, 400));
-    await gesture.moveBy(const Offset(20, 0), timeStamp: const Duration(milliseconds: 50));
+    final TestGesture gesture = await tester.startGesture(
+      const Offset(200, 400),
+    );
+    await gesture.moveBy(
+      const Offset(20, 0),
+      timeStamp: const Duration(milliseconds: 50),
+    );
     await tester.pump();
-    await gesture.moveBy(const Offset(88, 0), timeStamp: const Duration(milliseconds: 450));
+    await gesture.moveBy(
+      const Offset(88, 0),
+      timeStamp: const Duration(milliseconds: 450),
+    );
     await tester.pump();
-    await gesture.moveBy(Offset.zero, timeStamp: const Duration(milliseconds: 800));
+    await gesture.moveBy(
+      Offset.zero,
+      timeStamp: const Duration(milliseconds: 800),
+    );
     await gesture.up(timeStamp: const Duration(milliseconds: 820));
     await tester.pumpAndSettle();
 
@@ -185,7 +221,6 @@ void main() {
       observer: observer,
     );
 
-    // Quick fling of 70pt (< 28% of 400pt) at 600 px/s (1.5 widths/s >= 0.65).
     await tester.flingFrom(const Offset(200, 400), const Offset(70, 0), 600);
     await tester.pumpAndSettle();
 
@@ -204,15 +239,27 @@ void main() {
       observer: observer,
     );
 
-    final TestGesture gesture = await tester.startGesture(const Offset(180, 400));
-    // Drag well past 28% (to ~45%).
-    await gesture.moveBy(const Offset(20, 0), timeStamp: const Duration(milliseconds: 20));
+    final TestGesture gesture = await tester.startGesture(
+      const Offset(180, 400),
+    );
+    await gesture.moveBy(
+      const Offset(20, 0),
+      timeStamp: const Duration(milliseconds: 20),
+    );
     await tester.pump();
-    await gesture.moveBy(const Offset(180, 0), timeStamp: const Duration(milliseconds: 120));
+    await gesture.moveBy(
+      const Offset(180, 0),
+      timeStamp: const Duration(milliseconds: 120),
+    );
     await tester.pump();
-    // Fling rapidly backward toward the left edge (~ -1000 px/s = -2.5 widths/s).
-    await gesture.moveBy(const Offset(-25, 0), timeStamp: const Duration(milliseconds: 145));
-    await gesture.moveBy(const Offset(-25, 0), timeStamp: const Duration(milliseconds: 170));
+    await gesture.moveBy(
+      const Offset(-25, 0),
+      timeStamp: const Duration(milliseconds: 145),
+    );
+    await gesture.moveBy(
+      const Offset(-25, 0),
+      timeStamp: const Duration(milliseconds: 170),
+    );
     await gesture.up(timeStamp: const Duration(milliseconds: 175));
     await tester.pumpAndSettle();
 
@@ -249,17 +296,23 @@ void main() {
       textDirection: TextDirection.rtl,
     );
 
-    // Left-to-right drag in RTL must be rejected.
     await tester.dragFrom(const Offset(150, 400), const Offset(160, 0));
     await tester.pumpAndSettle();
     expect(find.text('Second Page'), findsOneWidget);
     expect(observer.startCount, 0);
 
-    // Right-to-left drag in RTL pops at shortened threshold.
-    final TestGesture gesture = await tester.startGesture(const Offset(260, 400));
-    await gesture.moveBy(const Offset(-20, 0), timeStamp: const Duration(milliseconds: 40));
+    final TestGesture gesture = await tester.startGesture(
+      const Offset(260, 400),
+    );
+    await gesture.moveBy(
+      const Offset(-20, 0),
+      timeStamp: const Duration(milliseconds: 40),
+    );
     await tester.pump();
-    await gesture.moveBy(const Offset(-120, 0), timeStamp: const Duration(milliseconds: 240));
+    await gesture.moveBy(
+      const Offset(-120, 0),
+      timeStamp: const Duration(milliseconds: 240),
+    );
     await tester.pump();
     await gesture.up(timeStamp: const Duration(milliseconds: 260));
     await tester.pumpAndSettle();
@@ -278,17 +331,23 @@ void main() {
       observer: observer,
     );
 
-    // Mid-screen right swipe must NOT trigger.
     await tester.dragFrom(const Offset(200, 400), const Offset(180, 0));
     await tester.pumpAndSettle();
     expect(find.text('Second Page'), findsOneWidget);
     expect(observer.startCount, 0);
 
-    // Left-edge swipe (x = 10 <= 20pt) STILL pops using classic Cupertino swipe.
-    final TestGesture edgeGesture = await tester.startGesture(const Offset(10, 400));
-    await edgeGesture.moveBy(const Offset(20, 0), timeStamp: const Duration(milliseconds: 40));
+    final TestGesture edgeGesture = await tester.startGesture(
+      const Offset(10, 400),
+    );
+    await edgeGesture.moveBy(
+      const Offset(20, 0),
+      timeStamp: const Duration(milliseconds: 40),
+    );
     await tester.pump();
-    await edgeGesture.moveBy(const Offset(220, 0), timeStamp: const Duration(milliseconds: 300));
+    await edgeGesture.moveBy(
+      const Offset(220, 0),
+      timeStamp: const Duration(milliseconds: 300),
+    );
     await tester.pump();
     await edgeGesture.up(timeStamp: const Duration(milliseconds: 340));
     await tester.pumpAndSettle();
@@ -298,24 +357,19 @@ void main() {
     expect(observer.stopCount, 1);
   });
 
-  testWidgets('mouse drag in interior does not trigger full-screen back',
+  testWidgets('edgeEnabled=false blocks both 20pt edge and interior swipes',
       (WidgetTester tester) async {
     final _GestureCountObserver observer = _GestureCountObserver();
     await pumpTwoPageApp(
       tester,
+      edgeEnabled: () => false,
       fullScreenEnabled: () => true,
       observer: observer,
     );
 
-    final TestGesture mouse = await tester.startGesture(
-      const Offset(200, 400),
-      kind: PointerDeviceKind.mouse,
-    );
-    await mouse.moveBy(const Offset(20, 0));
-    await tester.pump();
-    await mouse.moveBy(const Offset(180, 0));
-    await tester.pump();
-    await mouse.up();
+    await tester.dragFrom(const Offset(10, 400), const Offset(220, 0));
+    await tester.pumpAndSettle();
+    await tester.dragFrom(const Offset(200, 400), const Offset(180, 0));
     await tester.pumpAndSettle();
 
     expect(find.text('Second Page'), findsOneWidget);
@@ -323,7 +377,180 @@ void main() {
     expect(observer.stopCount, 0);
   });
 
-  testWidgets('multi-touch gesture aborts back recognition for pinch safety',
+  testWidgets(
+      'edge and interior dual-recognizer competition at x=10 starts and pops once',
+      (WidgetTester tester) async {
+    final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
+    final _GestureCountObserver observer = _GestureCountObserver();
+    await pumpTwoPageApp(
+      tester,
+      fullScreenEnabled: () => true,
+      observer: observer,
+      navigatorKey: navKey,
+    );
+
+    final TestGesture gesture = await tester.startGesture(
+      const Offset(10, 400),
+    );
+    await gesture.moveBy(
+      const Offset(20, 0),
+      timeStamp: const Duration(milliseconds: 40),
+    );
+    await tester.pump();
+    await gesture.moveBy(
+      const Offset(130, 0),
+      timeStamp: const Duration(milliseconds: 240),
+    );
+    await tester.pump();
+    await gesture.moveBy(
+      Offset.zero,
+      timeStamp: const Duration(milliseconds: 500),
+    );
+    await gesture.up(timeStamp: const Duration(milliseconds: 520));
+    await tester.pumpAndSettle();
+
+    expect(find.text('First Page'), findsOneWidget);
+    expect(find.text('Second Page'), findsNothing);
+    expect(observer.startCount, 1);
+    expect(observer.stopCount, 1);
+    expect(observer.popCount, 1);
+    expect(navKey.currentState!.userGestureInProgress, isFalse);
+  });
+
+  testWidgets(
+      'mouse drag selects SelectionArea text from both interior and left edge without popping',
+      (WidgetTester tester) async {
+    final _GestureCountObserver observer = _GestureCountObserver();
+    String selectedText = '';
+    await pumpTwoPageApp(
+      tester,
+      fullScreenEnabled: () => true,
+      observer: observer,
+      secondChild: CupertinoPageScaffold(
+        child: SelectionArea(
+          onSelectionChanged: (SelectedContent? content) {
+            selectedText = content?.plainText ?? '';
+          },
+          child: const Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: EdgeInsets.only(left: 4),
+              child: Text(
+                'Selectable left-edge gallery description line for mouse drag',
+                style: TextStyle(fontSize: 16),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final Rect textRect = tester.getRect(find.byType(Text));
+    // Drag with mouse starting at x = 8 (inside the 20pt left edge strip!).
+    final TestGesture edgeMouse = await tester.startGesture(
+      Offset(8, textRect.center.dy),
+      kind: PointerDeviceKind.mouse,
+    );
+    await edgeMouse.moveBy(const Offset(200, 0));
+    await tester.pump();
+    await edgeMouse.up();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SelectionArea), findsOneWidget);
+    expect(observer.startCount, 0);
+    expect(observer.stopCount, 0);
+    expect(selectedText.trim(), isNotEmpty);
+
+    // Drag with mouse starting in interior as well.
+    selectedText = '';
+    final TestGesture interiorMouse = await tester.startGesture(
+      Offset(120, textRect.center.dy),
+      kind: PointerDeviceKind.mouse,
+    );
+    await interiorMouse.moveBy(const Offset(160, 0));
+    await tester.pump();
+    await interiorMouse.up();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SelectionArea), findsOneWidget);
+    expect(observer.startCount, 0);
+    expect(selectedText.trim(), isNotEmpty);
+  });
+
+  testWidgets(
+      'PointerCancel past 28% and late second finger mid-drag both spring back without popping',
+      (WidgetTester tester) async {
+    final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
+    final _GestureCountObserver observer = _GestureCountObserver();
+    await pumpTwoPageApp(
+      tester,
+      fullScreenEnabled: () => true,
+      observer: observer,
+      navigatorKey: navKey,
+    );
+
+    // 1) Drag to ~50% (well past 28% threshold), then PointerCancelEvent -> MUST spring back!
+    final TestGesture cancelPastThreshold = await tester.startGesture(
+      const Offset(100, 400),
+    );
+    await cancelPastThreshold.moveBy(
+      const Offset(20, 0),
+      timeStamp: const Duration(milliseconds: 30),
+    );
+    await tester.pump();
+    await cancelPastThreshold.moveBy(
+      const Offset(200, 0),
+      timeStamp: const Duration(milliseconds: 160),
+    );
+    await tester.pump();
+    expect(observer.startCount, 1);
+    expect(observer.stopCount, 0);
+
+    await cancelPastThreshold.cancel();
+    await tester.pumpAndSettle();
+    expect(find.text('Second Page'), findsOneWidget);
+    expect(observer.startCount, 1);
+    expect(observer.stopCount, 1);
+    expect(observer.popCount, 0);
+    expect(navKey.currentState!.userGestureInProgress, isFalse);
+
+    // 2) Drag past 28% threshold (~45%), then a second finger touches down -> MUST cancel & spring back!
+    final TestGesture finger1 = await tester.startGesture(
+      const Offset(100, 400),
+    );
+    await finger1.moveBy(
+      const Offset(20, 0),
+      timeStamp: const Duration(milliseconds: 30),
+    );
+    await tester.pump();
+    await finger1.moveBy(
+      const Offset(180, 0),
+      timeStamp: const Duration(milliseconds: 160),
+    );
+    await tester.pump();
+    expect(observer.startCount, 2);
+    expect(observer.stopCount, 1);
+
+    final TestGesture finger2 = await tester.startGesture(
+      const Offset(260, 420),
+    );
+    await tester.pump();
+    // Further moves by either finger must NOT pop or re-trigger.
+    await finger1.moveBy(const Offset(120, 0));
+    await finger2.moveBy(const Offset(120, 0));
+    await tester.pump();
+    await finger1.up();
+    await finger2.up();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Second Page'), findsOneWidget);
+    expect(observer.startCount, 2);
+    expect(observer.stopCount, 2);
+    expect(observer.popCount, 0);
+    expect(navKey.currentState!.userGestureInProgress, isFalse);
+  });
+
+  testWidgets('multi-touch before drag locks in aborts recognition cleanly',
       (WidgetTester tester) async {
     final _GestureCountObserver observer = _GestureCountObserver();
     await pumpTwoPageApp(
@@ -332,8 +559,12 @@ void main() {
       observer: observer,
     );
 
-    final TestGesture finger1 = await tester.startGesture(const Offset(180, 400));
-    final TestGesture finger2 = await tester.startGesture(const Offset(240, 400));
+    final TestGesture finger1 = await tester.startGesture(
+      const Offset(180, 400),
+    );
+    final TestGesture finger2 = await tester.startGesture(
+      const Offset(240, 400),
+    );
     await finger1.moveBy(const Offset(140, 0));
     await finger2.moveBy(const Offset(140, 0));
     await tester.pump();
@@ -375,7 +606,8 @@ void main() {
     expect(observer2.startCount, 0);
   });
 
-  testWidgets('pairs didStopUserGesture on pointer cancel and mid-drag dispose',
+  testWidgets(
+      'pairs didStopUserGesture across external pop, pushReplacement, and removeRoute during rebound',
       (WidgetTester tester) async {
     final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
     final _GestureCountObserver observer = _GestureCountObserver();
@@ -386,30 +618,70 @@ void main() {
       navigatorKey: navKey,
     );
 
-    // 1) PointerCancelEvent mid-drag -> snaps back and pairs stop.
-    final TestGesture cancelGesture =
-        await tester.startGesture(const Offset(200, 400));
-    await cancelGesture.moveBy(const Offset(20, 0));
+    // 1) Programmatic pop while dragging.
+    final TestGesture g1 = await tester.startGesture(const Offset(200, 400));
+    await g1.moveBy(const Offset(20, 0));
     await tester.pump();
-    await cancelGesture.moveBy(const Offset(60, 0));
+    await g1.moveBy(const Offset(50, 0));
     await tester.pump();
     expect(observer.startCount, 1);
-    expect(observer.stopCount, 0);
-    await cancelGesture.cancel();
+    navKey.currentState!.pop();
+    await tester.pump();
+    await g1.up();
     await tester.pumpAndSettle();
+    expect(find.text('First Page'), findsOneWidget);
     expect(observer.startCount, 1);
     expect(observer.stopCount, 1);
     expect(navKey.currentState!.userGestureInProgress, isFalse);
 
-    // 2) Route forcibly removed while drag is active -> dispose pairs stop.
-    final TestGesture disposeGesture =
-        await tester.startGesture(const Offset(200, 400));
-    await disposeGesture.moveBy(const Offset(20, 0));
+    // 2) Programmatic pushReplacement while dragging.
+    await tester.tap(find.text('First Page'));
+    await tester.pumpAndSettle();
+    final TestGesture g2 = await tester.startGesture(const Offset(200, 400));
+    await g2.moveBy(const Offset(20, 0));
     await tester.pump();
-    await disposeGesture.moveBy(const Offset(60, 0));
+    await g2.moveBy(const Offset(50, 0));
     await tester.pump();
     expect(observer.startCount, 2);
-    expect(observer.stopCount, 1);
+    navKey.currentState!.pushReplacement(
+      CupertinoPageRoute<void>(
+        builder: (_) => const CupertinoPageScaffold(
+          child: Center(child: Text('Replaced Page')),
+        ),
+      ),
+    );
+    await tester.pump();
+    await g2.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Replaced Page'), findsOneWidget);
+    expect(observer.startCount, 2);
+    expect(observer.stopCount, 2);
+    expect(navKey.currentState!.userGestureInProgress, isFalse);
+
+    // 3) removeRoute during rebound animation (after finger up, while animating back to 1.0).
+    navKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('First Page'));
+    await tester.pumpAndSettle();
+
+    final TestGesture g3 = await tester.startGesture(const Offset(200, 400));
+    await g3.moveBy(
+      const Offset(20, 0),
+      timeStamp: const Duration(milliseconds: 30),
+    );
+    await tester.pump();
+    await g3.moveBy(
+      const Offset(70, 0),
+      timeStamp: const Duration(milliseconds: 120),
+    );
+    await tester.pump();
+    await g3.moveBy(
+      Offset.zero,
+      timeStamp: const Duration(milliseconds: 420),
+    );
+    await g3.up(timeStamp: const Duration(milliseconds: 440));
+    await tester.pump(const Duration(milliseconds: 30));
+    // Still animating rebound -> userGestureInProgress is true.
     expect(navKey.currentState!.userGestureInProgress, isTrue);
 
     final Route<dynamic> topRoute = ModalRoute.of(
@@ -417,15 +689,13 @@ void main() {
     )!;
     navKey.currentState!.removeRoute(topRoute);
     await tester.pumpAndSettle();
-    await disposeGesture.up();
-    await tester.pumpAndSettle();
-
-    expect(observer.startCount, 2);
-    expect(observer.stopCount, 2);
+    expect(observer.startCount, 3);
+    expect(observer.stopCount, 3);
     expect(navKey.currentState!.userGestureInProgress, isFalse);
   });
 
-  testWidgets('opaque route reveals underlying route during drag and single-step jump',
+  testWidgets(
+      'opaque route reveals underlying route during drag and single-step jump',
       (WidgetTester tester) async {
     final _GestureCountObserver observer = _GestureCountObserver();
     await pumpTwoPageApp(
@@ -438,29 +708,33 @@ void main() {
     final ModalRoute<dynamic> secondRoute = ModalRoute.of(
       tester.element(find.text('Second Page')),
     )!;
-    // At rest, opaque route hides the underlying route.
     expect(secondRoute.overlayEntries.first.opaque, isTrue);
     expect(find.text('First Page'), findsNothing);
 
-    // Begin dragging: underlying route becomes visible immediately.
-    final TestGesture gesture = await tester.startGesture(const Offset(200, 400));
-    await gesture.moveBy(const Offset(20, 0), timeStamp: const Duration(milliseconds: 40));
+    final TestGesture gesture = await tester.startGesture(
+      const Offset(200, 400),
+    );
+    await gesture.moveBy(
+      const Offset(40, 0),
+      timeStamp: const Duration(milliseconds: 40),
+    );
     await tester.pump();
-    await gesture.moveBy(const Offset(40, 0), timeStamp: const Duration(milliseconds: 100));
-    await tester.pump();
+    // Immediately after first effective move -> underlying route visible!
     expect(secondRoute.overlayEntries.first.opaque, isFalse);
     expect(find.text('First Page'), findsOneWidget);
 
-    // Cancel drag -> opaque restores to true once settled.
-    await gesture.moveBy(Offset.zero, timeStamp: const Duration(milliseconds: 400));
+    await gesture.moveBy(
+      Offset.zero,
+      timeStamp: const Duration(milliseconds: 400),
+    );
     await gesture.up(timeStamp: const Duration(milliseconds: 420));
     await tester.pumpAndSettle();
     expect(secondRoute.overlayEntries.first.opaque, isTrue);
     expect(find.text('First Page'), findsNothing);
 
-    // Single-step full-screen jump (1.0 -> 0.0) still clears opaque = false.
-    final TestGesture jumpGesture =
-        await tester.startGesture(const Offset(100, 400));
+    final TestGesture jumpGesture = await tester.startGesture(
+      const Offset(100, 400),
+    );
     await jumpGesture.moveBy(const Offset(500, 0));
     await tester.pump();
     expect(secondRoute.overlayEntries.first.opaque, isFalse);
@@ -470,7 +744,8 @@ void main() {
     expect(find.text('Second Page'), findsNothing);
   });
 
-  testWidgets('RouteCoverClip treats FullScreenBackCupertinoTransition as sliding',
+  testWidgets(
+      'RouteCoverClip treats FullScreenBackCupertinoTransition as sliding even when transition is fadeIn',
       (WidgetTester tester) async {
     final _GestureCountObserver observer = _GestureCountObserver();
     final EhNavigatorObserver coverObserver = EhNavigatorObserver();
@@ -480,6 +755,9 @@ void main() {
       observer: observer,
       coverObserver: coverObserver,
       opaqueSecondPage: false,
+      // Explicitly pass Transition.fadeIn to exercise the customTransition
+      // branch of _slides(Route) in lib/adaptive/route_cover.dart.
+      routeTransition: Transition.fadeIn,
     );
 
     final Finder firstClipFinder = find
@@ -488,17 +766,23 @@ void main() {
           matching: find.byType(RouteCoverClip, skipOffstage: false),
         )
         .first;
-    // Fully covered by a sliding route -> visible rect is Rect.zero.
     expect(
       RouteCoverClip.debugVisibleRectOf(tester.renderObject(firstClipFinder)),
       Rect.zero,
     );
 
-    // While dragged halfway right, exposed strip on the left matches covering.left.
-    final TestGesture gesture = await tester.startGesture(const Offset(200, 400));
-    await gesture.moveBy(const Offset(20, 0), timeStamp: const Duration(milliseconds: 40));
+    final TestGesture gesture = await tester.startGesture(
+      const Offset(200, 400),
+    );
+    await gesture.moveBy(
+      const Offset(20, 0),
+      timeStamp: const Duration(milliseconds: 40),
+    );
     await tester.pump();
-    await gesture.moveBy(const Offset(98, 0), timeStamp: const Duration(milliseconds: 120));
+    await gesture.moveBy(
+      const Offset(98, 0),
+      timeStamp: const Duration(milliseconds: 120),
+    );
     await tester.pump();
     final Rect? visible = RouteCoverClip.debugVisibleRectOf(
       tester.renderObject(firstClipFinder),

@@ -33,6 +33,7 @@ import 'package:eros_fe/route/second_observer.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' show SelectableText, SelectionArea;
+import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -204,6 +205,11 @@ void main() {
         isFalse,
         reason: '$name must disable GetX legacy overlay CupertinoBackGestureDetector',
       );
+      expect(
+        page.transitionDuration,
+        CupertinoRouteTransitionMixin.kTransitionDuration,
+        reason: '$name must align transitionDuration across routes',
+      );
 
       final Route<dynamic>? generated = AppPages.onGenerateRoute(
         RouteSettings(name: name),
@@ -217,6 +223,10 @@ void main() {
         reason: '$name must use FullScreenBackCupertinoTransition in onGenerateRoute',
       );
       expect(getRoute.popGesture, isFalse);
+      expect(
+        getRoute.transitionDuration,
+        CupertinoRouteTransitionMixin.kTransitionDuration,
+      );
     }
 
     final GetPage<dynamic> readerPage = AppPages.routes.firstWhere(
@@ -227,6 +237,10 @@ void main() {
       isA<FullScreenBackCupertinoTransition>(),
     );
     expect(readerPage.popGesture, isFalse);
+    expect(
+      readerPage.transitionDuration,
+      CupertinoRouteTransitionMixin.kTransitionDuration,
+    );
   });
 
   testWidgets(
@@ -239,6 +253,7 @@ void main() {
 
     const String tag = 'thumb-list-test';
     final GalleryPageState state = _registerGalleryFixture(tag);
+    String selectedHeaderText = '';
 
     await tester.pumpWidget(
       GetCupertinoApp(
@@ -266,12 +281,24 @@ void main() {
                         child: CupertinoPageScaffold(
                           child: CustomScrollView(
                             slivers: <Widget>[
-                              const SliverToBoxAdapter(
+                              SliverToBoxAdapter(
                                 child: SizedBox(
                                   height: 180,
-                                  child: Center(
-                                    child: SelectionArea(
-                                      child: Text('Gallery Body Header'),
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(left: 4),
+                                      child: SelectionArea(
+                                        onSelectionChanged:
+                                            (SelectedContent? content) {
+                                          selectedHeaderText =
+                                              content?.plainText ?? '';
+                                        },
+                                        child: const Text(
+                                          'Gallery Body Header Selectable Title Text',
+                                          style: TextStyle(fontSize: 16),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -329,7 +356,23 @@ void main() {
     expect(find.byType(ThumbHorizontalList), findsOneWidget);
     expect(thumbScrollable.position.pixels, lessThan(250.0));
 
-    // 2) Vertical scroll on CustomScrollView works normally without popping.
+    // 2) Desktop mouse drag across real SelectionArea text (starting near left
+    //    edge x=8) actually creates a text selection and does NOT pop!
+    final Rect headerTextRect = tester.getRect(
+      find.text('Gallery Body Header Selectable Title Text'),
+    );
+    final TestGesture mouse = await tester.startGesture(
+      Offset(8, headerTextRect.center.dy),
+      kind: PointerDeviceKind.mouse,
+    );
+    await mouse.moveBy(const Offset(200, 0));
+    await tester.pump();
+    await mouse.up();
+    await _settle(tester);
+    expect(find.byType(ThumbHorizontalList), findsOneWidget);
+    expect(selectedHeaderText.trim(), isNotEmpty);
+
+    // 3) Vertical scroll on CustomScrollView works normally without popping.
     final ScrollableState bodyScrollable = tester.state<ScrollableState>(
       find.byType(Scrollable).first,
     );
@@ -337,19 +380,6 @@ void main() {
     await _settle(tester);
     expect(find.byType(ThumbHorizontalList), findsOneWidget);
     expect(bodyScrollable.position.pixels, greaterThan(50.0));
-
-    // 3) Desktop mouse drag across SelectionArea does NOT pop.
-    final TestGesture mouse = await tester.startGesture(
-      const Offset(120, 600),
-      kind: PointerDeviceKind.mouse,
-    );
-    await mouse.moveBy(const Offset(20, 0));
-    await tester.pump();
-    await mouse.moveBy(const Offset(180, 0));
-    await tester.pump();
-    await mouse.up();
-    await _settle(tester);
-    expect(find.byType(ThumbHorizontalList), findsOneWidget);
 
     // 4) Touch right-swipe on regular gallery body pops the page.
     await _swipeRightPastShortenedThreshold(tester, const Offset(200, 600));
@@ -451,16 +481,33 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Horizontal drag right across the chart must scrub chart, NOT pop page!
+    // Horizontal drag right across the chart must scrub chart (changing the
+    // selected bucket index) and NOT pop GalleryInfoPage!
+    int activeBucketIndex() {
+      final CustomPaint paint = tester.widget<CustomPaint>(
+        find.descendant(
+          of: find.byKey(GalleryStatsSection.chartKey),
+          matching: find.byType(CustomPaint),
+        ),
+      );
+      return (paint.painter! as GalleryStatsChartPainter).activeIndex;
+    }
+
     final Rect chartRect = tester.getRect(
       find.byKey(GalleryStatsSection.chartKey),
     );
+    // Tap first bar (left side) so bucket index is 0 before scrubbing right.
+    await tester.tapAt(Offset(chartRect.left + 44, chartRect.center.dy));
+    await tester.pumpAndSettle();
+    final int beforeBucket = activeBucketIndex();
+
     await _swipeRightPastShortenedThreshold(
       tester,
-      Offset(chartRect.left + 40, chartRect.center.dy),
-      dragDx: 160.0,
+      Offset(chartRect.left + 44, chartRect.center.dy),
+      dragDx: chartRect.width - 70,
     );
     expect(find.byType(GalleryInfoPage), findsOneWidget);
+    expect(activeBucketIndex(), greaterThan(beforeBucket));
 
     // Mouse drag over SelectableText in GalleryInfoPage does NOT pop.
     if (find.byType(SelectableText).evaluate().isNotEmpty) {
