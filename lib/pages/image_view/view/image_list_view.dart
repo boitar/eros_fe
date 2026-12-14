@@ -6,7 +6,6 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:photo_view/photo_view.dart';
-import 'package:photo_view/photo_view_gallery.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
@@ -30,7 +29,14 @@ class _ImageListViewState extends State<ImageListView> {
   late Offset downPosition;
 
   @override
+  void initState() {
+    super.initState();
+    controller.attachVerticalPhotoController(_photoController);
+  }
+
+  @override
   void dispose() {
+    controller.detachVerticalPhotoController(_photoController);
     _photoController.dispose();
     super.dispose();
   }
@@ -78,10 +84,10 @@ class _ImageListViewState extends State<ImageListView> {
           controller: _photoController,
           minScale: 1,
           maxScale: 3,
-          child: PhotoViewGallery.builder(
-            itemCount: 1,
-            builder: (_, __) {
-              return PhotoViewGalleryPageOptions.customChild(
+          child: PhotoViewGestureDetectorScope(
+            axis: Axis.horizontal,
+            child: ClipRect(
+              child: PhotoView.customChild(
                 controller: _photoController,
                 scaleStateController: controller.photoViewScaleStateController,
                 initialScale: PhotoViewComputedScale.contained * 1.0,
@@ -89,8 +95,8 @@ class _ImageListViewState extends State<ImageListView> {
                 maxScale: PhotoViewComputedScale.contained * 3.0,
                 scaleStateCycle: listViewScaleStateCycle,
                 child: imageListView,
-              );
-            },
+              ),
+            ),
           ),
         );
       },

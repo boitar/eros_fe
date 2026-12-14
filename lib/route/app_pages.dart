@@ -1,6 +1,9 @@
+import 'package:eros_fe/adaptive/browse_layout.dart';
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
+import 'package:eros_fe/adaptive/tab_navigation.dart';
 import 'package:eros_fe/common/controller/cache_controller.dart';
 import 'package:eros_fe/common/service/controller_tag_service.dart';
+import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/index.dart';
 import 'package:eros_fe/pages/gallery/controller/taginfo_controller.dart';
 import 'package:eros_fe/pages/gallery/view/add_tags_page.dart';
@@ -63,12 +66,93 @@ import 'package:eros_fe/pages/tab/view/tabbar/custom_tabbar_page.dart';
 import 'package:eros_fe/pages/tab/view/tabbar/favorite_tabbar_page.dart';
 import 'package:eros_fe/pages/tab/view/toplist_page.dart';
 import 'package:eros_fe/pages/tab/view/unlock_page.dart';
+import 'package:eros_fe/route/full_screen_back_gesture.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:get/get.dart';
 
 const Duration kUnLockPageTransitionDuration = Duration(milliseconds: 200);
 
+bool isSlideOutPageEnabled() {
+  return Get.isRegistered<EhSettingService>() &&
+      Get.find<EhSettingService>().enableSlideOutPage;
+}
+
+/// Dynamic full-screen back predicate for the vertical continuous reader
+/// (`ViewMode.topToBottom`). Disables itself when zoomed or in horizontal mode.
+bool isVerticalReaderFullScreenBackEnabled(
+  BuildContext context,
+  PageRoute<dynamic> route,
+) {
+  if (!Get.isRegistered<ViewExtController>()) {
+    return false;
+  }
+  final ViewExtController controller = Get.find<ViewExtController>();
+  if (!controller.enableSlideOutPage) {
+    return false;
+  }
+  if (controller.vState.viewMode != ViewMode.topToBottom) {
+    return false;
+  }
+  return !controller.isVerticalReaderZoomed;
+}
+
+/// Dynamic full-screen back predicate for [GalleryPage]. In split-pane layout,
+/// prevents swiping away the root detail gallery to reveal [EHRoutes.empty],
+/// while still allowing stacked galleries or subpages to swipe back.
+bool isGalleryFullScreenBackEnabled(
+  BuildContext context,
+  PageRoute<dynamic> route,
+) {
+  if (!isSlideOutPageEnabled()) {
+    return false;
+  }
+  final bool split =
+      context.getInheritedWidgetOfExactType<BrowsePaneScope>()?.split ?? false;
+  if (split) {
+    final TabNavigationStack? stack =
+        context.getInheritedWidgetOfExactType<TabNavigationScope>()?.stack;
+    if (stack != null) {
+      final List<Route<dynamic>> history = stack.detailObserver.history;
+      final int index = history.indexOf(route);
+      if (index > 0) {
+        return history[index - 1].settings.name != EHRoutes.empty;
+      }
+      if (index == 0) {
+        return false;
+      }
+    }
+    if (route.settings.name == EHRoutes.galleryPage) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Dynamic full-screen back predicate for gallery subpages (comments,
+/// all thumbnails, gallery info, add tag).
+bool isGallerySubPageFullScreenBackEnabled(
+  BuildContext context,
+  PageRoute<dynamic> route,
+) {
+  return isSlideOutPageEnabled();
+}
+
 class AppPages {
+  static final FullScreenBackCupertinoTransition
+      readerFullScreenBackTransition = FullScreenBackCupertinoTransition(
+    fullScreenEnabled: isVerticalReaderFullScreenBackEnabled,
+  );
+
+  static final FullScreenBackCupertinoTransition
+      galleryFullScreenBackTransition = FullScreenBackCupertinoTransition(
+    fullScreenEnabled: isGalleryFullScreenBackEnabled,
+  );
+
+  static final FullScreenBackCupertinoTransition
+      gallerySubPageFullScreenBackTransition =
+      FullScreenBackCupertinoTransition(
+    fullScreenEnabled: isGallerySubPageFullScreenBackEnabled,
+  );
   // A macOS host can create AppKit views later after negotiation or recovery.
   // Keep reader opacity stable for its whole lifetime, even with glass off.
   // Other desktop hosts retain their transparent reader/drag-dismiss behavior.
@@ -166,14 +250,20 @@ class AppPages {
     GetPage(
       name: EHRoutes.galleryComment,
       page: () => const ControllerTagRoute(child: CommentPage()),
+      customTransition: gallerySubPageFullScreenBackTransition,
+      popGesture: false,
     ),
     GetPage(
       name: EHRoutes.galleryAllThumbnails,
       page: () => const ControllerTagRoute(child: AllThumbnailsPage()),
+      customTransition: gallerySubPageFullScreenBackTransition,
+      popGesture: false,
     ),
     GetPage(
       name: EHRoutes.addTag,
       page: () => const ControllerTagRoute(child: AddTagPage()),
+      customTransition: gallerySubPageFullScreenBackTransition,
+      popGesture: false,
       binding: BindingsBuilder(
         () => Get.lazyPut(() => TagInfoController(), tag: pageCtrlTag),
       ),
@@ -181,6 +271,8 @@ class AppPages {
     GetPage(
       name: EHRoutes.galleryInfo,
       page: () => const ControllerTagRoute(child: GalleryInfoPage()),
+      customTransition: gallerySubPageFullScreenBackTransition,
+      popGesture: false,
     ),
     GetPage(
       name: EHRoutes.pageSetting,
@@ -224,12 +316,16 @@ class AppPages {
       // macOS readers must remove covered AppKit views.
       opaque: readerRouteOpaque,
       showCupertinoParallax: false,
+      customTransition: readerFullScreenBackTransition,
+      popGesture: false,
     ),
     GetPage(
       name: EHRoutes.galleryPage,
       // page: () => const GallerySliverPage(),
       page: () => const ControllerTagRoute(child: GalleryPage()),
       preventDuplicates: false,
+      customTransition: galleryFullScreenBackTransition,
+      popGesture: false,
     ),
     GetPage(
       name: EHRoutes.search,
@@ -508,7 +604,8 @@ class AppPages {
               settings: settings,
               // page: () => const GallerySliverPage(),
               page: () => const GalleryPage(),
-              transition: Transition.fadeIn,
+              customTransition: galleryFullScreenBackTransition,
+              popGesture: false,
               showCupertinoParallax: false,
               // fullscreenDialog: true,
             );
@@ -516,16 +613,22 @@ class AppPages {
             return GetPageRoute(
               settings: settings,
               page: () => const CommentPage(),
+              customTransition: gallerySubPageFullScreenBackTransition,
+              popGesture: false,
             );
           case EHRoutes.galleryAllThumbnails:
             return GetPageRoute(
               settings: settings,
               page: () => const AllThumbnailsPage(),
+              customTransition: gallerySubPageFullScreenBackTransition,
+              popGesture: false,
             );
           case EHRoutes.addTag:
             return GetPageRoute(
               settings: settings,
               page: () => const AddTagPage(),
+              customTransition: gallerySubPageFullScreenBackTransition,
+              popGesture: false,
               binding: BindingsBuilder(
                 () => Get.lazyPut(() => TagInfoController(), tag: pageCtrlTag),
               ),
@@ -534,6 +637,8 @@ class AppPages {
             return GetPageRoute(
               settings: settings,
               page: () => const GalleryInfoPage(),
+              customTransition: gallerySubPageFullScreenBackTransition,
+              popGesture: false,
             );
           case EHRoutes.pageSetting:
             return GetPageRoute(

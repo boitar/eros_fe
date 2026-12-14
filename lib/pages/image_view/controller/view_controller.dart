@@ -232,6 +232,34 @@ class ViewExtController extends GetxController {
   final AutoScrollController autoScrollController = AutoScrollController();
   final photoViewScaleStateController = PhotoViewScaleStateController();
 
+  PhotoViewControllerBase? _verticalPhotoController;
+
+  @visibleForTesting
+  PhotoViewControllerBase? get verticalPhotoController =>
+      _verticalPhotoController;
+
+  void attachVerticalPhotoController(PhotoViewControllerBase controller) {
+    _verticalPhotoController = controller;
+  }
+
+  void detachVerticalPhotoController(PhotoViewControllerBase controller) {
+    if (identical(_verticalPhotoController, controller)) {
+      _verticalPhotoController = null;
+    }
+  }
+
+  /// Whether the vertical continuous reader ([ImageListView]) is currently
+  /// zoomed beyond its resting 1x scale.
+  bool get isVerticalReaderZoomed {
+    final double? scale = _verticalPhotoController?.scale;
+    if (scale != null) {
+      return scale > 1.01;
+    }
+    final PhotoViewScaleState state = photoViewScaleStateController.scaleState;
+    return state != PhotoViewScaleState.initial &&
+        state != PhotoViewScaleState.zoomedOut;
+  }
+
   final FlutterListViewController flutterListViewController =
       FlutterListViewController();
 

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
 import '../route/eh_observer.dart';
+import '../route/full_screen_back_gesture.dart';
 
 /// iOS 27 composites native views above the Flutter scene, so a page sliding
 /// over another can't hide the lower page's native glass, such as the group
@@ -151,6 +152,9 @@ class RouteCoverClip extends SingleChildRenderObjectWidget {
 bool _slides(Route<dynamic> route) {
   if (route is CupertinoRouteTransitionMixin) return true;
   if (route is GetPageRoute) {
+    if (route.customTransition is FullScreenBackCupertinoTransition) {
+      return true;
+    }
     return switch (route.transition) {
       null ||
       Transition.cupertino ||

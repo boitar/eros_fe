@@ -15,6 +15,7 @@ import '../common.dart';
 import '../controller/view_controller.dart';
 import 'reader_gesture_page_view.dart';
 import 'reader_image_gesture.dart';
+import 'reader_slide_out.dart';
 import 'view_image.dart';
 
 class ImagePageView extends GetView<ViewExtController> {
@@ -44,6 +45,20 @@ class ImagePageView extends GetView<ViewExtController> {
       slideAxis: SlideAxis.vertical,
       slideType: SlideType.wholePage,
       resetPageDuration: const Duration(milliseconds: 300),
+      slideEndHandler: (
+        Offset offset, {
+        ExtendedImageSlidePageState? state,
+        ScaleEndDetails? details,
+      }) {
+        if (!controller.enableSlideOutPage) {
+          return false;
+        }
+        return readerSlideEndHandler(
+          offset,
+          state: state,
+          details: details,
+        );
+      },
       slidePageBackgroundHandler: (Offset offset, Size pageSize) {
         double opacity = 0.0;
         opacity = offset.distance /
