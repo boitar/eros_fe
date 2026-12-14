@@ -179,6 +179,22 @@ class AppPages {
   static bool get readerRouteOpaque => PlatformCapabilities.uiKitGlass ||
       PlatformCapabilities.hostPlatform == TargetPlatform.macOS;
 
+  /// Builds the reader [GetPage] reading [readerRouteOpaque] dynamically for
+  /// the current host platform (useful both in [routes] and platform-isolated
+  /// route tests).
+  static GetPage<dynamic> buildReaderGetPage() => GetPage<dynamic>(
+        name: EHRoutes.galleryViewExt,
+        page: () => const ViewPage(),
+        binding: BindingsBuilder<dynamic>(bindViewExtController),
+        // opaque: kDebugMode,
+        // macOS readers must remove covered AppKit views.
+        opaque: readerRouteOpaque,
+        showCupertinoParallax: false,
+        customTransition: readerFullScreenBackTransition,
+        transitionDuration: CupertinoRouteTransitionMixin.kTransitionDuration,
+        popGesture: false,
+      );
+
   static final List<GetPage> routes = <GetPage>[
     GetPage(
       name: EHRoutes.root,
@@ -332,18 +348,7 @@ class AppPages {
       // page: () => const GalleryListTab(),
       page: () => const CustomTabbarList(),
     ),
-    GetPage(
-      name: EHRoutes.galleryViewExt,
-      page: () => const ViewPage(),
-      binding: BindingsBuilder<dynamic>(bindViewExtController),
-      // opaque: kDebugMode,
-      // macOS readers must remove covered AppKit views.
-      opaque: readerRouteOpaque,
-      showCupertinoParallax: false,
-      customTransition: readerFullScreenBackTransition,
-      transitionDuration: CupertinoRouteTransitionMixin.kTransitionDuration,
-      popGesture: false,
-    ),
+    buildReaderGetPage(),
     GetPage(
       name: EHRoutes.galleryPage,
       // page: () => const GallerySliverPage(),

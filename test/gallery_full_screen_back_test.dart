@@ -509,26 +509,107 @@ void main() {
     expect(find.byType(GalleryInfoPage), findsOneWidget);
     expect(activeBucketIndex(), greaterThan(beforeBucket));
 
-    // Mouse drag over SelectableText in GalleryInfoPage does NOT pop.
-    if (find.byType(SelectableText).evaluate().isNotEmpty) {
-      final Offset textCenter = tester.getCenter(
-        find.byType(SelectableText).first,
-      );
-      final TestGesture mouse = await tester.startGesture(
-        textCenter,
-        kind: PointerDeviceKind.mouse,
-      );
-      await mouse.moveBy(const Offset(160, 0));
-      await tester.pump();
-      await mouse.up();
-      await tester.pumpAndSettle();
-      expect(find.byType(GalleryInfoPage), findsOneWidget);
-    }
-
     // Touch right-swipe outside chart (top area of GalleryInfoPage) pops!
     await _swipeRightPastShortenedThreshold(tester, const Offset(180, 120));
     expect(find.text('Open Info'), findsOneWidget);
     expect(find.byType(GalleryInfoPage), findsNothing);
+  });
+
+  testWidgets(
+      'mouse drag across SelectableText from left edge and interior selects text without popping',
+      (WidgetTester tester) async {
+    const Size viewport = Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = viewport;
+    addTearDown(tester.view.reset);
+
+    _registerGalleryFixture('selectable-text-test');
+    TextSelection latestSelection = const TextSelection.collapsed(offset: -1);
+
+    await tester.pumpWidget(
+      GetCupertinoApp(
+        locale: const Locale('en'),
+        supportedLocales: L10n.delegate.supportedLocales,
+        localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+          L10n.delegate,
+          GlobalCupertinoLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+        ],
+        home: Builder(
+          builder: (BuildContext context) => CupertinoPageScaffold(
+            child: Center(
+              child: CupertinoButton(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    GetPageRoute<void>(
+                      settings: const RouteSettings(
+                        name: EHRoutes.galleryInfo,
+                      ),
+                      customTransition:
+                          AppPages.gallerySubPageFullScreenBackTransition,
+                      popGesture: false,
+                      page: () => CupertinoPageScaffold(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 4),
+                            child: SelectableText(
+                              'Selectable gallery metadata value for mouse drag',
+                              style: const TextStyle(fontSize: 16),
+                              onSelectionChanged: (
+                                TextSelection selection,
+                                SelectionChangedCause? _,
+                              ) {
+                                latestSelection = selection;
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Open Selectable'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open Selectable'));
+    await _settle(tester);
+
+    expect(find.byType(SelectableText), findsOneWidget);
+    final Rect textRect = tester.getRect(find.byType(SelectableText));
+
+    // Left-edge mouse drag (starting at x=8 inside 20pt edge strip) selects text and does NOT pop.
+    final TestGesture edgeMouse = await tester.startGesture(
+      Offset(8, textRect.center.dy),
+      kind: PointerDeviceKind.mouse,
+    );
+    await edgeMouse.moveBy(const Offset(180, 0));
+    await tester.pump();
+    await edgeMouse.up();
+    await _settle(tester);
+
+    expect(find.byType(SelectableText), findsOneWidget);
+    expect(latestSelection.isCollapsed, isFalse);
+
+    // Interior mouse drag selects text and does NOT pop.
+    latestSelection = const TextSelection.collapsed(offset: -1);
+    final TestGesture interiorMouse = await tester.startGesture(
+      Offset(120, textRect.center.dy),
+      kind: PointerDeviceKind.mouse,
+    );
+    await interiorMouse.moveBy(const Offset(160, 0));
+    await tester.pump();
+    await interiorMouse.up();
+    await _settle(tester);
+
+    expect(find.byType(SelectableText), findsOneWidget);
+    expect(latestSelection.isCollapsed, isFalse);
   });
 
   testWidgets(

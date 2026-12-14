@@ -5,7 +5,9 @@ import 'package:eros_fe/route/full_screen_back_gesture.dart';
 import 'package:eros_fe/utils/logger.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:photo_view/photo_view.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
@@ -52,10 +54,19 @@ class _ImageListViewState extends State<ImageListView>
       ..addStatusListener(_handleDoubleTapAnimationStatus);
   }
 
-  @override
-  void dispose() {
+  void _cancelDoubleTapAnimation() {
+    if (_doubleTapAnimController.isAnimating) {
+      _doubleTapAnimController.stop();
+    }
     _doubleTapCurve?.dispose();
     _doubleTapCurve = null;
+    _doubleTapScaleAnimation = null;
+    _doubleTapPositionAnimation = null;
+  }
+
+  @override
+  void dispose() {
+    _cancelDoubleTapAnimation();
     _doubleTapAnimController
       ..removeListener(_handleDoubleTapAnimationTick)
       ..removeStatusListener(_handleDoubleTapAnimationStatus)
@@ -93,6 +104,7 @@ class _ImageListViewState extends State<ImageListView>
   }
 
   void _handleDoubleTap() {
+    _cancelDoubleTapAnimation();
     final double currentScale = _photoController.scale ?? 1.0;
     final Offset currentPosition = _photoController.position;
     final bool zoomOut = currentScale > 1.01;
@@ -114,7 +126,6 @@ class _ImageListViewState extends State<ImageListView>
     }
 
     _doubleTapTargetScale = targetScale;
-    _doubleTapCurve?.dispose();
     final CurvedAnimation curved = CurvedAnimation(
       parent: _doubleTapAnimController,
       curve: Curves.easeOutCubic,
@@ -174,30 +185,42 @@ class _ImageListViewState extends State<ImageListView>
           child: listView,
         );
 
-        return ReaderPhotoViewScroll(
-          controller: _photoController,
-          minScale: 1,
-          maxScale: 3,
-          child: PhotoViewGestureDetectorScope(
-            axis: Axis.horizontal,
-            child: ClipRect(
-              child: PhotoView.customChild(
-                controller: _photoController,
-                scaleStateController: controller.photoViewScaleStateController,
-                initialScale: PhotoViewComputedScale.contained * 1.0,
-                minScale: PhotoViewComputedScale.contained * 1.0,
-                maxScale: PhotoViewComputedScale.contained * 3.0,
-                scaleStateCycle: listViewScaleStateCycle,
-                child: FullScreenBackGestureParticipant(
-                  enabled: () =>
-                      controller.enableSlideOutPage &&
-                      controller.vState.viewMode == ViewMode.topToBottom &&
-                      !controller.isVerticalReaderZoomed,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onDoubleTapDown: _handleDoubleTapDown,
-                    onDoubleTap: _handleDoubleTap,
-                    child: imageListView,
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) => _cancelDoubleTapAnimation(),
+          onPointerPanZoomStart: (_) => _cancelDoubleTapAnimation(),
+          onPointerSignal: (PointerSignalEvent event) {
+            if (event is PointerScrollEvent &&
+                HardwareKeyboard.instance.isControlPressed) {
+              _cancelDoubleTapAnimation();
+            }
+          },
+          child: ReaderPhotoViewScroll(
+            controller: _photoController,
+            minScale: 1,
+            maxScale: 3,
+            child: PhotoViewGestureDetectorScope(
+              axis: Axis.horizontal,
+              child: ClipRect(
+                child: PhotoView.customChild(
+                  controller: _photoController,
+                  scaleStateController:
+                      controller.photoViewScaleStateController,
+                  initialScale: PhotoViewComputedScale.contained * 1.0,
+                  minScale: PhotoViewComputedScale.contained * 1.0,
+                  maxScale: PhotoViewComputedScale.contained * 3.0,
+                  scaleStateCycle: listViewScaleStateCycle,
+                  child: FullScreenBackGestureParticipant(
+                    enabled: () =>
+                        controller.enableSlideOutPage &&
+                        controller.vState.viewMode == ViewMode.topToBottom &&
+                        !controller.isVerticalReaderZoomed,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onDoubleTapDown: _handleDoubleTapDown,
+                      onDoubleTap: _handleDoubleTap,
+                      child: imageListView,
+                    ),
                   ),
                 ),
               ),

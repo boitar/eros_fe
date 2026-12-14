@@ -794,4 +794,272 @@ void main() {
     await gesture.cancel();
     await tester.pumpAndSettle();
   });
+
+  testWidgets(
+      'R2-B1: second finger on revealed underlying route area cancels edge and interior drags past 28%',
+      (WidgetTester tester) async {
+    for (final (String label, Offset startPos, double dragDx, Offset finger2Pos)
+        in <(String, Offset, double, Offset)>[
+      ('edge', const Offset(10, 400), 200.0, const Offset(20, 400)),
+      ('interior', const Offset(200, 400), 190.0, const Offset(40, 400)),
+    ]) {
+      final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
+      final _GestureCountObserver observer = _GestureCountObserver();
+      await pumpTwoPageApp(
+        tester,
+        fullScreenEnabled: () => true,
+        observer: observer,
+        navigatorKey: navKey,
+      );
+
+      final TestGesture finger1 = await tester.startGesture(startPos);
+      await finger1.moveBy(
+        const Offset(25, 0),
+        timeStamp: const Duration(milliseconds: 30),
+      );
+      await tester.pump();
+      await finger1.moveBy(
+        Offset(dragDx - 25, 0),
+        timeStamp: const Duration(milliseconds: 200),
+      );
+      await tester.pump();
+
+      expect(observer.startCount, 1, reason: '$label should start once');
+      expect(navKey.currentState!.userGestureInProgress, isTrue);
+
+      // Second finger lands at x=20 / x=40 on the REVEALED underlying route
+      // (outside the translated top page's hit-test box).
+      final TestGesture finger2 = await tester.startGesture(finger2Pos);
+      await tester.pump();
+      await finger1.up(timeStamp: const Duration(milliseconds: 260));
+      await finger2.up(timeStamp: const Duration(milliseconds: 280));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Second Page'),
+        findsOneWidget,
+        reason: '$label must not mis-pop when 2nd finger hits underlying area',
+      );
+      expect(observer.startCount, 1);
+      expect(observer.stopCount, 1);
+      expect(observer.popCount, 0);
+      expect(navKey.currentState!.userGestureInProgress, isFalse);
+
+      // Subsequent normal single-finger back swipe still succeeds cleanly.
+      final TestGesture nextSwipe = await tester.startGesture(startPos);
+      await nextSwipe.moveBy(
+        const Offset(25, 0),
+        timeStamp: const Duration(milliseconds: 30),
+      );
+      await tester.pump();
+      await nextSwipe.moveBy(
+        const Offset(130, 0),
+        timeStamp: const Duration(milliseconds: 200),
+      );
+      await tester.pump();
+      await nextSwipe.up(timeStamp: const Duration(milliseconds: 240));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Second Page'), findsNothing);
+      expect(observer.startCount, 2);
+      expect(observer.stopCount, 2);
+      expect(observer.popCount, 1);
+      expect(navKey.currentState!.userGestureInProgress, isFalse);
+    }
+  });
+
+  testWidgets(
+      'R2-B2: unmounting FullScreenBackGestureParticipant or swapping host mid-drag cancels cleanly without leaking userGestureInProgress',
+      (WidgetTester tester) async {
+    // Part A: Unmounting active participant mid-drag (both below and past 28%).
+    for (final double dragDx in <double>[60.0, 190.0]) {
+      final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
+      final _GestureCountObserver observer = _GestureCountObserver();
+      final ValueNotifier<bool> mountParticipant = ValueNotifier<bool>(true);
+      addTearDown(mountParticipant.dispose);
+
+      await pumpTwoPageApp(
+        tester,
+        fullScreenEnabled: () => true,
+        observer: observer,
+        navigatorKey: navKey,
+        secondChild: CupertinoPageScaffold(
+          child: ValueListenableBuilder<bool>(
+            valueListenable: mountParticipant,
+            builder: (BuildContext _, bool mounted, Widget? _) {
+              if (!mounted) {
+                return const Center(child: Text('Participant Unmounted'));
+              }
+              return const FullScreenBackGestureParticipant(
+                child: SizedBox.expand(
+                  child: Center(child: Text('Active Participant')),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+
+      final TestGesture drag = await tester.startGesture(
+        const Offset(200, 400),
+      );
+      await drag.moveBy(
+        const Offset(40, 0),
+        timeStamp: const Duration(milliseconds: 25),
+      );
+      await tester.pump();
+      await drag.moveBy(
+        Offset(dragDx - 40, 0),
+        timeStamp: const Duration(milliseconds: 180),
+      );
+      await tester.pump();
+
+      expect(observer.startCount, 1);
+      expect(navKey.currentState!.userGestureInProgress, isTrue);
+
+      // Unmount participant mid-drag while pointer is still down.
+      mountParticipant.value = false;
+      await tester.pump();
+      await tester.pumpAndSettle();
+      await drag.up(timeStamp: const Duration(milliseconds: 260));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Participant Unmounted'), findsOneWidget);
+      expect(observer.startCount, 1);
+      expect(observer.stopCount, 1);
+      expect(observer.popCount, 0);
+      expect(navKey.currentState!.userGestureInProgress, isFalse);
+
+      // Remount participant -> next normal back swipe pops cleanly.
+      mountParticipant.value = true;
+      await tester.pump();
+      final TestGesture nextDrag = await tester.startGesture(
+        const Offset(200, 400),
+      );
+      await nextDrag.moveBy(
+        const Offset(160, 0),
+        timeStamp: const Duration(milliseconds: 120),
+      );
+      await tester.pump();
+      await nextDrag.up(timeStamp: const Duration(milliseconds: 160));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Active Participant'), findsNothing);
+      expect(observer.startCount, 2);
+      expect(observer.stopCount, 2);
+      expect(observer.popCount, 1);
+      expect(navKey.currentState!.userGestureInProgress, isFalse);
+    }
+
+    // Part B: Swapping ancestor FullScreenBackGestureScope host mid-drag.
+    final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
+    final _GestureCountObserver observer = _GestureCountObserver();
+    final ValueNotifier<bool> overrideHost = ValueNotifier<bool>(false);
+    addTearDown(overrideHost.dispose);
+    final _FakeGestureHost replacementHost = _FakeGestureHost();
+    final GlobalKey participantKey = GlobalKey();
+
+    await pumpTwoPageApp(
+      tester,
+      fullScreenEnabled: () => true,
+      observer: observer,
+      navigatorKey: navKey,
+      secondChild: CupertinoPageScaffold(
+        child: ValueListenableBuilder<bool>(
+          valueListenable: overrideHost,
+          builder: (BuildContext _, bool useReplacement, Widget? child) {
+            if (useReplacement) {
+              return FullScreenBackGestureScope(
+                host: replacementHost,
+                child: child!,
+              );
+            }
+            return child!;
+          },
+          child: FullScreenBackGestureParticipant(
+            key: participantKey,
+            child: const SizedBox.expand(
+              child: Center(child: Text('Swappable Host Participant')),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final TestGesture drag = await tester.startGesture(const Offset(200, 400));
+    await drag.moveBy(
+      const Offset(180, 0),
+      timeStamp: const Duration(milliseconds: 120),
+    );
+    await tester.pump();
+    expect(observer.startCount, 1);
+    expect(navKey.currentState!.userGestureInProgress, isTrue);
+
+    // Swap scope host mid-drag (same participant State stays mounted, triggers didChangeDependencies).
+    overrideHost.value = true;
+    await tester.pump();
+    await tester.pumpAndSettle();
+    await drag.up(timeStamp: const Duration(milliseconds: 180));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Swappable Host Participant'), findsOneWidget);
+    expect(observer.startCount, 1);
+    expect(observer.stopCount, 1);
+    expect(observer.popCount, 0);
+    expect(navKey.currentState!.userGestureInProgress, isFalse);
+    expect(replacementHost.startCount, 0);
+
+    // Restore original host -> next normal swipe exits cleanly.
+    overrideHost.value = false;
+    await tester.pump();
+    final TestGesture nextDrag = await tester.startGesture(
+      const Offset(200, 400),
+    );
+    await nextDrag.moveBy(
+      const Offset(160, 0),
+      timeStamp: const Duration(milliseconds: 120),
+    );
+    await tester.pump();
+    await nextDrag.up(timeStamp: const Duration(milliseconds: 160));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Swappable Host Participant'), findsNothing);
+    expect(observer.startCount, 2);
+    expect(observer.stopCount, 2);
+    expect(observer.popCount, 1);
+    expect(navKey.currentState!.userGestureInProgress, isFalse);
+  });
+}
+
+class _FakeGestureHost implements FullScreenBackGestureHost {
+  int startCount = 0;
+
+  @override
+  int get activePointerCount => 0;
+
+  @override
+  bool canStartInteriorGesture() => false;
+
+  @override
+  void handleDragCancel(Object owner, {bool fromDispose = false}) {}
+
+  @override
+  void handleDragEnd(Object owner, double velocityDx) {}
+
+  @override
+  void handleDragStart(Object owner) {
+    startCount++;
+  }
+
+  @override
+  void handleDragUpdate(Object owner, double dx) {}
+
+  @override
+  void registerAbortCallback(VoidCallback onAbort) {}
+
+  @override
+  TextDirection get textDirection => TextDirection.ltr;
+
+  @override
+  void unregisterAbortCallback(VoidCallback onAbort) {}
 }

@@ -2,7 +2,6 @@
 // ignore_for_file: must_call_super
 
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:eros_fe/adaptive/adaptive_environment.dart';
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
@@ -15,6 +14,7 @@ import 'package:eros_fe/const/const.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/models/base/eh_models.dart';
 import 'package:eros_fe/pages/image_view/common.dart';
+import 'package:eros_fe/pages/image_view/controller/view_controller.dart';
 import 'package:eros_fe/pages/image_view/view/image_page_view.dart';
 import 'package:eros_fe/pages/image_view/view/reader_slide_out.dart';
 import 'package:eros_fe/pages/image_view/view/view_page.dart';
@@ -22,6 +22,7 @@ import 'package:eros_fe/route/app_pages.dart';
 import 'package:eros_fe/route/routes.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -82,8 +83,16 @@ void main() {
   late Directory tempDir;
   late List<String> sampleFiles;
 
+  const String wakelockChannel =
+      'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle';
+
   setUpAll(() {
+    TestWidgetsFlutterBinding.ensureInitialized();
     Logger.level = Level.off;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMessageHandler(wakelockChannel, (ByteData? _) async {
+      return const StandardMessageCodec().encodeMessage(<Object?>[null]);
+    });
     tempDir = Directory.systemTemp.createTempSync('eros_reader_slide_unit_');
     sampleFiles = List<String>.generate(6, (int i) {
       final File file = File('${tempDir.path}/page_$i.png');
@@ -93,6 +102,8 @@ void main() {
   });
 
   tearDownAll(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMessageHandler(wakelockChannel, null);
     if (tempDir.existsSync()) {
       tempDir.deleteSync(recursive: true);
     }
@@ -452,29 +463,44 @@ void main() {
     await settleRoute(tester);
     expect(find.byType(ViewPage), findsOneWidget);
 
-    // 2) Switch ON dynamically -> slow pullback (down 180 then back up 45) cancels!
+    // 2) Switch ON dynamically -> isolated peak pullback cancellation (zero
+    //    release velocity, offset still well past ~89pt threshold) cancels!
     settings.enableSlideOutPage = true;
     await tester.pump();
     expect(find.byType(ExtendedImageGesture), findsWidgets);
 
+    final ExtendedImageSlidePageState slideState =
+        tester.state<ExtendedImageSlidePageState>(
+      find.byType(ExtendedImageSlidePage),
+    );
     final TestGesture pullback = await tester.startGesture(
-      const Offset(200, 260),
+      const Offset(200, 220),
     );
     Duration elapsed = Duration.zero;
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 12; i++) {
       elapsed += const Duration(milliseconds: 20);
       await pullback.moveBy(const Offset(0, 18), timeStamp: elapsed);
       await tester.pump();
     }
+    // Pull back up by 36pt (>= 24pt retreat) while staying > 96pt past threshold.
     for (int i = 0; i < 3; i++) {
-      elapsed += const Duration(milliseconds: 50);
-      await pullback.moveBy(const Offset(0, -15), timeStamp: elapsed);
+      elapsed += const Duration(milliseconds: 40);
+      await pullback.moveBy(const Offset(0, -12), timeStamp: elapsed);
       await tester.pump();
     }
+    // Hold stationary for 180ms so velocity decays to ~0: cancellation MUST
+    // rely purely on peak pullback, NOT reverse velocity.
+    elapsed += const Duration(milliseconds: 180);
+    await pullback.moveBy(Offset.zero, timeStamp: elapsed);
+    await tester.pump();
+    expect(slideState.isSliding, isTrue);
+    expect(slideState.offset.dy, greaterThan(96.0));
     elapsed += const Duration(milliseconds: 20);
     await pullback.up(timeStamp: elapsed);
     await settleRoute(tester);
     expect(find.byType(ViewPage), findsOneWidget);
+    expect(slideState.isSliding, isFalse);
+    expect(slideState.offset, Offset.zero);
 
     // 3) Forward vertical drag past shortened threshold (~89pt on 800pt screen) exits!
     final TestGesture exitDrag = await tester.startGesture(
@@ -525,12 +551,50 @@ void main() {
     await settleRoute(tester);
     expect(find.byType(ViewPage), findsOneWidget);
 
-    // 3) Reset zoom to 1.0 -> horizontal drag turns page rather than sliding out.
+    // 3) Reset zoom to 1.0 -> real horizontal drag AND fast first-frame swipes
+    //    (40pt, 80pt, 150pt) turn pages rather than sliding out or getting
+    //    swallowed by PhotoView's ScaleGestureRecognizer.
     photoView.controller!.scale = 1.0;
     await tester.pump();
-    await tester.dragFrom(const Offset(600, 350), const Offset(-260, 0));
+    final ViewExtController reader = Get.find<ViewExtController>();
+    expect(reader.vState.pageIndex, 0);
+
+    // Normal multi-step drag turns spread 0 -> 1.
+    await tester.dragFrom(const Offset(760, 350), const Offset(-560, 0));
     await settleRoute(tester);
     expect(find.byType(ViewPage), findsOneWidget);
+    expect(reader.vState.pageIndex, 1);
+
+    // Fast single-frame first moves (40pt, 80pt, 150pt) also turn spreads cleanly!
+    for (final (double firstStep, double followStep, int expectedPage)
+        in <(double, double, int)>[
+      (40.0, 520.0, 0),
+      (-80.0, -480.0, 1),
+      (150.0, 420.0, 0),
+    ]) {
+      final Offset origin = firstStep < 0
+          ? const Offset(760, 350)
+          : const Offset(140, 350);
+      final TestGesture fastTurn = await tester.startGesture(origin);
+      await fastTurn.moveBy(
+        Offset(firstStep, 0),
+        timeStamp: const Duration(milliseconds: 20),
+      );
+      await tester.pump();
+      await fastTurn.moveBy(
+        Offset(followStep, 0),
+        timeStamp: const Duration(milliseconds: 140),
+      );
+      await tester.pump();
+      await fastTurn.up(timeStamp: const Duration(milliseconds: 160));
+      await settleRoute(tester);
+      expect(find.byType(ViewPage), findsOneWidget);
+      expect(
+        reader.vState.pageIndex,
+        expectedPage,
+        reason: 'fast first-frame horizontal move ($firstStep) must turn spread',
+      );
+    }
 
     // 4) Unzoomed vertical drag past threshold pops double-page reader!
     final TestGesture exitDrag = await tester.startGesture(
@@ -586,6 +650,270 @@ void main() {
     }
     elapsed += const Duration(milliseconds: 20);
     await exitDrag.up(timeStamp: elapsed);
+    await settleRoute(tester);
+    expect(find.byType(ViewPage), findsNothing);
+    expect(find.text('Underlying Gallery'), findsOneWidget);
+
+    await drainTimers(tester);
+  });
+
+  testWidgets(
+      'R2-B3: single-page and bookFolded double-page cancel slide-out on PointerCancel and late second finger without mis-pop',
+      (WidgetTester tester) async {
+    for (final (String label, Size size, ReaderColumnPreference pref, bool book, Offset origin)
+        in <(String, Size, ReaderColumnPreference, bool, Offset)>[
+      ('single-page', const Size(400, 800), ReaderColumnPreference.single, false, const Offset(200, 240)),
+      ('bookFolded', const Size(900, 700), ReaderColumnPreference.oddLeft, true, const Offset(220, 240)),
+    ]) {
+      await pumpHorizontalReader(
+        tester,
+        size: size,
+        columnPreference: pref,
+        enableSlideOutPage: true,
+        bookFolded: book,
+      );
+      expect(find.byType(ExtendedImageGesture), findsWidgets);
+      final ExtendedImageSlidePageState slideState =
+          tester.state<ExtendedImageSlidePageState>(
+        find.byType(ExtendedImageSlidePage),
+      );
+
+      // 1) Drag vertically past threshold, then dispatch PointerCancel.
+      final TestGesture cancelDrag = await tester.startGesture(origin);
+      Duration elapsed = Duration.zero;
+      for (int i = 0; i < 10; i++) {
+        elapsed += const Duration(milliseconds: 20);
+        await cancelDrag.moveBy(const Offset(0, 18), timeStamp: elapsed);
+        await tester.pump();
+      }
+      expect(slideState.isSliding, isTrue, reason: '$label should be sliding');
+      expect(slideState.offset.dy, greaterThan(96.0));
+      await cancelDrag.cancel();
+      await settleRoute(tester);
+
+      expect(
+        find.byType(ViewPage),
+        findsOneWidget,
+        reason: '$label must not pop on PointerCancel',
+      );
+      expect(slideState.isSliding, isFalse);
+      expect(slideState.offset, Offset.zero);
+
+      // 2) Drag vertically past threshold, then add a late second finger!
+      final TestGesture finger1 = await tester.startGesture(origin);
+      elapsed = Duration.zero;
+      for (int i = 0; i < 10; i++) {
+        elapsed += const Duration(milliseconds: 20);
+        await finger1.moveBy(const Offset(0, 18), timeStamp: elapsed);
+        await tester.pump();
+      }
+      expect(slideState.isSliding, isTrue);
+      expect(slideState.offset.dy, greaterThan(96.0));
+
+      final TestGesture finger2 = await tester.startGesture(
+        Offset(origin.dx + 40, origin.dy + 40),
+      );
+      await tester.pump();
+      await finger1.up(timeStamp: elapsed + const Duration(milliseconds: 40));
+      await finger2.up(timeStamp: elapsed + const Duration(milliseconds: 60));
+      await settleRoute(tester);
+
+      expect(
+        find.byType(ViewPage),
+        findsOneWidget,
+        reason: '$label must not pop when late second finger joins',
+      );
+      expect(slideState.isSliding, isFalse);
+      expect(slideState.offset, Offset.zero);
+
+      // 3) Subsequent normal vertical drag still exits cleanly.
+      final TestGesture normalExit = await tester.startGesture(origin);
+      elapsed = Duration.zero;
+      for (int i = 0; i < 10; i++) {
+        elapsed += const Duration(milliseconds: 25);
+        await normalExit.moveBy(const Offset(0, 15), timeStamp: elapsed);
+        await tester.pump();
+      }
+      await normalExit.up(timeStamp: elapsed + const Duration(milliseconds: 20));
+      await settleRoute(tester);
+      expect(find.byType(ViewPage), findsNothing);
+      expect(find.text('Underlying Gallery'), findsOneWidget);
+
+      await drainTimers(tester);
+    }
+  });
+
+  testWidgets(
+      'R2-I1: double-page bridge ignores re-entrant vertical drags during rebound animation (50ms and 150ms)',
+      (WidgetTester tester) async {
+    await pumpHorizontalReader(
+      tester,
+      size: const Size(900, 700),
+      columnPreference: ReaderColumnPreference.oddLeft,
+      enableSlideOutPage: true,
+    );
+    final ExtendedImageSlidePageState slideState =
+        tester.state<ExtendedImageSlidePageState>(
+      find.byType(ExtendedImageSlidePage),
+    );
+
+    // Start a drag below threshold (or cancel) to kick off the 300ms rebound.
+    final TestGesture firstDrag = await tester.startGesture(
+      const Offset(450, 240),
+    );
+    await firstDrag.moveBy(
+      const Offset(0, 30),
+      timeStamp: const Duration(milliseconds: 30),
+    );
+    await tester.pump();
+    await firstDrag.moveBy(
+      const Offset(0, 120),
+      timeStamp: const Duration(milliseconds: 160),
+    );
+    await tester.pump();
+    expect(slideState.isSliding, isTrue);
+    await firstDrag.cancel();
+    await tester.pump();
+    expect(slideState.backAnimationController.isAnimating, isTrue);
+
+    // At 50ms into rebound: attempt re-entrant vertical drag -> must be ignored.
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(slideState.backAnimationController.isAnimating, isTrue);
+    final TestGesture reenter50 = await tester.startGesture(
+      const Offset(450, 240),
+    );
+    await reenter50.moveBy(const Offset(0, 160));
+    await tester.pump();
+    await reenter50.up();
+    await tester.pump();
+    expect(find.byType(ViewPage), findsOneWidget);
+
+    // At ~150ms into rebound: attempt another re-entrant vertical drag -> ignored.
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(slideState.backAnimationController.isAnimating, isTrue);
+    final TestGesture reenter150 = await tester.startGesture(
+      const Offset(450, 240),
+    );
+    await reenter150.moveBy(const Offset(0, 160));
+    await tester.pump();
+    await reenter150.up();
+    await settleRoute(tester);
+
+    expect(find.byType(ViewPage), findsOneWidget);
+    expect(slideState.isSliding, isFalse);
+    expect(slideState.backAnimationController.isAnimating, isFalse);
+    expect(slideState.offset, Offset.zero);
+
+    // Once rebound has settled, a fresh vertical drag exits cleanly!
+    final TestGesture exitDrag = await tester.startGesture(
+      const Offset(450, 240),
+    );
+    await exitDrag.moveBy(
+      const Offset(0, 30),
+      timeStamp: const Duration(milliseconds: 30),
+    );
+    await tester.pump();
+    await exitDrag.moveBy(
+      const Offset(0, 120),
+      timeStamp: const Duration(milliseconds: 220),
+    );
+    await tester.pump();
+    await exitDrag.up(timeStamp: const Duration(milliseconds: 240));
+    await settleRoute(tester);
+    expect(find.byType(ViewPage), findsNothing);
+
+    await drainTimers(tester);
+  });
+
+  testWidgets(
+      'R2-I2: paginationGeneration and bookFolded changes mid-slide cleanly reset ExtendedImageSlidePage without mis-pop',
+      (WidgetTester tester) async {
+    await pumpHorizontalReader(
+      tester,
+      size: const Size(900, 700),
+      columnPreference: ReaderColumnPreference.oddLeft,
+      enableSlideOutPage: true,
+    );
+    final ViewExtController reader = Get.find<ViewExtController>();
+    final ExtendedImageSlidePageState slideState =
+        tester.state<ExtendedImageSlidePageState>(
+      find.byType(ExtendedImageSlidePage),
+    );
+
+    // 1) Start sliding past threshold on oddLeft spread, then switch to evenLeft
+    //    (bumping paginationGeneration & unmounting the old _DoublePhotoView bridge).
+    final TestGesture drag1 = await tester.startGesture(const Offset(450, 240));
+    await drag1.moveBy(
+      const Offset(0, 30),
+      timeStamp: const Duration(milliseconds: 30),
+    );
+    await tester.pump();
+    await drag1.moveBy(
+      const Offset(0, 120),
+      timeStamp: const Duration(milliseconds: 160),
+    );
+    await tester.pump();
+    expect(slideState.isSliding, isTrue);
+    expect(slideState.offset.dy, greaterThan(96.0));
+
+    reader.setColumnPreference(ReaderColumnPreference.evenLeft);
+    await settleRoute(tester);
+    await drag1.up(timeStamp: const Duration(milliseconds: 220));
+    await settleRoute(tester);
+
+    expect(find.byType(ViewPage), findsOneWidget);
+    expect(slideState.isSliding, isFalse);
+    expect(slideState.offset, Offset.zero);
+
+    // 2) Slide again past threshold, then toggle bookFolded state mid-slide.
+    final TestGesture drag2 = await tester.startGesture(const Offset(450, 240));
+    await drag2.moveBy(
+      const Offset(0, 30),
+      timeStamp: const Duration(milliseconds: 30),
+    );
+    await tester.pump();
+    await drag2.moveBy(
+      const Offset(0, 120),
+      timeStamp: const Duration(milliseconds: 160),
+    );
+    await tester.pump();
+    expect(slideState.isSliding, isTrue);
+
+    reader.updateViewport(
+      const Size(900, 700),
+      canUseDoublePage: true,
+      bookFolded: true,
+    );
+    await settleRoute(tester);
+    await drag2.up(timeStamp: const Duration(milliseconds: 220));
+    await settleRoute(tester);
+
+    expect(find.byType(ViewPage), findsOneWidget);
+    expect(slideState.isSliding, isFalse);
+    expect(slideState.offset, Offset.zero);
+
+    // 3) Toggle back to normal double-page -> next vertical slide-out works cleanly!
+    reader.updateViewport(
+      const Size(900, 700),
+      canUseDoublePage: true,
+      bookFolded: false,
+    );
+    await settleRoute(tester);
+
+    final TestGesture exitDrag = await tester.startGesture(
+      const Offset(450, 240),
+    );
+    await exitDrag.moveBy(
+      const Offset(0, 30),
+      timeStamp: const Duration(milliseconds: 30),
+    );
+    await tester.pump();
+    await exitDrag.moveBy(
+      const Offset(0, 120),
+      timeStamp: const Duration(milliseconds: 220),
+    );
+    await tester.pump();
+    await exitDrag.up(timeStamp: const Duration(milliseconds: 240));
     await settleRoute(tester);
     expect(find.byType(ViewPage), findsNothing);
     expect(find.text('Underlying Gallery'), findsOneWidget);

@@ -104,6 +104,30 @@ Future<void> _swipeRight(
   await _settle(tester);
 }
 
+class _ReaderGestureObserver extends NavigatorObserver {
+  int startCount = 0;
+  int stopCount = 0;
+  int popCount = 0;
+
+  @override
+  void didStartUserGesture(
+    Route<dynamic> route,
+    Route<dynamic>? previousRoute,
+  ) {
+    startCount++;
+  }
+
+  @override
+  void didStopUserGesture() {
+    stopCount++;
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    popCount++;
+  }
+}
+
 void main() {
   late Directory tempDir;
   late List<String> sampleFiles;
@@ -130,6 +154,8 @@ void main() {
     bool enableSlideOutPage = true,
     TargetPlatform hostPlatform = TargetPlatform.iOS,
     Size viewport = const Size(400, 800),
+    GlobalKey<NavigatorState>? navigatorKey,
+    NavigatorObserver? observer,
   }) async {
     PlatformCapabilities.debugHostPlatformOverride = hostPlatform;
     addTearDown(() {
@@ -158,6 +184,10 @@ void main() {
 
     await tester.pumpWidget(
       GetCupertinoApp(
+        navigatorKey: navigatorKey,
+        navigatorObservers: <NavigatorObserver>[
+          if (observer != null) observer,
+        ],
         locale: const Locale('en'),
         supportedLocales: L10n.delegate.supportedLocales,
         localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
@@ -167,7 +197,7 @@ void main() {
           GlobalMaterialLocalizations.delegate,
         ],
         defaultTransition: Transition.cupertino,
-        getPages: AppPages.routes,
+        getPages: <GetPage<dynamic>>[AppPages.buildReaderGetPage()],
         home: CupertinoPageScaffold(
           child: Center(
             child: CupertinoButton(
@@ -317,10 +347,27 @@ void main() {
     await _settle(tester);
     expect(find.byType(ImageListView), findsOneWidget);
 
-    // Resetting zoom back to 1.0 restores both edge and interior back swipe.
+    // Resetting zoom back to 1.0 restores BOTH edge (x=10) AND interior back swipe.
     reader.verticalPhotoController!.scale = 1.0;
     await tester.pump();
     expect(reader.isVerticalReaderZoomed, isFalse);
+
+    // 1) Verify edge (x=10) back swipe works again after zoom reset.
+    await _swipeRight(tester, const Offset(10, 400));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(ViewPage), findsNothing);
+    expect(find.text('Underlying Gallery Detail'), findsOneWidget);
+
+    // Re-enter reader, zoom -> reset -> verify interior back swipe works too.
+    await tester.tap(find.text('Underlying Gallery Detail'));
+    await _settle(tester);
+    final ViewExtController reader2 = Get.find<ViewExtController>();
+    reader2.verticalPhotoController!.scale = 2.0;
+    await tester.pump();
+    expect(reader2.isVerticalReaderZoomed, isTrue);
+    reader2.verticalPhotoController!.scale = 1.0;
+    await tester.pump();
+    expect(reader2.isVerticalReaderZoomed, isFalse);
 
     await _swipeRight(tester, const Offset(200, 400));
     await tester.pump(const Duration(milliseconds: 500));
@@ -404,6 +451,27 @@ void main() {
     // Swiping while Ctrl+wheel zoomed does NOT pop.
     await _swipeRight(tester, const Offset(200, 400), dragDx: 180.0);
     expect(find.byType(ImageListView), findsOneWidget);
+
+    // Scrolling back down with Ctrl+wheel resets scale to 1x and restores back swipe.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    try {
+      tester.binding.handlePointerEvent(
+        const PointerScrollEvent(
+          position: Offset(200, 400),
+          scrollDelta: Offset(0, -1000),
+        ),
+      );
+      await tester.pump();
+    } finally {
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    }
+
+    expect(reader.isVerticalReaderZoomed, isFalse);
+    expect(reader.verticalPhotoController!.scale, closeTo(1.0, 0.01));
+
+    await _swipeRight(tester, const Offset(200, 400));
+    expect(find.byType(ViewPage), findsNothing);
+    expect(find.text('Underlying Gallery Detail'), findsOneWidget);
 
     await drainReaderTimers(tester);
   });
@@ -547,11 +615,19 @@ void main() {
   });
 
   testWidgets(
-      'opaque iOS and macOS reader routes reveal underlying gallery immediately on first move and restore opaque on cancel',
+      'opaque iOS, macOS, and non-opaque Android reader routes construct independently, reveal on first move, and restore opaque on cancel',
       (WidgetTester tester) async {
-    for (final TargetPlatform platform in <TargetPlatform>[
-      TargetPlatform.iOS,
-      TargetPlatform.macOS,
+    // Verify Android builds a non-opaque reader page independently.
+    PlatformCapabilities.debugHostPlatformOverride = TargetPlatform.android;
+    addTearDown(() => PlatformCapabilities.debugHostPlatformOverride = null);
+    expect(PlatformCapabilities.uiKitGlass, isFalse);
+    expect(AppPages.readerRouteOpaque, isFalse);
+    expect(AppPages.buildReaderGetPage().opaque, isFalse);
+
+    for (final (TargetPlatform platform, bool expectedUiKitGlass)
+        in <(TargetPlatform, bool)>[
+      (TargetPlatform.iOS, true),
+      (TargetPlatform.macOS, false),
     ]) {
       await pumpReaderRoute(
         tester,
@@ -560,7 +636,9 @@ void main() {
         hostPlatform: platform,
       );
 
+      expect(PlatformCapabilities.uiKitGlass, expectedUiKitGlass);
       expect(AppPages.readerRouteOpaque, isTrue);
+      expect(AppPages.buildReaderGetPage().opaque, isTrue);
       final ModalRoute<dynamic> readerRoute = ModalRoute.of(
         tester.element(find.byType(ViewPage)),
       )!;
@@ -599,5 +677,225 @@ void main() {
 
       await drainReaderTimers(tester);
     }
+  });
+
+  testWidgets(
+      'R2-B1: second finger on revealed underlying gallery area cancels vertical reader participant drag past 28%',
+      (WidgetTester tester) async {
+    final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
+    final _ReaderGestureObserver observer = _ReaderGestureObserver();
+    await pumpReaderRoute(
+      tester,
+      viewMode: ViewMode.topToBottom,
+      enableSlideOutPage: true,
+      navigatorKey: navKey,
+      observer: observer,
+    );
+
+    final TestGesture finger1 = await tester.startGesture(
+      const Offset(200, 400),
+    );
+    await finger1.moveBy(
+      const Offset(50, 0),
+      timeStamp: const Duration(milliseconds: 25),
+    );
+    await tester.pump();
+    await finger1.moveBy(
+      const Offset(150, 0),
+      timeStamp: const Duration(milliseconds: 180),
+    );
+    await tester.pump();
+
+    expect(observer.startCount, 1);
+    expect(navKey.currentState!.userGestureInProgress, isTrue);
+
+    // Second finger lands at x=20 inside the revealed underlying gallery strip.
+    final TestGesture finger2 = await tester.startGesture(
+      const Offset(20, 400),
+    );
+    await tester.pump();
+    await finger1.up(timeStamp: const Duration(milliseconds: 240));
+    await finger2.up(timeStamp: const Duration(milliseconds: 260));
+    await _settle(tester);
+
+    expect(find.byType(ImageListView), findsOneWidget);
+    expect(observer.startCount, 1);
+    expect(observer.stopCount, 1);
+    expect(observer.popCount, 0);
+    expect(navKey.currentState!.userGestureInProgress, isFalse);
+
+    // Next normal back swipe exits cleanly.
+    await _swipeRight(tester, const Offset(200, 400));
+    expect(find.byType(ViewPage), findsNothing);
+    expect(observer.startCount, 2);
+    expect(observer.stopCount, 2);
+    expect(observer.popCount, 1);
+    expect(navKey.currentState!.userGestureInProgress, isFalse);
+
+    await drainReaderTimers(tester);
+  });
+
+  testWidgets(
+      'R2-B2: switching viewMode away from topToBottom mid-drag cancels participant gesture without leaking userGestureInProgress',
+      (WidgetTester tester) async {
+    final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
+    final _ReaderGestureObserver observer = _ReaderGestureObserver();
+    final EhSettingService settings = await pumpReaderRoute(
+      tester,
+      viewMode: ViewMode.topToBottom,
+      enableSlideOutPage: true,
+      navigatorKey: navKey,
+      observer: observer,
+    );
+    final ViewExtController reader = Get.find<ViewExtController>();
+
+    final TestGesture drag = await tester.startGesture(const Offset(200, 400));
+    await drag.moveBy(
+      const Offset(60, 0),
+      timeStamp: const Duration(milliseconds: 25),
+    );
+    await tester.pump();
+    await drag.moveBy(
+      const Offset(130, 0),
+      timeStamp: const Duration(milliseconds: 160),
+    );
+    await tester.pump();
+
+    expect(observer.startCount, 1);
+    expect(navKey.currentState!.userGestureInProgress, isTrue);
+
+    // Switch reading mode mid-drag -> unmounts ImageListView and its participant!
+    settings.viewMode.value = ViewMode.leftToRight;
+    await reader.handOnViewModeChanged(ViewMode.leftToRight);
+    await _settle(tester);
+    await drag.up(timeStamp: const Duration(milliseconds: 240));
+    await _settle(tester);
+
+    expect(find.byType(ImagePageView), findsOneWidget);
+    expect(find.byType(ImageListView), findsNothing);
+    expect(observer.startCount, 1);
+    expect(observer.stopCount, 1);
+    expect(observer.popCount, 0);
+    expect(navKey.currentState!.userGestureInProgress, isFalse);
+
+    // Switch back to topToBottom -> normal back swipe works again!
+    settings.viewMode.value = ViewMode.topToBottom;
+    await reader.handOnViewModeChanged(ViewMode.topToBottom);
+    await _settle(tester);
+    expect(find.byType(ImageListView), findsOneWidget);
+
+    await _swipeRight(tester, const Offset(200, 400));
+    expect(find.byType(ViewPage), findsNothing);
+    expect(observer.startCount, 2);
+    expect(observer.stopCount, 2);
+    expect(observer.popCount, 1);
+    expect(navKey.currentState!.userGestureInProgress, isFalse);
+
+    await drainReaderTimers(tester);
+  });
+
+  testWidgets(
+      'R2-I3: double-tap zoom animation stops immediately on mid-animation pinch, pan, Ctrl+wheel, or dispose without overwriting user input',
+      (WidgetTester tester) async {
+    // 1) Mid-animation two-finger pinch is not overwritten by remaining animation frames.
+    await pumpReaderRoute(
+      tester,
+      viewMode: ViewMode.topToBottom,
+      enableSlideOutPage: true,
+    );
+    ViewExtController reader = Get.find<ViewExtController>();
+
+    await tester.tapAt(const Offset(200, 400));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(const Offset(200, 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final TestGesture p1 = await tester.startGesture(const Offset(140, 400));
+    final TestGesture p2 = await tester.startGesture(const Offset(260, 400));
+    await tester.pump(const Duration(milliseconds: 16));
+    await p1.moveBy(const Offset(-30, 0));
+    await p2.moveBy(const Offset(30, 0));
+    await tester.pump(const Duration(milliseconds: 16));
+    await p1.up();
+    await p2.up();
+    await tester.pump();
+    final double scaleAfterPinch = reader.verticalPhotoController!.scale!;
+    expect(scaleAfterPinch, greaterThan(2.1));
+    expect(scaleAfterPinch, lessThan(2.95));
+
+    // Advance well past the 220ms double-tap duration: scale must NOT revert to 2.0!
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(reader.verticalPhotoController!.scale, closeTo(scaleAfterPinch, 0.02));
+    await drainReaderTimers(tester);
+
+    // 2) Mid-animation single-finger pan is not overwritten by remaining animation frames.
+    await pumpReaderRoute(
+      tester,
+      viewMode: ViewMode.topToBottom,
+      enableSlideOutPage: true,
+    );
+    reader = Get.find<ViewExtController>();
+    await tester.tapAt(const Offset(200, 400));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(const Offset(200, 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final double midAnimScale = reader.verticalPhotoController!.scale!;
+    expect(midAnimScale, greaterThan(1.1));
+    expect(midAnimScale, lessThan(1.98));
+
+    final TestGesture pan = await tester.startGesture(const Offset(200, 400));
+    await pan.moveBy(const Offset(-50, 0));
+    await tester.pump(const Duration(milliseconds: 16));
+    await pan.up();
+    await tester.pump();
+    final Offset posAfterPan = reader.verticalPhotoController!.position;
+    final double scaleAfterPan = reader.verticalPhotoController!.scale!;
+
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(reader.verticalPhotoController!.scale, closeTo(scaleAfterPan, 0.01));
+    expect(reader.verticalPhotoController!.position.dx, closeTo(posAfterPan.dx, 1.0));
+    await drainReaderTimers(tester);
+
+    // 3) Mid-animation desktop Ctrl+wheel is not overwritten by remaining animation frames.
+    await pumpReaderRoute(
+      tester,
+      viewMode: ViewMode.topToBottom,
+      enableSlideOutPage: true,
+      hostPlatform: TargetPlatform.macOS,
+    );
+    reader = Get.find<ViewExtController>();
+    await tester.tapAt(const Offset(200, 400));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(const Offset(200, 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    try {
+      tester.binding.handlePointerEvent(
+        const PointerScrollEvent(
+          position: Offset(200, 400),
+          scrollDelta: Offset(0, 700),
+        ),
+      );
+      await tester.pump();
+    } finally {
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    }
+    final double scaleAfterWheel = reader.verticalPhotoController!.scale!;
+    expect(scaleAfterWheel, greaterThan(2.05));
+
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(reader.verticalPhotoController!.scale, closeTo(scaleAfterWheel, 0.01));
+
+    // 4) Disposing ImageListView mid-animation leaves no ticker/state exceptions.
+    await tester.tapAt(const Offset(200, 400));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(const Offset(200, 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    await drainReaderTimers(tester);
   });
 }

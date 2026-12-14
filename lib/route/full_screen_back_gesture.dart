@@ -105,6 +105,7 @@ class FullScreenBackGestureController<T> {
   final VoidCallback? onSettled;
 
   bool _ended = false;
+  bool _pendingDeferredCancel = false;
   bool _didStopUserGesture = false;
   AnimationStatusListener? _statusListener;
 
@@ -151,20 +152,44 @@ class FullScreenBackGestureController<T> {
     controller.value = next;
   }
 
-  /// Explicitly cancels the interactive drag (e.g. on [PointerCancelEvent] or
-  /// a second touch joining mid-drag). Always springs back to `1.0` when this
-  /// route is still current, never popping even past the distance threshold.
-  void cancel() {
-    dragEnd(0.0, cancelled: true);
+  /// Explicitly cancels the interactive drag (e.g. on [PointerCancelEvent],
+  /// a second touch joining mid-drag, or an active participant unmounting).
+  /// Always springs back to `1.0` when this route is still current, never
+  /// popping even past the distance threshold.
+  void cancel({bool fromDispose = false}) {
+    if (_ended) {
+      return;
+    }
+    if (fromDispose &&
+        SchedulerBinding.instance.schedulerPhase ==
+            SchedulerPhase.persistentCallbacks) {
+      if (_pendingDeferredCancel) {
+        return;
+      }
+      _pendingDeferredCancel = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _pendingDeferredCancel = false;
+        if (!_ended) {
+          dragEnd(0.0, cancelled: true);
+        }
+      });
+      return;
+    }
+    dragEnd(0.0, cancelled: true, fromDispose: fromDispose);
   }
 
   /// Finishes the interactive drag with [velocity] in logical screen widths per
   /// second (`> 0` flings toward dismissal, `< 0` flings back to stay).
-  void dragEnd(double velocity, {bool cancelled = false}) {
+  void dragEnd(
+    double velocity, {
+    bool cancelled = false,
+    bool fromDispose = false,
+  }) {
     if (_ended) {
       return;
     }
     _ended = true;
+    _pendingDeferredCancel = false;
 
     const Curve animationCurve = Curves.fastEaseInToSlowEaseOut;
     final bool isCurrent = getIsCurrent();
@@ -227,7 +252,7 @@ class FullScreenBackGestureController<T> {
       };
       controller.addStatusListener(_statusListener!);
     } else {
-      _stopUserGestureOnce();
+      _stopUserGestureOnce(fromDispose: fromDispose);
     }
   }
 
@@ -320,10 +345,10 @@ abstract class FullScreenBackGestureHost {
   int get activePointerCount;
   void registerAbortCallback(VoidCallback onAbort);
   void unregisterAbortCallback(VoidCallback onAbort);
-  void handleDragStart();
-  void handleDragUpdate(double dx);
-  void handleDragEnd(double velocityDx);
-  void handleDragCancel();
+  void handleDragStart(Object owner);
+  void handleDragUpdate(Object owner, double dx);
+  void handleDragEnd(Object owner, double velocityDx);
+  void handleDragCancel(Object owner, {bool fromDispose = false});
 }
 
 /// Provides the enclosing [FullScreenBackGestureDetector] host to descendants.
@@ -382,7 +407,10 @@ class _FullScreenBackGestureParticipantState
     final FullScreenBackGestureHost? nextHost =
         FullScreenBackGestureScope.maybeOf(context);
     if (!identical(_host, nextHost)) {
-      _host?.unregisterAbortCallback(_abortRecognizer);
+      final FullScreenBackGestureHost? previousHost = _host;
+      previousHost?.unregisterAbortCallback(_abortRecognizer);
+      previousHost?.handleDragCancel(this, fromDispose: true);
+      _recognizer?.abortOrCancel();
       _host = nextHost;
       _host?.registerAbortCallback(_abortRecognizer);
     }
@@ -390,9 +418,11 @@ class _FullScreenBackGestureParticipantState
 
   @override
   void dispose() {
-    _host?.unregisterAbortCallback(_abortRecognizer);
-    _recognizer = null;
+    final FullScreenBackGestureHost? host = _host;
     _host = null;
+    host?.unregisterAbortCallback(_abortRecognizer);
+    host?.handleDragCancel(this, fromDispose: true);
+    _recognizer = null;
     super.dispose();
   }
 
@@ -432,10 +462,12 @@ class _FullScreenBackGestureParticipantState
                 instance.canStart = _canStart;
                 instance.textDirection = () => host.textDirection;
                 instance.activePointerCount = () => host.activePointerCount;
-                instance.onStart = host.handleDragStart;
-                instance.onUpdate = host.handleDragUpdate;
-                instance.onEnd = host.handleDragEnd;
-                instance.onCancel = host.handleDragCancel;
+                instance.onStart = () => host.handleDragStart(this);
+                instance.onUpdate = (double dx) =>
+                    host.handleDragUpdate(this, dx);
+                instance.onEnd = (double velocityDx) =>
+                    host.handleDragEnd(this, velocityDx);
+                instance.onCancel = () => host.handleDragCancel(this);
               },
             ),
       },
@@ -473,12 +505,17 @@ class _FullScreenBackGestureDetectorState<T>
     implements FullScreenBackGestureHost {
   FullScreenBackGestureController<T>? _backGestureController;
   FullScreenBackGestureController<T>? _settlingGestureController;
+  Object? _activeDragOwner;
+
+  final Object _edgeOwner = Object();
+  final Object _interiorOwner = Object();
 
   late _DirectionalBackDragGestureRecognizer _edgeRecognizer;
   _DirectionalBackDragGestureRecognizer? _interiorRecognizer;
   final Set<VoidCallback> _abortCallbacks = <VoidCallback>{};
 
   final Set<int> _downPointers = <int>{};
+  bool _globalPointerRouteAttached = false;
   TextDirection _textDirection = TextDirection.ltr;
 
   @override
@@ -496,24 +533,68 @@ class _FullScreenBackGestureDetectorState<T>
       canStart: _canStartEdgeGesture,
       textDirection: () => _textDirection,
       activePointerCount: () => _downPointers.length,
-    )
-      ..onStart = handleDragStart
-      ..onUpdate = handleDragUpdate
-      ..onEnd = handleDragEnd
-      ..onCancel = handleDragCancel;
+    );
+    _edgeRecognizer.onStart = () => handleDragStart(_edgeOwner);
+    _edgeRecognizer.onUpdate = (double dx) => handleDragUpdate(_edgeOwner, dx);
+    _edgeRecognizer.onEnd = (double velocityDx) =>
+        handleDragEnd(_edgeOwner, velocityDx);
+    _edgeRecognizer.onCancel = () => handleDragCancel(_edgeOwner);
   }
 
   @override
   void dispose() {
+    _detachGlobalPointerRoute();
     _edgeRecognizer.dispose();
     _interiorRecognizer = null;
     _abortCallbacks.clear();
     _downPointers.clear();
+    _activeDragOwner = null;
     _backGestureController?.dispose();
     _backGestureController = null;
     _settlingGestureController?.dispose();
     _settlingGestureController = null;
     super.dispose();
+  }
+
+  void _attachGlobalPointerRoute() {
+    if (_globalPointerRouteAttached) {
+      return;
+    }
+    _globalPointerRouteAttached = true;
+    GestureBinding.instance.pointerRouter.addGlobalRoute(
+      _handleGlobalPointerEvent,
+    );
+  }
+
+  void _detachGlobalPointerRoute() {
+    if (!_globalPointerRouteAttached) {
+      return;
+    }
+    _globalPointerRouteAttached = false;
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(
+      _handleGlobalPointerEvent,
+    );
+  }
+
+  void _maybeDetachGlobalPointerRoute() {
+    if (_downPointers.isEmpty && _backGestureController == null) {
+      _detachGlobalPointerRoute();
+    }
+  }
+
+  void _abortAllAndCancelActive() {
+    _edgeRecognizer.abortOrCancel();
+    _interiorRecognizer?.abortOrCancel();
+    for (final VoidCallback onAbort in List<VoidCallback>.of(_abortCallbacks)) {
+      onAbort();
+    }
+    final FullScreenBackGestureController<T>? active = _backGestureController;
+    if (active != null) {
+      _activeDragOwner = null;
+      _backGestureController = null;
+      active.cancel();
+    }
+    _maybeDetachGlobalPointerRoute();
   }
 
   @override
@@ -555,25 +636,24 @@ class _FullScreenBackGestureDetectorState<T>
     };
   }
 
-  void _handleGlobalPointerDown(PointerDownEvent event) {
+  void _handleLocalPointerDown(PointerDownEvent event) {
+    _attachGlobalPointerRoute();
     _downPointers.add(event.pointer);
     if (_downPointers.length > 1) {
-      _edgeRecognizer.abortOrCancel();
-      _interiorRecognizer?.abortOrCancel();
-      for (final VoidCallback onAbort in List<VoidCallback>.of(_abortCallbacks)) {
-        onAbort();
-      }
-      if (_backGestureController != null) {
-        final FullScreenBackGestureController<T> active =
-            _backGestureController!;
-        _backGestureController = null;
-        active.cancel();
-      }
+      _abortAllAndCancelActive();
     }
   }
 
-  void _handleGlobalPointerEnd(PointerEvent event) {
-    _downPointers.remove(event.pointer);
+  void _handleGlobalPointerEvent(PointerEvent event) {
+    if (event is PointerDownEvent) {
+      _downPointers.add(event.pointer);
+      if (_downPointers.length > 1) {
+        _abortAllAndCancelActive();
+      }
+    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _downPointers.remove(event.pointer);
+      _maybeDetachGlobalPointerRoute();
+    }
   }
 
   void _handleEdgePointerDown(PointerDownEvent event) {
@@ -583,7 +663,7 @@ class _FullScreenBackGestureDetectorState<T>
   }
 
   @override
-  void handleDragStart() {
+  void handleDragStart(Object owner) {
     if (!mounted || _backGestureController != null) {
       return;
     }
@@ -615,13 +695,17 @@ class _FullScreenBackGestureDetectorState<T>
         }
       },
     );
+    _activeDragOwner = owner;
     _backGestureController = gestureController;
     _settlingGestureController = gestureController;
+    _attachGlobalPointerRoute();
   }
 
   @override
-  void handleDragUpdate(double dx) {
-    if (!mounted || _backGestureController == null) {
+  void handleDragUpdate(Object owner, double dx) {
+    if (!mounted ||
+        _backGestureController == null ||
+        !identical(_activeDragOwner, owner)) {
       return;
     }
     final double width = context.size?.width ?? 0.0;
@@ -632,8 +716,10 @@ class _FullScreenBackGestureDetectorState<T>
   }
 
   @override
-  void handleDragEnd(double velocityDx) {
-    if (!mounted || _backGestureController == null) {
+  void handleDragEnd(Object owner, double velocityDx) {
+    if (!mounted ||
+        _backGestureController == null ||
+        !identical(_activeDragOwner, owner)) {
       return;
     }
     final double width = context.size?.width ?? 0.0;
@@ -641,19 +727,25 @@ class _FullScreenBackGestureDetectorState<T>
         width > 0.0 ? _convertToLogical(velocityDx / width) : 0.0;
     final FullScreenBackGestureController<T> controller =
         _backGestureController!;
+    _activeDragOwner = null;
     _backGestureController = null;
     controller.dragEnd(logicalVelocity);
+    _maybeDetachGlobalPointerRoute();
   }
 
   @override
-  void handleDragCancel() {
-    if (!mounted) {
+  void handleDragCancel(Object owner, {bool fromDispose = false}) {
+    if (!mounted ||
+        _backGestureController == null ||
+        !identical(_activeDragOwner, owner)) {
       return;
     }
-    final FullScreenBackGestureController<T>? controller =
-        _backGestureController;
+    final FullScreenBackGestureController<T> controller =
+        _backGestureController!;
+    _activeDragOwner = null;
     _backGestureController = null;
-    controller?.cancel();
+    controller.cancel(fromDispose: fromDispose);
+    _maybeDetachGlobalPointerRoute();
   }
 
   @override
@@ -668,9 +760,7 @@ class _FullScreenBackGestureDetectorState<T>
 
     return Listener(
       behavior: HitTestBehavior.translucent,
-      onPointerDown: _handleGlobalPointerDown,
-      onPointerUp: _handleGlobalPointerEnd,
-      onPointerCancel: _handleGlobalPointerEnd,
+      onPointerDown: _handleLocalPointerDown,
       child: Stack(
         fit: StackFit.passthrough,
         children: <Widget>[
@@ -693,10 +783,13 @@ class _FullScreenBackGestureDetectorState<T>
                       instance.canStart = canStartInteriorGesture;
                       instance.textDirection = () => _textDirection;
                       instance.activePointerCount = () => _downPointers.length;
-                      instance.onStart = handleDragStart;
-                      instance.onUpdate = handleDragUpdate;
-                      instance.onEnd = handleDragEnd;
-                      instance.onCancel = handleDragCancel;
+                      instance.onStart = () => handleDragStart(_interiorOwner);
+                      instance.onUpdate = (double dx) =>
+                          handleDragUpdate(_interiorOwner, dx);
+                      instance.onEnd = (double velocityDx) =>
+                          handleDragEnd(_interiorOwner, velocityDx);
+                      instance.onCancel = () =>
+                          handleDragCancel(_interiorOwner);
                     },
                   ),
             },
