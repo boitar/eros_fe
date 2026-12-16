@@ -46,16 +46,31 @@ EdgeInsets resolvePopupSafeInsets(BuildContext context) {
     if (viewInsets.bottom <= 0) {
       bottom = math.max(bottom, env.safeArea.bottom);
     }
+    final bounds = Offset.zero & env.size;
     for (final region in env.activeOcclusionRegions) {
-      final f = region.frame;
-      if (f.left <= 24 && f.right < env.size.width * 0.45) {
-        left = math.max(left, f.right);
+      final f = region.frame.intersect(bounds);
+      if (f.isEmpty) {
+        continue;
       }
-      if (f.right >= env.size.width - 24 && f.left > env.size.width * 0.55) {
-        right = math.max(right, env.size.width - f.left);
-      }
-      if (f.top <= 24 && f.bottom < env.size.height * 0.25) {
+      final isShallowTop = f.top <= 24 && f.bottom < env.size.height * 0.25;
+      final isShallowBottom =
+          f.bottom >= env.size.height - 24 && f.top > env.size.height * 0.75;
+      if (isShallowTop) {
+        // Top-edge or top-corner status/island occlusions only need top
+        // clearance; treating them as full-height side rails would push sheets
+        // and menus off-center horizontally.
         top = math.max(top, f.bottom);
+      } else if (isShallowBottom) {
+        if (viewInsets.bottom <= 0) {
+          bottom = math.max(bottom, env.size.height - f.top);
+        }
+      } else {
+        if (f.left <= 24 && f.right < env.size.width * 0.45) {
+          left = math.max(left, f.right);
+        }
+        if (f.right >= env.size.width - 24 && f.left > env.size.width * 0.55) {
+          right = math.max(right, env.size.width - f.left);
+        }
       }
     }
   }
@@ -401,16 +416,13 @@ Widget buildSafeFloatingSheet({
   double heightFactor = 0.88,
 }) {
   final size = MediaQuery.sizeOf(context);
-  final viewInsets = MediaQuery.viewInsetsOf(context);
   final paneBounds = resolveSinglePaneSafeBounds(context);
 
   final leftPad = paneBounds.left + 8.0;
   final rightPad = math.max(0.0, size.width - paneBounds.right) + 8.0;
   final topPad = paneBounds.top + 12.0;
   final rawBottomInset = math.max(0.0, size.height - paneBounds.bottom);
-  final bottomPad = viewInsets.bottom > 0
-      ? rawBottomInset + 8.0
-      : math.max(rawBottomInset, 8.0);
+  final bottomPad = rawBottomInset + 8.0;
 
   final availableHeight = math.max(0.0, size.height - topPad - bottomPad);
   final availableWidth = math.max(0.0, size.width - leftPad - rightPad);
