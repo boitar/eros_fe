@@ -5,7 +5,7 @@ A cross-platform unofficial E-Hentai / ExHentai client built with Flutter, nativ
 
 This repository is a deeply reworked personal fork of [erosTeam/eros_fe](https://github.com/erosTeam/eros_fe). The `custom` branch systematically rebuilds the app around a modern Liquid Glass design system, native multi-platform interactions, built-in Direct Connection (SNI bypass / DoH), end-to-end favorites & gallery management, account assets & quota UX, and dual-channel automated releases.
 
-- **Current Stable Release:** [`v1.12.2`](https://github.com/boitar/eros_fe/releases/latest)
+- **Current Stable Release:** [`v1.13.0`](https://github.com/boitar/eros_fe/releases/latest)
 - **Latest Nightly Build:** [GitHub Releases](https://github.com/boitar/eros_fe/releases) (switch channels anytime in **Settings › About**)
 - **iOS Bundle ID:** `cn.honjow.fehv`
 
@@ -63,6 +63,10 @@ The native vertical bars sit on the right edge.
 - **Favorites:** Tag (namespace / translated / regex / exclusion) and 10-category auto-routing **Favorite Rules**, multi-select/drag-select batch move (with undo) and removal, inline favorite notes with a 200-char editor, and scoped favorite search (`All / Title / Tag / Note`) with keyword highlights.
 - **Galleries & Downloads:** Rebuilt gallery metadata page with collapsed-by-default on-demand **Gallery Statistics** (4-period rankings & interactive visit charts); unified version lineage sheet and crash-safe incremental updates for downloaded galleries; iOS background download keep-alive with live progress notifications, complete fix for the 1000× Dio timeout bug causing 0 B/s stalls, and automatic H@H node switching with missing-page auto-fill.
 
+**Reader AI manga image translation**
+- On-device manga bubble detection and Japanese OCR (native CoreML acceleration on Apple platforms, ONNX Runtime on Android / Windows; models download on demand rather than shipping in the installer), with seamless ink erasure, vertical/horizontal manga typesetting, dark-bubble color preservation, reading-order double-page reveal, and per-bubble inspection/manual editing.
+- Supports offline Apple / Android ML Kit System Translation, Google Translate, free Bilibili `Index-Translate` (plain text only, never uploads original manga images), and custom OpenAI-compatible / DeepL APIs with keyless localhost/LAN endpoints and per-gallery pre-translation cost confirmation.
+
 **Dual-channel updates & automated releases**
 - Redesigned About page displaying build-time injected full SemVer version, release channel (`Stable` / `Nightly` / `Dev`), build number, and commit summary; in-app Stable / Nightly update checks, cold-start top banners, update detail sheets, and in-app download & install on Android, macOS (Sparkle 2), and Windows (Velopack).
 
@@ -70,6 +74,7 @@ The native vertical bars sit on the right edge.
 
 | Version | Date | Key Highlights |
 | --- | --- | --- |
+| [**v1.13.0**](https://github.com/boitar/eros_fe/releases/tag/v1.13.0) | 2026-12-16 | Reader AI manga image translation (on-device detection/OCR, seamless erasure & vertical/horizontal typesetting, multi-provider & privacy controls, reading-order spreads, #38); raises Apple minimum OS to iOS/iPadOS 16.0+ & macOS 14.0+ (`v1.12.2` & `archive/v1.12-legacy-ios15` archived) |
 | [**v1.12.2**](https://github.com/boitar/eros_fe/releases/tag/v1.12.2) | 2026-12-06 | In-app update download/install (Android / macOS / Windows), All Thumbnails pull-up continuation fix (#33), iOS status bar tap-to-top fix (#34), iPhone Duo group button safe-area fix & 4-stage gallery byline parsing |
 | [**v1.12.0**](https://github.com/boitar/eros_fe/releases/tag/v1.12.0) | 2026-12-01 | Direct Connection (SNI bypass / DoH), account assets & 3-state image quota, daily login rewards, favorite rules/batch/notes, gallery info & lineage redesign, 0 B/s download stall fix, dual-channel updates, flicker-free avatars & iOS top-banner/search flicker fixes |
 | [**v1.11.2**](https://github.com/boitar/eros_fe/releases/tag/v1.11.2) | 2026-11-26 | Mobile & narrow-window blank login fix, iOS background download keep-alive & notifications, initial gallery version lineage & incremental updates |
@@ -78,6 +83,14 @@ The native vertical bars sit on the right edge.
 | [**v1.10.1**](https://github.com/boitar/eros_fe/releases/tag/v1.10.1) | 2026-11-11 | "Show Full Title" mode displaying event/circle prefix, main title, and subtitle on separate lines |
 | **v1.10.0-nightly** | 2026-11-10 | First cross-platform launch of the redesigned UI & Liquid Glass system on Android and desktop (macOS / Windows) |
 | **v1.9.2+566 (custom)** | 2026-10-16 – 11-03 | Integrated 11 foundational fix modules from upstream `master`, built iOS 27.1 native shell, iPhone Duo adaptive layout & UI P1–P5 redesign |
+
+### 2026-12-16: v1.13.0, reader AI manga image translation & Apple minimum OS bump
+
+Tag: `v1.13.0` ([release](https://github.com/boitar/eros_fe/releases/tag/v1.13.0)).
+
+- **Reader AI manga image translation ([#38](https://github.com/boitar/eros_fe/pull/38)):** Adds a circular Liquid Glass translate button beside the reader scrubber, compact stage status capsule, and native long-press menu; runs on-device bubble detection and Japanese OCR with on-demand models, preserves screentones and bubble outlines during erasure, supports vertical/horizontal typesetting, per-bubble inspection/manual editing (preserved across re-layout and cache updates), reading-order double-page reveal, and smart prefetch.
+- **Multiple providers & privacy controls:** Integrates offline Apple (iOS 18+ / macOS 15+) and Android ML Kit System Translation, Google Translate, free Bilibili `Index-Translate` (plain text only), and custom OpenAI-compatible / DeepL APIs (keep existing key when left blank, keyless localhost/LAN/Tailscale/`.local`, per-gallery cost confirmation, custom timeout & fallback), plus a live typesetting preview card and 6-language localizations.
+- **Minimum OS bump & `v1.12` legacy archive:** Due to native CoreML acceleration on Apple platforms, `v1.13.0` raises minimum OS requirements to **iOS / iPadOS 16.0+** and **macOS 14.0+**; users on iOS 15.5/15.6 or macOS 12.1 can stay on the archived [`v1.12.2`](https://github.com/boitar/eros_fe/releases/tag/v1.12.2) release and [`archive/v1.12-legacy-ios15`](https://github.com/boitar/eros_fe/tree/archive/v1.12-legacy-ios15) branch.
 
 ### 2026-12-06: v1.12.2, in-app update install, thumbnail continuation & iOS status bar scroll-to-top fixes, 4-stage byline parsing & Duo bar safe areas
 
@@ -375,8 +388,8 @@ Simulator results do not substitute for these checks.
 Cross-platform packages for this fork are published on [GitHub Releases](https://github.com/boitar/eros_fe/releases) across two channels—**Stable** ([Latest](https://github.com/boitar/eros_fe/releases/latest)) and **Nightly**—complete with `SHA256SUMS.txt` checksums:
 
 - **Android:** Signed APKs (`arm64-v8a` for most modern phones, or `universal` if unsure about your device's ABI).
-- **iOS / iPadOS:** Unsigned arm64 IPA (`Eros-FE_<version>-unsigned.ipa`, Bundle ID `cn.honjow.fehv`, iOS 15.6+). Sign and install using [AltStore](https://altstore.io) / SideStore or similar tools; back up app data before replacing an existing installation with the same Bundle ID.
-- **macOS:** Universal DMG (Apple Silicon + Intel, ad-hoc signed). Open and drag Eros-FE to Applications; the first launch may require right-click › Open.
+- **iOS / iPadOS:** Unsigned arm64 IPA (`Eros-FE_<version>-unsigned.ipa`, Bundle ID `cn.honjow.fehv`, iOS 16.0+ starting in `v1.13.0`; for iOS 15.5/15.6 use [`v1.12.2`](https://github.com/boitar/eros_fe/releases/tag/v1.12.2)). Sign and install using [AltStore](https://altstore.io) / SideStore or similar tools; back up app data before replacing an existing installation with the same Bundle ID.
+- **macOS:** Universal DMG (Apple Silicon + Intel, ad-hoc signed, macOS 14.0+ starting in `v1.13.0`; for macOS 12.1 use [`v1.12.2`](https://github.com/boitar/eros_fe/releases/tag/v1.12.2)). Open and drag Eros-FE to Applications; the first launch may require right-click › Open.
 - **Windows:** Portable x64 ZIP package—extract and run `fehviewer.exe` directly.
 
 > In-app **Settings › About** supports checking both Stable and Nightly update channels. Upstream builds are on [erosTeam/eros_fe Releases](https://github.com/erosTeam/eros_fe/releases/latest) (without this fork's enhancements).
