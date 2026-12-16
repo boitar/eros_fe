@@ -43,7 +43,7 @@ class _TestTheme extends GetxService implements ThemeService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<EdgeInsets> _pumpAndResolveSafeInsets(
+Future<({EdgeInsets insets, Rect bounds})> _pumpAndResolveGeometry(
   WidgetTester tester, {
   required Size screenSize,
   EdgeInsets padding = EdgeInsets.zero,
@@ -58,16 +58,19 @@ Future<EdgeInsets> _pumpAndResolveSafeInsets(
     tester.view.resetDevicePixelRatio();
   });
 
-  late EdgeInsets resolved;
+  late EdgeInsets resolvedInsets;
+  late Rect resolvedBounds;
   final body = Builder(
     builder: (context) {
-      resolved = resolvePopupSafeInsets(context);
+      resolvedInsets = resolvePopupSafeInsets(context);
+      resolvedBounds = resolveSinglePaneSafeBounds(context);
       return const SizedBox.expand();
     },
   );
 
   await tester.pumpWidget(
     CupertinoApp(
+      key: UniqueKey(),
       home: MediaQuery(
         data: MediaQueryData(
           size: screenSize,
@@ -85,7 +88,7 @@ Future<EdgeInsets> _pumpAndResolveSafeInsets(
     ),
   );
   await tester.pump();
-  return resolved;
+  return (insets: resolvedInsets, bounds: resolvedBounds);
 }
 
 Future<Rect> _pumpModalFloatingSheetAndMeasure(
@@ -97,6 +100,7 @@ Future<Rect> _pumpModalFloatingSheetAndMeasure(
   Map<Object?, Object?>? nativeSnapshot,
   double maxWidth = 480,
   double heightFactor = 0.84,
+  Widget? sheetChild,
 }) async {
   tester.view.physicalSize = screenSize;
   tester.view.devicePixelRatio = 1.0;
@@ -106,9 +110,9 @@ Future<Rect> _pumpModalFloatingSheetAndMeasure(
   });
 
   if (nativeSnapshot != null) {
-    final envService = Get.put<AdaptiveEnvironmentService>(
-      AdaptiveEnvironmentService(),
-    );
+    final envService = Get.isRegistered<AdaptiveEnvironmentService>()
+        ? Get.find<AdaptiveEnvironmentService>()
+        : Get.put<AdaptiveEnvironmentService>(AdaptiveEnvironmentService());
     envService.acceptNativeSnapshot(nativeSnapshot);
   }
 
@@ -141,11 +145,12 @@ Future<Rect> _pumpModalFloatingSheetAndMeasure(
                     context: sheetContext,
                     maxWidth: maxWidth,
                     heightFactor: heightFactor,
-                    child: const SizedBox(
-                      key: sheetContentKey,
-                      width: double.infinity,
-                      height: 220,
-                    ),
+                    child: sheetChild ??
+                        const SizedBox(
+                          key: sheetContentKey,
+                          width: double.infinity,
+                          height: 220,
+                        ),
                   ),
                 );
               },
@@ -189,12 +194,34 @@ void main() {
     );
   });
 
-  group('resolvePopupSafeInsets occlusion classification', () {
+  group('resolvePopupSafeInsets occlusion classification & source merging', () {
+    testWidgets(
+      'merges distinct MediaQuery.padding and AdaptiveEnvironment.safeArea per edge',
+      (tester) async {
+        const size = Size(469, 667);
+        final res = await _pumpAndResolveGeometry(
+          tester,
+          screenSize: size,
+          padding: const EdgeInsets.fromLTRB(12, 20, 6, 18),
+          viewPadding: const EdgeInsets.fromLTRB(12, 20, 6, 30),
+          snapshot: const AdaptiveEnvironmentSnapshot(
+            size: size,
+            safeArea: EdgeInsets.fromLTRB(4, 52, 28, 10),
+          ),
+        );
+
+        // MediaQuery wins on left (12 > 4) and bottom via viewPadding (30 > 18 > 10);
+        // AdaptiveEnvironment wins on top (52 > 20) and right (28 > 6).
+        expect(res.insets, const EdgeInsets.fromLTRB(12, 52, 28, 30));
+        expect(res.bounds, const Rect.fromLTRB(12, 52, 441, 637));
+      },
+    );
+
     testWidgets(
       'portrait top-right shallow status/island occlusion only contributes to top',
       (tester) async {
         const size = Size(469, 667);
-        final resolved = await _pumpAndResolveSafeInsets(
+        final res = await _pumpAndResolveGeometry(
           tester,
           screenSize: size,
           snapshot: const AdaptiveEnvironmentSnapshot(
@@ -208,10 +235,10 @@ void main() {
           ),
         );
 
-        expect(resolved.top, 58.0);
-        expect(resolved.left, 0.0);
-        expect(resolved.right, 0.0);
-        expect(resolved.bottom, 0.0);
+        expect(res.insets.top, 58.0);
+        expect(res.insets.left, 0.0);
+        expect(res.insets.right, 0.0);
+        expect(res.insets.bottom, 0.0);
       },
     );
 
@@ -219,7 +246,7 @@ void main() {
       'portrait top-left shallow occlusion only contributes to top',
       (tester) async {
         const size = Size(469, 667);
-        final resolved = await _pumpAndResolveSafeInsets(
+        final res = await _pumpAndResolveGeometry(
           tester,
           screenSize: size,
           snapshot: const AdaptiveEnvironmentSnapshot(
@@ -233,19 +260,79 @@ void main() {
           ),
         );
 
-        expect(resolved.top, 54.0);
-        expect(resolved.left, 0.0);
-        expect(resolved.right, 0.0);
-        expect(resolved.bottom, 0.0);
+        expect(res.insets.top, 54.0);
+        expect(res.insets.left, 0.0);
+        expect(res.insets.right, 0.0);
+        expect(res.insets.bottom, 0.0);
       },
     );
 
     testWidgets(
-      'portrait bottom-corner shallow occlusion only contributes to bottom when keyboard is hidden',
+      'corner narrow-tall 20x90 occlusions classify as side bars instead of top/bottom',
+      (tester) async {
+        const size = Size(469, 667);
+
+        final topRightTall = await _pumpAndResolveGeometry(
+          tester,
+          screenSize: size,
+          snapshot: const AdaptiveEnvironmentSnapshot(
+            size: size,
+            reservedRegions: <AdaptiveRegion>[
+              AdaptiveRegion(
+                frame: Rect.fromLTWH(449, 0, 20, 90),
+                kind: AdaptiveRegionKind.occlusion,
+              ),
+            ],
+          ),
+        );
+        expect(topRightTall.insets.right, 20.0);
+        expect(topRightTall.insets.top, 0.0);
+        expect(topRightTall.insets.left, 0.0);
+        expect(topRightTall.insets.bottom, 0.0);
+
+        final topLeftTall = await _pumpAndResolveGeometry(
+          tester,
+          screenSize: size,
+          snapshot: const AdaptiveEnvironmentSnapshot(
+            size: size,
+            reservedRegions: <AdaptiveRegion>[
+              AdaptiveRegion(
+                frame: Rect.fromLTWH(0, 0, 20, 90),
+                kind: AdaptiveRegionKind.occlusion,
+              ),
+            ],
+          ),
+        );
+        expect(topLeftTall.insets.left, 20.0);
+        expect(topLeftTall.insets.top, 0.0);
+        expect(topLeftTall.insets.right, 0.0);
+
+        final bottomRightTall = await _pumpAndResolveGeometry(
+          tester,
+          screenSize: size,
+          snapshot: const AdaptiveEnvironmentSnapshot(
+            size: size,
+            reservedRegions: <AdaptiveRegion>[
+              AdaptiveRegion(
+                frame: Rect.fromLTWH(449, 577, 20, 90),
+                kind: AdaptiveRegionKind.occlusion,
+              ),
+            ],
+          ),
+        );
+        expect(bottomRightTall.insets.right, 20.0);
+        expect(bottomRightTall.insets.bottom, 0.0);
+        expect(bottomRightTall.insets.left, 0.0);
+      },
+    );
+
+    testWidgets(
+      'bottom-corner shallow occlusion stays cleared during mid-keyboard animation without double-padding at full keyboard',
       (tester) async {
         const size = Size(469, 667);
         const snapshot = AdaptiveEnvironmentSnapshot(
           size: size,
+          safeArea: EdgeInsets.only(bottom: 34),
           reservedRegions: <AdaptiveRegion>[
             AdaptiveRegion(
               frame: Rect.fromLTWH(310, 620, 159, 47),
@@ -254,26 +341,46 @@ void main() {
           ],
         );
 
-        final noKeyboard = await _pumpAndResolveSafeInsets(
+        // 1) Keyboard closed: clears 47pt bottom occlusion, zero side insets.
+        final closed = await _pumpAndResolveGeometry(
           tester,
           screenSize: size,
+          padding: const EdgeInsets.only(bottom: 34),
           snapshot: snapshot,
         );
-        expect(noKeyboard.bottom, 47.0);
-        expect(noKeyboard.left, 0.0);
-        expect(noKeyboard.right, 0.0);
-        expect(noKeyboard.top, 0.0);
+        expect(closed.insets.bottom, 47.0);
+        expect(closed.insets.left, 0.0);
+        expect(closed.insets.right, 0.0);
+        expect(closed.bounds.bottom, 620.0);
 
-        final withKeyboard = await _pumpAndResolveSafeInsets(
+        // 2) Mid-animation keyboard (20pt < 47pt occlusion): still clears full 47pt.
+        final midKeyboard = await _pumpAndResolveGeometry(
           tester,
           screenSize: size,
-          viewInsets: const EdgeInsets.only(bottom: 260),
+          padding: const EdgeInsets.only(bottom: 14),
+          viewPadding: const EdgeInsets.only(bottom: 34),
+          viewInsets: const EdgeInsets.only(bottom: 20),
           snapshot: snapshot,
         );
-        expect(withKeyboard.bottom, 0.0);
-        expect(withKeyboard.left, 0.0);
-        expect(withKeyboard.right, 0.0);
-        expect(withKeyboard.top, 0.0);
+        expect(midKeyboard.insets.bottom, 47.0);
+        expect(midKeyboard.insets.left, 0.0);
+        expect(midKeyboard.insets.right, 0.0);
+        expect(midKeyboard.bounds.bottom, 620.0);
+
+        // 3) Full keyboard (300pt > 47pt): insets stays static (47pt, not 347pt),
+        //    and single-pane bounds takes max(300, 47) = 300pt with no double-padding.
+        final fullKeyboard = await _pumpAndResolveGeometry(
+          tester,
+          screenSize: size,
+          padding: EdgeInsets.zero,
+          viewPadding: const EdgeInsets.only(bottom: 34),
+          viewInsets: const EdgeInsets.only(bottom: 300),
+          snapshot: snapshot,
+        );
+        expect(fullKeyboard.insets.bottom, 47.0);
+        expect(fullKeyboard.insets.left, 0.0);
+        expect(fullKeyboard.insets.right, 0.0);
+        expect(fullKeyboard.bounds.bottom, 367.0);
       },
     );
 
@@ -282,7 +389,7 @@ void main() {
       (tester) async {
         const size = Size(852, 393);
 
-        final leftIsland = await _pumpAndResolveSafeInsets(
+        final leftIsland = await _pumpAndResolveGeometry(
           tester,
           screenSize: size,
           snapshot: const AdaptiveEnvironmentSnapshot(
@@ -295,11 +402,11 @@ void main() {
             ],
           ),
         );
-        expect(leftIsland.left, 59.0);
-        expect(leftIsland.top, 0.0);
-        expect(leftIsland.right, 0.0);
+        expect(leftIsland.insets.left, 59.0);
+        expect(leftIsland.insets.top, 0.0);
+        expect(leftIsland.insets.right, 0.0);
 
-        final rightIsland = await _pumpAndResolveSafeInsets(
+        final rightIsland = await _pumpAndResolveGeometry(
           tester,
           screenSize: size,
           snapshot: const AdaptiveEnvironmentSnapshot(
@@ -312,9 +419,9 @@ void main() {
             ],
           ),
         );
-        expect(rightIsland.right, 59.0);
-        expect(rightIsland.top, 0.0);
-        expect(rightIsland.left, 0.0);
+        expect(rightIsland.insets.right, 59.0);
+        expect(rightIsland.insets.top, 0.0);
+        expect(rightIsland.insets.left, 0.0);
       },
     );
 
@@ -323,7 +430,7 @@ void main() {
       (tester) async {
         const size = Size(469, 667);
 
-        final rightBar = await _pumpAndResolveSafeInsets(
+        final rightBar = await _pumpAndResolveGeometry(
           tester,
           screenSize: size,
           snapshot: const AdaptiveEnvironmentSnapshot(
@@ -336,11 +443,11 @@ void main() {
             ],
           ),
         );
-        expect(rightBar.right, 72.0);
-        expect(rightBar.left, 0.0);
-        expect(rightBar.top, 0.0);
+        expect(rightBar.insets.right, 72.0);
+        expect(rightBar.insets.left, 0.0);
+        expect(rightBar.insets.top, 0.0);
 
-        final leftBarPlusTopRightCorner = await _pumpAndResolveSafeInsets(
+        final leftBarPlusTopRightCorner = await _pumpAndResolveGeometry(
           tester,
           screenSize: size,
           snapshot: const AdaptiveEnvironmentSnapshot(
@@ -357,27 +464,30 @@ void main() {
             ],
           ),
         );
-        expect(leftBarPlusTopRightCorner.left, 72.0);
-        expect(leftBarPlusTopRightCorner.top, 58.0);
-        expect(leftBarPlusTopRightCorner.right, 0.0);
+        expect(leftBarPlusTopRightCorner.insets.left, 72.0);
+        expect(leftBarPlusTopRightCorner.insets.top, 58.0);
+        expect(leftBarPlusTopRightCorner.insets.right, 0.0);
       },
     );
   });
 
-  group('buildSafeFloatingSheet centering and bottom breathing gap', () {
+  group('buildSafeFloatingSheet centering, bottom gap, and ultra-short viewports',
+      () {
     testWidgets(
       'portrait 469x667 with top-right occlusion centers symmetrically with 8pt side margins',
       (tester) async {
         const size = Size(469, 667);
+        // Deliberately keep MediaQuery.padding zero so AdaptiveEnvironment
+        // safeArea + occlusion are exercised independently.
         final sheetRect = await _pumpModalFloatingSheetAndMeasure(
           tester,
           screenSize: size,
-          padding: const EdgeInsets.only(top: 58, bottom: 34),
+          padding: EdgeInsets.zero,
           nativeSnapshot: <Object?, Object?>{
             'width': 469.0,
             'height': 667.0,
             'safeLeft': 0.0,
-            'safeTop': 58.0,
+            'safeTop': 24.0,
             'safeRight': 0.0,
             'safeBottom': 34.0,
             'layoutVersion': 1,
@@ -398,7 +508,7 @@ void main() {
         expect(sheetRect.left, closeTo(8.0, 0.5));
         expect(size.width - sheetRect.right, closeTo(8.0, 0.5));
         expect(sheetRect.center.dx, closeTo(size.width / 2, 0.5));
-        // Home indicator (34) + 8pt breathing gap = 42pt from screen bottom.
+        // Home indicator (34 from AdaptiveEnvironment) + 8pt breathing gap = 42pt.
         expect(sheetRect.bottom, closeTo(size.height - 42.0, 0.5));
       },
     );
@@ -407,17 +517,19 @@ void main() {
       'portrait with floating TabBar bottom safe area (84pt) keeps 8pt breathing gap',
       (tester) async {
         const size = Size(469, 667);
+        // MediaQuery carries the 84pt TabBar bottom inset while native snapshot
+        // carries only the 34pt window safeBottom and the top-right occlusion.
         final sheetRect = await _pumpModalFloatingSheetAndMeasure(
           tester,
           screenSize: size,
-          padding: const EdgeInsets.only(top: 58, bottom: 84),
+          padding: const EdgeInsets.only(top: 20, bottom: 84),
           nativeSnapshot: <Object?, Object?>{
             'width': 469.0,
             'height': 667.0,
             'safeLeft': 0.0,
-            'safeTop': 58.0,
+            'safeTop': 20.0,
             'safeRight': 0.0,
-            'safeBottom': 84.0,
+            'safeBottom': 34.0,
             'layoutVersion': 1,
             'nativeSupported': true,
             'reservedRegions': <Map<String, Object>>[
@@ -454,18 +566,113 @@ void main() {
     );
 
     testWidgets(
-      'keyboard visible keeps 8pt breathing gap above keyboard',
+      'mid-keyboard clears bottom-corner occlusion and full keyboard never double-pads',
       (tester) async {
         const size = Size(469, 667);
 
-        final keyboardRect = await _pumpModalFloatingSheetAndMeasure(
+        // Mid-animation keyboard (20pt) with 47pt bottom occlusion -> clears 47 + 8 = 55pt.
+        final midKeyboardRect = await _pumpModalFloatingSheetAndMeasure(
+          tester,
+          screenSize: size,
+          padding: const EdgeInsets.only(bottom: 14),
+          viewPadding: const EdgeInsets.only(bottom: 34),
+          viewInsets: const EdgeInsets.only(bottom: 20),
+          nativeSnapshot: <Object?, Object?>{
+            'width': 469.0,
+            'height': 667.0,
+            'safeLeft': 0.0,
+            'safeTop': 0.0,
+            'safeRight': 0.0,
+            'safeBottom': 34.0,
+            'layoutVersion': 1,
+            'nativeSupported': true,
+            'reservedRegions': <Map<String, Object>>[
+              <String, Object>{
+                'x': 310.0,
+                'y': 620.0,
+                'width': 159.0,
+                'height': 47.0,
+                'kind': 'occlusion',
+                'active': true,
+              },
+            ],
+          },
+        );
+        expect(midKeyboardRect.bottom, closeTo(size.height - 55.0, 0.5));
+
+        // Full keyboard (300pt) with 34pt safeArea + 47pt occlusion -> 300 + 8 = 308pt (no 334/347 double-padding).
+        final fullKeyboardRect = await _pumpModalFloatingSheetAndMeasure(
           tester,
           screenSize: size,
           padding: EdgeInsets.zero,
           viewPadding: const EdgeInsets.only(bottom: 34),
-          viewInsets: const EdgeInsets.only(bottom: 280),
+          viewInsets: const EdgeInsets.only(bottom: 300),
+          nativeSnapshot: <Object?, Object?>{
+            'width': 469.0,
+            'height': 667.0,
+            'safeLeft': 0.0,
+            'safeTop': 0.0,
+            'safeRight': 0.0,
+            'safeBottom': 34.0,
+            'layoutVersion': 2,
+            'nativeSupported': true,
+            'reservedRegions': <Map<String, Object>>[
+              <String, Object>{
+                'x': 310.0,
+                'y': 620.0,
+                'width': 159.0,
+                'height': 47.0,
+                'kind': 'occlusion',
+                'active': true,
+              },
+            ],
+          },
         );
-        expect(keyboardRect.bottom, closeTo(size.height - 288.0, 0.5));
+        expect(fullKeyboardRect.bottom, closeTo(size.height - 308.0, 0.5));
+      },
+    );
+
+    testWidgets(
+      'ultra-short 118pt viewport with 34pt bottom inset shrinks extra gap to prevent Column header overflow',
+      (tester) async {
+        const size = Size(469, 118);
+        final sheetRect = await _pumpModalFloatingSheetAndMeasure(
+          tester,
+          screenSize: size,
+          padding: const EdgeInsets.only(bottom: 34),
+          heightFactor: 0.88,
+          sheetChild: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const SizedBox(
+                height: 68,
+                width: double.infinity,
+                child: Center(child: Text('FixedSheetHeader')),
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: List<Widget>.generate(
+                      4,
+                      (index) => SizedBox(
+                        height: 36,
+                        child: Text('Row $index'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+
+        expect(find.text('FixedSheetHeader'), findsOneWidget);
+        // baseAvailableHeight = 118 - 12 - 34 = 72pt < 120pt -> extra gap shrinks to 0,
+        // leaving full 72pt so the 68pt fixed header + Flexible scroll body never overflows.
+        expect(sheetRect.bottom, closeTo(size.height - 34.0, 0.5));
+        expect(sheetRect.height, greaterThanOrEqualTo(68.0));
+        expect(sheetRect.height, lessThanOrEqualTo(72.0 + 0.5));
       },
     );
 

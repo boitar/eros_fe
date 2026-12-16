@@ -14,19 +14,22 @@ import 'package:get/get.dart';
 /// feedback banners so interactive controls never collide with iPhone side
 /// safe areas (landscape Dynamic Island / notch) or vertical system / glass
 /// navigation bars (such as iPhone Duo).
+///
+/// The returned `bottom` reflects static safe-area and bottom-occlusion depth
+/// (never added to `viewInsets.bottom`); callers such as
+/// [resolveSinglePaneSafeBounds] take `max(viewInsets.bottom, safe.bottom)` so
+/// partial keyboard animations still clear bottom occlusions while a fully
+/// raised keyboard never double-pads.
 EdgeInsets resolvePopupSafeInsets(BuildContext context) {
   final media = MediaQuery.maybeOf(context);
   final size = media?.size ?? Size.zero;
   final padding = media?.padding ?? EdgeInsets.zero;
   final viewPadding = media?.viewPadding ?? EdgeInsets.zero;
-  final viewInsets = media?.viewInsets ?? EdgeInsets.zero;
 
   var left = math.max(padding.left, viewPadding.left);
   var top = math.max(padding.top, viewPadding.top);
   var right = math.max(padding.right, viewPadding.right);
-  var bottom = viewInsets.bottom > 0
-      ? padding.bottom
-      : math.max(padding.bottom, viewPadding.bottom);
+  var bottom = math.max(padding.bottom, viewPadding.bottom);
 
   final scopedEnv = AdaptiveEnvironment.maybeOf(context);
   final serviceEnv = Get.isRegistered<AdaptiveEnvironmentService>()
@@ -43,27 +46,27 @@ EdgeInsets resolvePopupSafeInsets(BuildContext context) {
     left = math.max(left, env.safeArea.left);
     top = math.max(top, env.safeArea.top);
     right = math.max(right, env.safeArea.right);
-    if (viewInsets.bottom <= 0) {
-      bottom = math.max(bottom, env.safeArea.bottom);
-    }
+    bottom = math.max(bottom, env.safeArea.bottom);
     final bounds = Offset.zero & env.size;
     for (final region in env.activeOcclusionRegions) {
       final f = region.frame.intersect(bounds);
       if (f.isEmpty) {
         continue;
       }
-      final isShallowTop = f.top <= 24 && f.bottom < env.size.height * 0.25;
-      final isShallowBottom =
-          f.bottom >= env.size.height - 24 && f.top > env.size.height * 0.75;
+      final isSideTallCorner =
+          f.height > f.width && (f.left <= 24 || f.right >= env.size.width - 24);
+      final isShallowTop =
+          !isSideTallCorner && f.top <= 24 && f.bottom < env.size.height * 0.25;
+      final isShallowBottom = !isSideTallCorner &&
+          f.bottom >= env.size.height - 24 &&
+          f.top > env.size.height * 0.75;
       if (isShallowTop) {
         // Top-edge or top-corner status/island occlusions only need top
         // clearance; treating them as full-height side rails would push sheets
         // and menus off-center horizontally.
         top = math.max(top, f.bottom);
       } else if (isShallowBottom) {
-        if (viewInsets.bottom <= 0) {
-          bottom = math.max(bottom, env.size.height - f.top);
-        }
+        bottom = math.max(bottom, env.size.height - f.top);
       } else {
         if (f.left <= 24 && f.right < env.size.width * 0.45) {
           left = math.max(left, f.right);
@@ -243,7 +246,7 @@ Rect resolveSinglePaneSafeBounds(
   final left = safe.left.clamp(0.0, size.width).toDouble();
   final top = safe.top.clamp(0.0, size.height).toDouble();
   final right = (size.width - safe.right).clamp(left, size.width).toDouble();
-  final bottomInset = viewInsets.bottom > 0 ? viewInsets.bottom : safe.bottom;
+  final bottomInset = math.max(viewInsets.bottom, safe.bottom);
   final bottom = (size.height - bottomInset).clamp(top, size.height).toDouble();
   final rawSafeBounds = Rect.fromLTRB(left, top, right, bottom);
 
@@ -422,7 +425,19 @@ Widget buildSafeFloatingSheet({
   final rightPad = math.max(0.0, size.width - paneBounds.right) + 8.0;
   final topPad = paneBounds.top + 12.0;
   final rawBottomInset = math.max(0.0, size.height - paneBounds.bottom);
-  final bottomPad = rawBottomInset + 8.0;
+  final baseBottomPad = math.max(rawBottomInset, 8.0);
+  final extraBottomGap = (rawBottomInset + 8.0) - baseBottomPad;
+  final baseAvailableHeight = math.max(0.0, size.height - topPad - baseBottomPad);
+  // Keep the full 8pt breathing gap on normal viewports while smoothly
+  // shrinking only the extra decorative clearance on ultra-short viewports so
+  // fixed sheet headers never overflow beyond the prior baseline.
+  const kMinComfortHeight = 120.0;
+  final appliedExtraGap = baseAvailableHeight >= kMinComfortHeight + extraBottomGap
+      ? extraBottomGap
+      : (baseAvailableHeight - kMinComfortHeight)
+          .clamp(0.0, extraBottomGap)
+          .toDouble();
+  final bottomPad = baseBottomPad + appliedExtraGap;
 
   final availableHeight = math.max(0.0, size.height - topPad - bottomPad);
   final availableWidth = math.max(0.0, size.width - leftPad - rightPad);
