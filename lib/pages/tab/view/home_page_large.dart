@@ -9,6 +9,7 @@ import 'package:eros_fe/common/service/controller_tag_service.dart';
 import 'package:eros_fe/common/service/layout_service.dart';
 import 'package:eros_fe/route/app_pages.dart';
 import 'package:eros_fe/route/eh_observer.dart';
+import 'package:eros_fe/route/full_screen_back_gesture.dart';
 import 'package:eros_fe/route/routes.dart';
 import 'package:eros_fe/pages/gallery/controller/taginfo_controller.dart';
 import 'package:eros_fe/widget/appkit_interaction.dart';
@@ -194,7 +195,8 @@ class _AdaptiveTabNavigatorState extends State<AdaptiveTabNavigator> {
     // transition eases them again, so a page lands almost at once. Slides
     // keep the platform's duration and its single curve.
     final slides =
-        (route.transition ?? Get.defaultTransition) == Transition.cupertino;
+        (route.transition ?? Get.defaultTransition) == Transition.cupertino ||
+        route.customTransition is FullScreenBackCupertinoTransition;
     return GetPageRoute(
       settings: settings,
       page: () => CoveredPage(
@@ -210,13 +212,15 @@ class _AdaptiveTabNavigatorState extends State<AdaptiveTabNavigator> {
             )
           : route.binding,
       bindings: route.bindings,
+      opaque: route.opaque,
       transition: route.transition,
+      customTransition: route.customTransition,
       transitionDuration: slides
           ? CupertinoRouteTransitionMixin.kTransitionDuration
           : route.transitionDuration ?? Get.defaultTransitionDuration,
       curve: slides ? Curves.linear : null,
       showCupertinoParallax: false,
-      popGesture: settings.name != EHRoutes.empty,
+      popGesture: route.popGesture ?? (settings.name != EHRoutes.empty),
     );
   }
 

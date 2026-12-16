@@ -5,7 +5,9 @@ import 'package:eros_fe/pages/image_view/view/view_page.dart';
 import 'package:eros_fe/widget/preload_photo_view_gallery.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:get/get.dart';
 import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
@@ -15,11 +17,200 @@ import '../common.dart';
 import '../controller/view_controller.dart';
 import 'reader_gesture_page_view.dart';
 import 'reader_image_gesture.dart';
+import 'reader_slide_out.dart';
 import 'view_image.dart';
 
-class ImagePageView extends GetView<ViewExtController> {
+class ImagePageView extends StatefulWidget {
   const ImagePageView({super.key, this.reverse = false});
   final bool reverse;
+
+  @override
+  State<ImagePageView> createState() => _ImagePageViewState();
+}
+
+class _ImagePageViewState extends State<ImagePageView>
+    implements ReaderSlideHost {
+  final GlobalKey<ExtendedImageSlidePageState> _slidePageKey =
+      GlobalKey<ExtendedImageSlidePageState>();
+  final ReaderSlideTracker _slideTracker = ReaderSlideTracker();
+  final Set<int> _downPointers = <int>{};
+  final Set<VoidCallback> _bridgeAbortCallbacks = <VoidCallback>{};
+  bool _globalPointerRouteAttached = false;
+  bool _multiTouchCancelledLatch = false;
+  int? _lastPaginationGeneration;
+  ViewColumnMode? _lastColumnMode;
+  bool? _lastBookFolded;
+
+  ViewExtController get controller => Get.find();
+  bool get reverse => widget.reverse;
+
+  @override
+  ReaderSlideTracker get tracker => _slideTracker;
+
+  @override
+  int get activePointerCount => _downPointers.length;
+
+  @override
+  bool get isSlideAnimatingOrActive {
+    final ExtendedImageSlidePageState? state = _slidePageKey.currentState;
+    return state != null &&
+        (state.isSliding || state.backAnimationController.isAnimating);
+  }
+
+  @override
+  bool get isSlideSequenceCancelled => _multiTouchCancelledLatch;
+
+  @override
+  void registerAbortCallback(VoidCallback onAbort) {
+    _bridgeAbortCallbacks.add(onAbort);
+  }
+
+  @override
+  void unregisterAbortCallback(VoidCallback onAbort) {
+    _bridgeAbortCallbacks.remove(onAbort);
+  }
+
+  void _attachGlobalPointerRoute() {
+    if (_globalPointerRouteAttached) {
+      return;
+    }
+    _globalPointerRouteAttached = true;
+    GestureBinding.instance.pointerRouter.addGlobalRoute(
+      _handleGlobalPointerEvent,
+    );
+  }
+
+  void _detachGlobalPointerRoute() {
+    if (!_globalPointerRouteAttached) {
+      return;
+    }
+    _globalPointerRouteAttached = false;
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(
+      _handleGlobalPointerEvent,
+    );
+  }
+
+  void _maybeDetachGlobalPointerRoute() {
+    final ExtendedImageSlidePageState? state = _slidePageKey.currentState;
+    final bool sliding = state != null && state.isSliding;
+    if (_downPointers.isEmpty && !_multiTouchCancelledLatch && !sliding) {
+      _detachGlobalPointerRoute();
+    }
+  }
+
+  void _abortBridges() {
+    for (final VoidCallback onAbort
+        in List<VoidCallback>.of(_bridgeAbortCallbacks)) {
+      onAbort();
+    }
+  }
+
+  @override
+  void cancelActiveSlide({bool fromDispose = false}) {
+    _abortBridges();
+    final ExtendedImageSlidePageState? slideState = _slidePageKey.currentState;
+    if (slideState == null ||
+        !slideState.mounted ||
+        !slideState.isSliding ||
+        slideState.backAnimationController.isAnimating) {
+      _slideTracker.reset();
+      return;
+    }
+    _slideTracker.markCancelled();
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) {
+          return;
+        }
+        final ExtendedImageSlidePageState? current =
+            _slidePageKey.currentState;
+        if (current != null &&
+            current.mounted &&
+            current.isSliding &&
+            !current.backAnimationController.isAnimating) {
+          _slideTracker.markCancelled();
+          current.endSlide(ScaleEndDetails());
+        }
+      });
+      return;
+    }
+    slideState.endSlide(ScaleEndDetails());
+  }
+
+  void _handleLocalPointerDown(PointerDownEvent event) {
+    _attachGlobalPointerRoute();
+    _downPointers.add(event.pointer);
+    if (_downPointers.length > 1) {
+      _multiTouchCancelledLatch = true;
+      final ExtendedImageSlidePageState? slideState =
+          _slidePageKey.currentState;
+      if (slideState != null &&
+          slideState.isSliding &&
+          !slideState.backAnimationController.isAnimating) {
+        _slideTracker.markCancelled();
+      }
+      _abortBridges();
+    }
+  }
+
+  void _handleLocalPointerCancel(PointerCancelEvent event) {
+    final ExtendedImageSlidePageState? slideState = _slidePageKey.currentState;
+    if (slideState != null &&
+        slideState.isSliding &&
+        !slideState.backAnimationController.isAnimating) {
+      _slideTracker.markCancelled();
+    }
+    _abortBridges();
+  }
+
+  void _handleGlobalPointerEvent(PointerEvent event) {
+    if (event is PointerDownEvent) {
+      _downPointers.add(event.pointer);
+      if (_downPointers.length > 1) {
+        _multiTouchCancelledLatch = true;
+        _abortBridges();
+        final ExtendedImageSlidePageState? slideState =
+            _slidePageKey.currentState;
+        if (slideState != null &&
+            slideState.isSliding &&
+            !slideState.backAnimationController.isAnimating) {
+          _slideTracker.markCancelled();
+          slideState.endSlide(ScaleEndDetails());
+        }
+      }
+    } else if (event is PointerCancelEvent) {
+      _downPointers.remove(event.pointer);
+      if (_downPointers.isEmpty) {
+        _multiTouchCancelledLatch = false;
+      }
+      _abortBridges();
+      final ExtendedImageSlidePageState? slideState =
+          _slidePageKey.currentState;
+      if (slideState != null &&
+          slideState.isSliding &&
+          !slideState.backAnimationController.isAnimating) {
+        _slideTracker.markCancelled();
+        slideState.endSlide(ScaleEndDetails());
+      }
+      _maybeDetachGlobalPointerRoute();
+    } else if (event is PointerUpEvent) {
+      _downPointers.remove(event.pointer);
+      if (_downPointers.isEmpty) {
+        _multiTouchCancelledLatch = false;
+      }
+      _maybeDetachGlobalPointerRoute();
+    }
+  }
+
+  @override
+  void dispose() {
+    _detachGlobalPointerRoute();
+    _bridgeAbortCallbacks.clear();
+    _downPointers.clear();
+    _multiTouchCancelledLatch = false;
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -27,10 +218,22 @@ class ImagePageView extends GetView<ViewExtController> {
       id: idSlidePage,
       builder: (logic) {
         logger.d('logic.pageViewType ${logic.pageViewType}');
+        final int generation = logic.paginationGeneration;
+        final ViewColumnMode columnMode = logic.vState.columnMode;
+        final bool bookFolded = logic.vState.bookFolded;
+        if (_lastPaginationGeneration != null &&
+            (_lastPaginationGeneration != generation ||
+                _lastColumnMode != columnMode ||
+                _lastBookFolded != bookFolded)) {
+          cancelActiveSlide(fromDispose: true);
+        }
+        _lastPaginationGeneration = generation;
+        _lastColumnMode = columnMode;
+        _lastBookFolded = bookFolded;
 
         return KeyedSubtree(
-          key: ValueKey(logic.paginationGeneration),
-          child: logic.vState.columnMode != ViewColumnMode.single
+          key: ValueKey(generation),
+          child: columnMode != ViewColumnMode.single
               ? _buildDoubleView(logic, context)
               : _buildSingleView(logic, context),
         );
@@ -40,24 +243,71 @@ class ImagePageView extends GetView<ViewExtController> {
     // return imageView;
 
     // 上下滑动手势 返回
-    return ExtendedImageSlidePage(
-      slideAxis: SlideAxis.vertical,
-      slideType: SlideType.wholePage,
-      resetPageDuration: const Duration(milliseconds: 300),
-      slidePageBackgroundHandler: (Offset offset, Size pageSize) {
-        double opacity = 0.0;
-        opacity = offset.distance /
-            (Offset(pageSize.width, pageSize.height).distance / 2.0);
-        return CupertinoColors.systemBackground.darkColor
-            .withOpacity(min(1.0, max(1.0 - opacity, 0.0)));
-      },
-      onSlidingPage: (ExtendedImageSlidePageState state) {
-        if (controller.vState.showBar) {
-          controller.vState.showBar = !state.isSliding;
-          controller.update([idViewBar]);
-        }
-      },
-      child: imageView,
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _handleLocalPointerDown,
+      onPointerCancel: _handleLocalPointerCancel,
+      child: ExtendedImageSlidePage(
+        key: _slidePageKey,
+        slideAxis: SlideAxis.vertical,
+        slideType: SlideType.wholePage,
+        resetPageDuration: const Duration(milliseconds: 300),
+        slideEndHandler: (
+          Offset offset, {
+          ExtendedImageSlidePageState? state,
+          ScaleEndDetails? details,
+        }) {
+          if (state != null && state.backAnimationController.isAnimating) {
+            return false;
+          }
+          if (!controller.enableSlideOutPage) {
+            _slideTracker.reset();
+            return false;
+          }
+          if (_multiTouchCancelledLatch ||
+              _downPointers.length > 1 ||
+              (details != null && details.pointerCount > 0)) {
+            _slideTracker.markCancelled();
+          }
+          return readerSlideEndHandler(
+            offset,
+            state: state,
+            details: details,
+            tracker: _slideTracker,
+          );
+        },
+        slidePageBackgroundHandler: (Offset offset, Size pageSize) {
+          double opacity = 0.0;
+          opacity = offset.distance /
+              (Offset(pageSize.width, pageSize.height).distance / 2.0);
+          return CupertinoColors.systemBackground.darkColor
+              .withOpacity(min(1.0, max(1.0 - opacity, 0.0)));
+        },
+        onSlidingPage: (ExtendedImageSlidePageState state) {
+          if (!state.isSliding || state.backAnimationController.isAnimating) {
+            _slideTracker.reset();
+          } else {
+            _attachGlobalPointerRoute();
+            _slideTracker.record(
+              state.offset,
+              state.widget.slideAxis,
+              isSliding: true,
+            );
+          }
+          if (controller.vState.showBar) {
+            controller.vState.showBar = !state.isSliding;
+            controller.update([idViewBar]);
+          }
+          if (!state.isSliding) {
+            _maybeDetachGlobalPointerRoute();
+          }
+        },
+        child: ReaderSlideTrackerScope(
+          tracker: _slideTracker,
+          host: this,
+          child: imageView,
+        ),
+      ),
     );
   }
 
@@ -181,15 +431,17 @@ class ImagePageView extends GetView<ViewExtController> {
             logger.t('pageIndex $index ser ${index + 1}');
 
             /// 单页
-            return ViewImage(
-              imageSer: index + 1,
-              // enableDoubleTap: false,
-              // initialScale:
-              //     logic.vState.showPageInterval ? 1.000001 : 1.000001,
-              // initialScale: GetPlatform.isAndroid ? 1.000001 : 1.0,
-              mode: ExtendedImageMode.gesture,
-              // enableSlideOutPage: !GetPlatform.isAndroid,
-              enableSlideOutPage: logic.enableSlideOutPage,
+            return Obx(
+              () => ViewImage(
+                imageSer: index + 1,
+                // enableDoubleTap: false,
+                // initialScale:
+                //     logic.vState.showPageInterval ? 1.000001 : 1.000001,
+                // initialScale: GetPlatform.isAndroid ? 1.000001 : 1.0,
+                mode: ExtendedImageMode.gesture,
+                // enableSlideOutPage: !GetPlatform.isAndroid,
+                enableSlideOutPage: logic.enableSlideOutPage,
+              ),
             );
           },
         );
@@ -286,13 +538,18 @@ class ImagePageView extends GetView<ViewExtController> {
               controller: logic.photoViewController,
               // scaleStateController: logic.photoViewScaleStateController,
               // disableGestures: true,
-              child: ReaderPhotoViewScroll(
-                controller: logic.photoViewController,
-                minScale: 1,
-                maxScale: 5,
-                child: DoublePageView(
-                  pageIndex: pageIndex,
-                  key: ValueKey(controller.vState.columnMode),
+              child: ReaderVerticalSlideOutBridge(
+                enabled: () =>
+                    logic.enableSlideOutPage &&
+                    (logic.photoViewController.scale ?? 1.0) <= 1.01,
+                child: ReaderPhotoViewScroll(
+                  controller: logic.photoViewController,
+                  minScale: 1,
+                  maxScale: 5,
+                  child: DoublePageView(
+                    pageIndex: pageIndex,
+                    key: ValueKey(controller.vState.columnMode),
+                  ),
                 ),
               ),
             );
@@ -316,13 +573,18 @@ class ImagePageView extends GetView<ViewExtController> {
               minScale: PhotoViewComputedScale.contained,
               maxScale: PhotoViewComputedScale.covered * 5,
               controller: logic.photoViewController,
-              child: ReaderPhotoViewScroll(
-                controller: logic.photoViewController,
-                minScale: 1,
-                maxScale: 5,
-                child: DoublePageView(
-                  pageIndex: pageIndex,
-                  key: ValueKey(controller.vState.columnMode),
+              child: ReaderVerticalSlideOutBridge(
+                enabled: () =>
+                    logic.enableSlideOutPage &&
+                    (logic.photoViewController.scale ?? 1.0) <= 1.01,
+                child: ReaderPhotoViewScroll(
+                  controller: logic.photoViewController,
+                  minScale: 1,
+                  maxScale: 5,
+                  child: DoublePageView(
+                    pageIndex: pageIndex,
+                    key: ValueKey(controller.vState.columnMode),
+                  ),
                 ),
               ),
             );
@@ -354,23 +616,33 @@ class _DoublePhotoViewState extends State<_DoublePhotoView> {
   }
 
   @override
-  Widget build(BuildContext context) => PhotoViewGallery.builder(
-        backgroundDecoration: const BoxDecoration(color: Colors.transparent),
-        itemCount: 1,
-        builder: (_, _) => PhotoViewGalleryPageOptions.customChild(
-          controller: _photoController,
-          scaleStateController: _reader.photoViewScaleStateController,
-          initialScale: PhotoViewComputedScale.contained,
-          minScale: PhotoViewComputedScale.contained,
-          maxScale: PhotoViewComputedScale.contained * 2,
-          scaleStateCycle: listViewScaleStateCycle,
-          child: ReaderPhotoViewScroll(
+  Widget build(BuildContext context) => PhotoViewGestureDetectorScope(
+        axis: Axis.horizontal,
+        child: ClipRect(
+          child: PhotoView.customChild(
+            backgroundDecoration: const BoxDecoration(color: Colors.transparent),
             controller: _photoController,
-            minScale: 1,
-            maxScale: 2,
-            child: DoublePageView(
-              pageIndex: widget.pageIndex,
-              key: ValueKey(_reader.vState.columnMode),
+            scaleStateController: _reader.photoViewScaleStateController,
+            initialScale: PhotoViewComputedScale.contained,
+            minScale: PhotoViewComputedScale.contained,
+            maxScale: PhotoViewComputedScale.contained * 2,
+            scaleStateCycle: listViewScaleStateCycle,
+            child: ReaderHorizontalPageTurnBridge(
+              enabled: () => (_photoController.scale ?? 1.0) <= 1.01,
+              child: ReaderVerticalSlideOutBridge(
+                enabled: () =>
+                    _reader.enableSlideOutPage &&
+                    (_photoController.scale ?? 1.0) <= 1.01,
+                child: ReaderPhotoViewScroll(
+                  controller: _photoController,
+                  minScale: 1,
+                  maxScale: 2,
+                  child: DoublePageView(
+                    pageIndex: widget.pageIndex,
+                    key: ValueKey(_reader.vState.columnMode),
+                  ),
+                ),
+              ),
             ),
           ),
         ),

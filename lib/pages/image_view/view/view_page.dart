@@ -398,14 +398,27 @@ class _DoublePageViewState extends State<DoublePageView> {
             child: Semantics(
               label: '${index + 1}/${vState.fileCount}',
               image: true,
-              child: ViewImage(
-                key: ValueKey('spread-image-${index + 1}'),
-                imageSer: index + 1,
-                enableDoubleTap: book,
-                mode: book ? ExtendedImageMode.gesture : ExtendedImageMode.none,
-                enableSlideOutPage: false,
-                imageSizeChanged: (size) => _imageSizeChanged(index + 1, size),
-              ),
+              child: book
+                  ? Obx(
+                      () => ViewImage(
+                        key: ValueKey('spread-image-${index + 1}'),
+                        imageSer: index + 1,
+                        enableDoubleTap: true,
+                        mode: ExtendedImageMode.gesture,
+                        enableSlideOutPage: controller.enableSlideOutPage,
+                        imageSizeChanged: (size) =>
+                            _imageSizeChanged(index + 1, size),
+                      ),
+                    )
+                  : ViewImage(
+                      key: ValueKey('spread-image-${index + 1}'),
+                      imageSer: index + 1,
+                      enableDoubleTap: false,
+                      mode: ExtendedImageMode.none,
+                      enableSlideOutPage: false,
+                      imageSizeChanged: (size) =>
+                          _imageSizeChanged(index + 1, size),
+                    ),
             ),
           ),
       ],

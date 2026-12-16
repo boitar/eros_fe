@@ -1,12 +1,15 @@
 import 'dart:math' as math;
 
+import 'package:eros_fe/const/const.dart';
+import 'package:eros_fe/route/full_screen_back_gesture.dart';
 import 'package:eros_fe/utils/logger.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:photo_view/photo_view.dart';
-import 'package:photo_view/photo_view_gallery.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
@@ -23,16 +26,137 @@ class ImageListView extends StatefulWidget {
   State<ImageListView> createState() => _ImageListViewState();
 }
 
-class _ImageListViewState extends State<ImageListView> {
+class _ImageListViewState extends State<ImageListView>
+    with SingleTickerProviderStateMixin {
+  static const double _kDoubleTapZoomScale = 2.0;
+
   final ViewExtController controller = Get.find();
   final PhotoViewController _photoController = PhotoViewController();
+  final Set<int> _downPointers = <int>{};
+  late final AnimationController _doubleTapAnimController;
+  CurvedAnimation? _doubleTapCurve;
+  Animation<double>? _doubleTapScaleAnimation;
+  Animation<Offset>? _doubleTapPositionAnimation;
+  double _doubleTapTargetScale = 1.0;
+  Offset _doubleTapLocalPosition = Offset.zero;
+  Size _viewportSize = Size.zero;
 
   late Offset downPosition;
 
   @override
+  void initState() {
+    super.initState();
+    controller.attachVerticalPhotoController(_photoController);
+    _doubleTapAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    )
+      ..addListener(_handleDoubleTapAnimationTick)
+      ..addStatusListener(_handleDoubleTapAnimationStatus);
+  }
+
+  void _cancelDoubleTapAnimation() {
+    if (_doubleTapAnimController.isAnimating) {
+      _doubleTapAnimController.stop();
+    }
+    _doubleTapCurve?.dispose();
+    _doubleTapCurve = null;
+    _doubleTapScaleAnimation = null;
+    _doubleTapPositionAnimation = null;
+  }
+
+  @override
   void dispose() {
+    _cancelDoubleTapAnimation();
+    _downPointers.clear();
+    _doubleTapAnimController
+      ..removeListener(_handleDoubleTapAnimationTick)
+      ..removeStatusListener(_handleDoubleTapAnimationStatus)
+      ..dispose();
+    controller.detachVerticalPhotoController(_photoController);
     _photoController.dispose();
     super.dispose();
+  }
+
+  void _handleDoubleTapAnimationTick() {
+    if (!mounted) {
+      return;
+    }
+    final Animation<double>? scaleAnim = _doubleTapScaleAnimation;
+    final Animation<Offset>? posAnim = _doubleTapPositionAnimation;
+    if (scaleAnim == null || posAnim == null) {
+      return;
+    }
+    _photoController.updateMultiple(
+      scale: scaleAnim.value,
+      position: posAnim.value,
+    );
+  }
+
+  void _handleDoubleTapAnimationStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && _doubleTapTargetScale <= 1.01) {
+      controller.photoViewScaleStateController.setInvisibly(
+        PhotoViewScaleState.initial,
+      );
+    }
+  }
+
+  void _handlePointerDown(PointerDownEvent event) {
+    _cancelDoubleTapAnimation();
+    _downPointers.add(event.pointer);
+    if (_downPointers.length == 1) {
+      _doubleTapLocalPosition = event.localPosition;
+    }
+  }
+
+  void _handlePointerEnd(PointerEvent event) {
+    _downPointers.remove(event.pointer);
+  }
+
+  PhotoViewScaleState _handleDoubleTapScaleStateCycle(
+    PhotoViewScaleState actual,
+  ) {
+    _handleDoubleTap();
+    return actual;
+  }
+
+  void _handleDoubleTap() {
+    _cancelDoubleTapAnimation();
+    final double currentScale = _photoController.scale ?? 1.0;
+    final Offset currentPosition = _photoController.position;
+    final bool zoomOut = currentScale > 1.01;
+    final double targetScale = zoomOut ? 1.0 : _kDoubleTapZoomScale;
+
+    Offset targetPosition = Offset.zero;
+    if (!zoomOut && _viewportSize.width > 0 && _viewportSize.height > 0) {
+      final double factor = targetScale - 1.0;
+      final double maxDx = _viewportSize.width * factor / 2.0;
+      final double maxDy = _viewportSize.height * factor / 2.0;
+      final double rawDx =
+          (_viewportSize.width / 2.0 - _doubleTapLocalPosition.dx) * factor;
+      final double rawDy =
+          (_viewportSize.height / 2.0 - _doubleTapLocalPosition.dy) * factor;
+      targetPosition = Offset(
+        rawDx.clamp(-maxDx, maxDx),
+        rawDy.clamp(-maxDy, maxDy),
+      );
+    }
+
+    _doubleTapTargetScale = targetScale;
+    final CurvedAnimation curved = CurvedAnimation(
+      parent: _doubleTapAnimController,
+      curve: Curves.easeOutCubic,
+    );
+    _doubleTapCurve = curved;
+    _doubleTapScaleAnimation = Tween<double>(
+      begin: currentScale,
+      end: targetScale,
+    ).animate(curved);
+    _doubleTapPositionAnimation = Tween<Offset>(
+      begin: currentPosition,
+      end: targetPosition,
+    ).animate(curved);
+    _doubleTapAnimController.forward(from: 0.0);
   }
 
   @override
@@ -44,6 +168,10 @@ class _ImageListViewState extends State<ImageListView> {
         final width = constraints.hasBoundedWidth
             ? constraints.maxWidth
             : MediaQuery.sizeOf(context).width;
+        final height = constraints.hasBoundedHeight
+            ? constraints.maxHeight
+            : MediaQuery.sizeOf(context).height;
+        _viewportSize = Size(width, height);
         final contentWidth = math.max(1.0, width - padding.horizontal);
 
         final listView = ReaderContinuousViewport(
@@ -74,37 +202,47 @@ class _ImageListViewState extends State<ImageListView> {
           child: listView,
         );
 
-        return ReaderPhotoViewScroll(
-          controller: _photoController,
-          minScale: 1,
-          maxScale: 3,
-          child: PhotoViewGallery.builder(
-            itemCount: 1,
-            builder: (_, __) {
-              return PhotoViewGalleryPageOptions.customChild(
-                controller: _photoController,
-                scaleStateController: controller.photoViewScaleStateController,
-                initialScale: PhotoViewComputedScale.contained * 1.0,
-                minScale: PhotoViewComputedScale.contained * 1.0,
-                maxScale: PhotoViewComputedScale.contained * 3.0,
-                scaleStateCycle: listViewScaleStateCycle,
-                child: imageListView,
-              );
-            },
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _handlePointerDown,
+          onPointerUp: _handlePointerEnd,
+          onPointerCancel: _handlePointerEnd,
+          onPointerPanZoomStart: (_) => _cancelDoubleTapAnimation(),
+          onPointerSignal: (PointerSignalEvent event) {
+            if (event is PointerScrollEvent &&
+                HardwareKeyboard.instance.isControlPressed) {
+              _cancelDoubleTapAnimation();
+            }
+          },
+          child: ReaderPhotoViewScroll(
+            controller: _photoController,
+            minScale: 1,
+            maxScale: 3,
+            child: PhotoViewGestureDetectorScope(
+              axis: Axis.horizontal,
+              child: ClipRect(
+                child: PhotoView.customChild(
+                  controller: _photoController,
+                  scaleStateController:
+                      controller.photoViewScaleStateController,
+                  initialScale: PhotoViewComputedScale.contained * 1.0,
+                  minScale: PhotoViewComputedScale.contained * 1.0,
+                  maxScale: PhotoViewComputedScale.contained * 3.0,
+                  scaleStateCycle: _handleDoubleTapScaleStateCycle,
+                  child: FullScreenBackGestureParticipant(
+                    enabled: () =>
+                        controller.enableSlideOutPage &&
+                        controller.vState.viewMode == ViewMode.topToBottom &&
+                        !controller.isVerticalReaderZoomed,
+                    child: imageListView,
+                  ),
+                ),
+              ),
+            ),
           ),
         );
       },
     );
-  }
-
-  PhotoViewScaleState listViewScaleStateCycle(PhotoViewScaleState actual) {
-    logger.d('actual $actual');
-    switch (actual) {
-      case PhotoViewScaleState.initial:
-        return PhotoViewScaleState.originalSize;
-      default:
-        return PhotoViewScaleState.initial;
-    }
   }
 
   // 计算图片容器高度
