@@ -360,6 +360,7 @@ void main() {
     required ReaderColumnPreference columnPreference,
     bool enableSlideOutPage = true,
     bool bookFolded = false,
+    ViewMode viewMode = ViewMode.leftToRight,
   }) async {
     PlatformCapabilities.debugHostPlatformOverride = TargetPlatform.iOS;
     addTearDown(() => PlatformCapabilities.debugHostPlatformOverride = null);
@@ -370,7 +371,7 @@ void main() {
     Get.testMode = true;
     Get.put<LocaleService>(LocaleService());
     final EhSettingService settings = Get.put<EhSettingService>(_FakeSettings());
-    settings.viewMode.value = ViewMode.leftToRight;
+    settings.viewMode.value = viewMode;
     settings.enableSlideOutPage = enableSlideOutPage;
     settings.setReaderColumnPreference(columnPreference);
     settings.pageViewType = PageViewType.preloadPageView;
@@ -423,6 +424,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
     await tester.runAsync(() async {
       final BuildContext ctx = tester.element(find.text('Underlying Gallery'));
       for (final String path in sampleFiles.take(3)) {
@@ -917,6 +920,272 @@ void main() {
     await settleRoute(tester);
     expect(find.byType(ViewPage), findsNothing);
     expect(find.text('Underlying Gallery'), findsOneWidget);
+
+    await drainTimers(tester);
+  });
+
+  testWidgets(
+      'P0: single-tap center toggles toolbar cleanly in horizontal double-page mode',
+      (WidgetTester tester) async {
+    await pumpHorizontalReader(
+      tester,
+      size: const Size(900, 700),
+      columnPreference: ReaderColumnPreference.oddLeft,
+      enableSlideOutPage: true,
+    );
+    final ViewExtController reader = Get.find<ViewExtController>();
+    expect(find.byType(ImageGestureDetector), findsOneWidget);
+    expect(find.byType(DoublePageView), findsOneWidget);
+    expect(reader.vState.showBar, isFalse);
+
+    await tester.tapAt(const Offset(450, 350));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(reader.vState.showBar, isTrue);
+
+    await tester.tapAt(const Offset(450, 350));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(reader.vState.showBar, isFalse);
+
+    await drainTimers(tester);
+  });
+
+  testWidgets(
+      'R3-B1: multi-touch cancel latch holds through rebound until all pointers lift in single-page and bookFolded modes',
+      (WidgetTester tester) async {
+    for (final (
+      String label,
+      Size size,
+      ReaderColumnPreference pref,
+      bool book,
+      Offset origin,
+    ) in <(String, Size, ReaderColumnPreference, bool, Offset)>[
+      (
+        'single-page',
+        const Size(400, 800),
+        ReaderColumnPreference.single,
+        false,
+        const Offset(200, 220),
+      ),
+      (
+        'bookFolded',
+        const Size(900, 700),
+        ReaderColumnPreference.oddLeft,
+        true,
+        const Offset(220, 220),
+      ),
+    ]) {
+      await pumpHorizontalReader(
+        tester,
+        size: size,
+        columnPreference: pref,
+        enableSlideOutPage: true,
+        bookFolded: book,
+      );
+      expect(find.byType(ExtendedImageGesture), findsWidgets);
+      final ExtendedImageSlidePageState slideState =
+          tester.state<ExtendedImageSlidePageState>(
+        find.byType(ExtendedImageSlidePage),
+      );
+
+      // 1) Finger 1 drags down past threshold.
+      final TestGesture finger1 = await tester.startGesture(origin);
+      Duration elapsed = Duration.zero;
+      for (int i = 0; i < 10; i++) {
+        elapsed += const Duration(milliseconds: 20);
+        await finger1.moveBy(const Offset(0, 18), timeStamp: elapsed);
+        await tester.pump();
+      }
+      expect(slideState.isSliding, isTrue, reason: '$label should be sliding');
+      expect(slideState.offset.dy, greaterThan(96.0));
+
+      // 2) Finger 2 joins -> cancels slide and triggers rebound.
+      final TestGesture finger2 = await tester.startGesture(
+        Offset(origin.dx + 40, origin.dy + 40),
+      );
+      await tester.pump();
+
+      // 3) Finger 2 lifts FIRST while Finger 1 stays down!
+      elapsed += const Duration(milliseconds: 30);
+      await finger2.up(timeStamp: elapsed);
+      await tester.pump();
+
+      // 4) Wait past the 300ms rebound animation so slideState settles while Finger 1 is STILL down.
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(slideState.isSliding, isFalse);
+      expect(slideState.offset, Offset.zero);
+
+      // 5) Finger 1 continues dragging down past threshold and lifts -> MUST NOT mis-pop!
+      for (int i = 0; i < 10; i++) {
+        elapsed += const Duration(milliseconds: 25);
+        await finger1.moveBy(const Offset(0, 18), timeStamp: elapsed);
+        await tester.pump();
+      }
+      elapsed += const Duration(milliseconds: 20);
+      await finger1.up(timeStamp: elapsed);
+      await settleRoute(tester);
+
+      expect(
+        find.byType(ViewPage),
+        findsOneWidget,
+        reason: '$label must not pop on continued drag of multi-touch-cancelled pointer',
+      );
+      expect(slideState.isSliding, isFalse);
+      expect(slideState.offset, Offset.zero);
+
+      // 6) Once all fingers are up, a fresh single-finger drag exits cleanly!
+      final TestGesture freshDrag = await tester.startGesture(origin);
+      elapsed = Duration.zero;
+      for (int i = 0; i < 10; i++) {
+        elapsed += const Duration(milliseconds: 25);
+        await freshDrag.moveBy(const Offset(0, 15), timeStamp: elapsed);
+        await tester.pump();
+      }
+      await freshDrag.up(timeStamp: elapsed + const Duration(milliseconds: 20));
+      await settleRoute(tester);
+      expect(find.byType(ViewPage), findsNothing);
+      expect(find.text('Underlying Gallery'), findsOneWidget);
+
+      await drainTimers(tester);
+    }
+  });
+
+  testWidgets(
+      'R3-B2 & R3-I2: horizontal page-turn bridge safely cancels on mode switch, route dispose, and mid-drag zoom change',
+      (WidgetTester tester) async {
+    // 1) Switch horizontal double-page -> vertical mode mid-drag: zero exceptions after frame flush.
+    final EhSettingService settings = await pumpHorizontalReader(
+      tester,
+      size: const Size(900, 700),
+      columnPreference: ReaderColumnPreference.oddLeft,
+      enableSlideOutPage: true,
+    );
+    ViewExtController reader = Get.find<ViewExtController>();
+
+    final TestGesture dragModeSwitch = await tester.startGesture(
+      const Offset(700, 350),
+    );
+    await dragModeSwitch.moveBy(
+      const Offset(-80, 0),
+      timeStamp: const Duration(milliseconds: 20),
+    );
+    await tester.pump();
+
+    settings.viewMode.value = ViewMode.topToBottom;
+    await reader.handOnViewModeChanged(ViewMode.topToBottom);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await dragModeSwitch.up(timeStamp: const Duration(milliseconds: 240));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await drainTimers(tester);
+
+    // 2) Dispose entire reader mid-drag: zero exceptions when post-frame callbacks flush.
+    await pumpHorizontalReader(
+      tester,
+      size: const Size(900, 700),
+      columnPreference: ReaderColumnPreference.oddLeft,
+      enableSlideOutPage: true,
+    );
+    final TestGesture dragDispose = await tester.startGesture(
+      const Offset(700, 350),
+    );
+    await dragDispose.moveBy(
+      const Offset(-80, 0),
+      timeStamp: const Duration(milliseconds: 20),
+    );
+    await tester.pump();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await dragDispose.up(timeStamp: const Duration(milliseconds: 240));
+    await tester.pump(const Duration(seconds: 4));
+    expect(tester.takeException(), isNull);
+
+    // 3) R3-I2: Zooming in mid-drag cancels active horizontal page turn cleanly.
+    await pumpHorizontalReader(
+      tester,
+      size: const Size(900, 700),
+      columnPreference: ReaderColumnPreference.oddLeft,
+      enableSlideOutPage: true,
+    );
+    reader = Get.find<ViewExtController>();
+    expect(reader.vState.pageIndex, 0);
+    final PhotoView photoView = tester.widget<PhotoView>(
+      find.byType(PhotoView).first,
+    );
+
+    final TestGesture dragZoom = await tester.startGesture(
+      const Offset(760, 350),
+    );
+    await dragZoom.moveBy(
+      const Offset(-80, 0),
+      timeStamp: const Duration(milliseconds: 20),
+    );
+    await tester.pump();
+
+    // Scale increases above 1.01 mid-drag -> enabled() becomes false -> cancels turn.
+    photoView.controller!.scale = 2.0;
+    await dragZoom.moveBy(
+      const Offset(-480, 0),
+      timeStamp: const Duration(milliseconds: 120),
+    );
+    await tester.pump();
+    await dragZoom.up(timeStamp: const Duration(milliseconds: 140));
+    await settleRoute(tester);
+
+    expect(find.byType(ViewPage), findsOneWidget);
+    expect(reader.vState.pageIndex, 0);
+
+    await drainTimers(tester);
+  });
+
+  testWidgets(
+      'R3-N1: rightToLeft double-page mode supports fast first-frame horizontal page turns (40pt, 80pt, 150pt)',
+      (WidgetTester tester) async {
+    await pumpHorizontalReader(
+      tester,
+      size: const Size(900, 700),
+      columnPreference: ReaderColumnPreference.oddLeft,
+      enableSlideOutPage: true,
+      viewMode: ViewMode.rightToLeft,
+    );
+    final ViewExtController reader = Get.find<ViewExtController>();
+    expect(reader.vState.pageIndex, 0);
+
+    // In rightToLeft (reverse: true), dragging right (+dx) advances 0 -> 1, dragging left (-dx) goes 1 -> 0.
+    for (final (double firstStep, double followStep, int expectedPage)
+        in <(double, double, int)>[
+      (40.0, 520.0, 1),
+      (-80.0, -480.0, 0),
+      (150.0, 420.0, 1),
+    ]) {
+      final Offset origin = firstStep > 0
+          ? const Offset(140, 350)
+          : const Offset(760, 350);
+      final TestGesture fastTurn = await tester.startGesture(origin);
+      await fastTurn.moveBy(
+        Offset(firstStep, 0),
+        timeStamp: const Duration(milliseconds: 20),
+      );
+      await tester.pump();
+      await fastTurn.moveBy(
+        Offset(followStep, 0),
+        timeStamp: const Duration(milliseconds: 140),
+      );
+      await tester.pump();
+      await fastTurn.up(timeStamp: const Duration(milliseconds: 160));
+      await settleRoute(tester);
+      expect(find.byType(ViewPage), findsOneWidget);
+      expect(
+        reader.vState.pageIndex,
+        expectedPage,
+        reason: 'RTL fast first-frame horizontal move ($firstStep) must turn spread',
+      );
+    }
 
     await drainTimers(tester);
   });

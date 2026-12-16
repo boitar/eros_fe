@@ -36,6 +36,7 @@ class _ImagePageViewState extends State<ImagePageView>
   final Set<int> _downPointers = <int>{};
   final Set<VoidCallback> _bridgeAbortCallbacks = <VoidCallback>{};
   bool _globalPointerRouteAttached = false;
+  bool _multiTouchCancelledLatch = false;
   int? _lastPaginationGeneration;
   ViewColumnMode? _lastColumnMode;
   bool? _lastBookFolded;
@@ -55,6 +56,9 @@ class _ImagePageViewState extends State<ImagePageView>
     return state != null &&
         (state.isSliding || state.backAnimationController.isAnimating);
   }
+
+  @override
+  bool get isSlideSequenceCancelled => _multiTouchCancelledLatch;
 
   @override
   void registerAbortCallback(VoidCallback onAbort) {
@@ -89,7 +93,7 @@ class _ImagePageViewState extends State<ImagePageView>
   void _maybeDetachGlobalPointerRoute() {
     final ExtendedImageSlidePageState? state = _slidePageKey.currentState;
     final bool sliding = state != null && state.isSliding;
-    if (_downPointers.isEmpty && !sliding) {
+    if (_downPointers.isEmpty && !_multiTouchCancelledLatch && !sliding) {
       _detachGlobalPointerRoute();
     }
   }
@@ -138,6 +142,7 @@ class _ImagePageViewState extends State<ImagePageView>
     _attachGlobalPointerRoute();
     _downPointers.add(event.pointer);
     if (_downPointers.length > 1) {
+      _multiTouchCancelledLatch = true;
       final ExtendedImageSlidePageState? slideState =
           _slidePageKey.currentState;
       if (slideState != null &&
@@ -150,7 +155,6 @@ class _ImagePageViewState extends State<ImagePageView>
   }
 
   void _handleLocalPointerCancel(PointerCancelEvent event) {
-    _downPointers.remove(event.pointer);
     final ExtendedImageSlidePageState? slideState = _slidePageKey.currentState;
     if (slideState != null &&
         slideState.isSliding &&
@@ -164,6 +168,7 @@ class _ImagePageViewState extends State<ImagePageView>
     if (event is PointerDownEvent) {
       _downPointers.add(event.pointer);
       if (_downPointers.length > 1) {
+        _multiTouchCancelledLatch = true;
         _abortBridges();
         final ExtendedImageSlidePageState? slideState =
             _slidePageKey.currentState;
@@ -176,6 +181,9 @@ class _ImagePageViewState extends State<ImagePageView>
       }
     } else if (event is PointerCancelEvent) {
       _downPointers.remove(event.pointer);
+      if (_downPointers.isEmpty) {
+        _multiTouchCancelledLatch = false;
+      }
       _abortBridges();
       final ExtendedImageSlidePageState? slideState =
           _slidePageKey.currentState;
@@ -188,6 +196,9 @@ class _ImagePageViewState extends State<ImagePageView>
       _maybeDetachGlobalPointerRoute();
     } else if (event is PointerUpEvent) {
       _downPointers.remove(event.pointer);
+      if (_downPointers.isEmpty) {
+        _multiTouchCancelledLatch = false;
+      }
       _maybeDetachGlobalPointerRoute();
     }
   }
@@ -197,6 +208,7 @@ class _ImagePageViewState extends State<ImagePageView>
     _detachGlobalPointerRoute();
     _bridgeAbortCallbacks.clear();
     _downPointers.clear();
+    _multiTouchCancelledLatch = false;
     super.dispose();
   }
 
@@ -252,7 +264,8 @@ class _ImagePageViewState extends State<ImagePageView>
             _slideTracker.reset();
             return false;
           }
-          if (_downPointers.length > 1 ||
+          if (_multiTouchCancelledLatch ||
+              _downPointers.length > 1 ||
               (details != null && details.pointerCount > 0)) {
             _slideTracker.markCancelled();
           }

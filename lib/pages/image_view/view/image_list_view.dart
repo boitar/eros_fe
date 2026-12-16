@@ -32,6 +32,7 @@ class _ImageListViewState extends State<ImageListView>
 
   final ViewExtController controller = Get.find();
   final PhotoViewController _photoController = PhotoViewController();
+  final Set<int> _downPointers = <int>{};
   late final AnimationController _doubleTapAnimController;
   CurvedAnimation? _doubleTapCurve;
   Animation<double>? _doubleTapScaleAnimation;
@@ -67,6 +68,7 @@ class _ImageListViewState extends State<ImageListView>
   @override
   void dispose() {
     _cancelDoubleTapAnimation();
+    _downPointers.clear();
     _doubleTapAnimController
       ..removeListener(_handleDoubleTapAnimationTick)
       ..removeStatusListener(_handleDoubleTapAnimationStatus)
@@ -99,8 +101,23 @@ class _ImageListViewState extends State<ImageListView>
     }
   }
 
-  void _handleDoubleTapDown(TapDownDetails details) {
-    _doubleTapLocalPosition = details.localPosition;
+  void _handlePointerDown(PointerDownEvent event) {
+    _cancelDoubleTapAnimation();
+    _downPointers.add(event.pointer);
+    if (_downPointers.length == 1) {
+      _doubleTapLocalPosition = event.localPosition;
+    }
+  }
+
+  void _handlePointerEnd(PointerEvent event) {
+    _downPointers.remove(event.pointer);
+  }
+
+  PhotoViewScaleState _handleDoubleTapScaleStateCycle(
+    PhotoViewScaleState actual,
+  ) {
+    _handleDoubleTap();
+    return actual;
   }
 
   void _handleDoubleTap() {
@@ -187,7 +204,9 @@ class _ImageListViewState extends State<ImageListView>
 
         return Listener(
           behavior: HitTestBehavior.translucent,
-          onPointerDown: (_) => _cancelDoubleTapAnimation(),
+          onPointerDown: _handlePointerDown,
+          onPointerUp: _handlePointerEnd,
+          onPointerCancel: _handlePointerEnd,
           onPointerPanZoomStart: (_) => _cancelDoubleTapAnimation(),
           onPointerSignal: (PointerSignalEvent event) {
             if (event is PointerScrollEvent &&
@@ -209,18 +228,13 @@ class _ImageListViewState extends State<ImageListView>
                   initialScale: PhotoViewComputedScale.contained * 1.0,
                   minScale: PhotoViewComputedScale.contained * 1.0,
                   maxScale: PhotoViewComputedScale.contained * 3.0,
-                  scaleStateCycle: listViewScaleStateCycle,
+                  scaleStateCycle: _handleDoubleTapScaleStateCycle,
                   child: FullScreenBackGestureParticipant(
                     enabled: () =>
                         controller.enableSlideOutPage &&
                         controller.vState.viewMode == ViewMode.topToBottom &&
                         !controller.isVerticalReaderZoomed,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      onDoubleTapDown: _handleDoubleTapDown,
-                      onDoubleTap: _handleDoubleTap,
-                      child: imageListView,
-                    ),
+                    child: imageListView,
                   ),
                 ),
               ),
@@ -229,16 +243,6 @@ class _ImageListViewState extends State<ImageListView>
         );
       },
     );
-  }
-
-  PhotoViewScaleState listViewScaleStateCycle(PhotoViewScaleState actual) {
-    logger.d('actual $actual');
-    switch (actual) {
-      case PhotoViewScaleState.initial:
-        return PhotoViewScaleState.originalSize;
-      default:
-        return PhotoViewScaleState.initial;
-    }
   }
 
   // 计算图片容器高度

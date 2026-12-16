@@ -84,6 +84,7 @@ abstract class ReaderSlideHost {
   ReaderSlideTracker get tracker;
   int get activePointerCount;
   bool get isSlideAnimatingOrActive;
+  bool get isSlideSequenceCancelled;
   void registerAbortCallback(VoidCallback onAbort);
   void unregisterAbortCallback(VoidCallback onAbort);
   void cancelActiveSlide({bool fromDispose = false});
@@ -373,6 +374,9 @@ class _ReaderVerticalSlideOutBridgeState
     if (_activePointerCount > 1) {
       return false;
     }
+    if (_host?.isSlideSequenceCancelled ?? false) {
+      return false;
+    }
     if (!widget.enabled()) {
       return false;
     }
@@ -514,12 +518,28 @@ class ReaderHorizontalPageTurnBridge extends StatefulWidget {
       _ReaderHorizontalPageTurnBridgeState();
 }
 
+class _ActiveDragHandle {
+  _ActiveDragHandle({
+    required this.drag,
+    required this.scrollable,
+    required this.position,
+  });
+
+  final Drag drag;
+  final ScrollableState scrollable;
+  final ScrollPosition position;
+  bool active = true;
+
+  bool get canStillCancel =>
+      active && scrollable.mounted && identical(scrollable.position, position);
+}
+
 class _ReaderHorizontalPageTurnBridgeState
     extends State<ReaderHorizontalPageTurnBridge> {
   final Set<int> _downPointers = <int>{};
   _HorizontalPageTurnGestureRecognizer? _recognizer;
   ReaderSlideHost? _host;
-  Drag? _drag;
+  _ActiveDragHandle? _activeDrag;
 
   int get _activePointerCount =>
       math.max(_downPointers.length, _host?.activePointerCount ?? 0);
@@ -528,25 +548,46 @@ class _ReaderHorizontalPageTurnBridgeState
     _recognizer?.abortOrCancel();
   }
 
-  void _disposeDragReference() {
-    _drag = null;
-  }
-
   void _cancelActiveDrag({bool fromDispose = false}) {
-    final Drag? drag = _drag;
-    if (drag == null) {
+    final _ActiveDragHandle? handle = _activeDrag;
+    if (handle == null) {
       return;
     }
-    _drag = null;
+    _activeDrag = null;
+    if (!handle.canStillCancel) {
+      handle.active = false;
+      return;
+    }
     if (fromDispose &&
         SchedulerBinding.instance.schedulerPhase ==
             SchedulerPhase.persistentCallbacks) {
       SchedulerBinding.instance.addPostFrameCallback((_) {
-        drag.cancel();
+        if (handle.canStillCancel) {
+          handle.active = false;
+          handle.drag.cancel();
+        }
       });
       return;
     }
-    drag.cancel();
+    handle.active = false;
+    handle.drag.cancel();
+  }
+
+  bool _isHorizontalPagingAllowed() {
+    if (!mounted || !widget.enabled()) {
+      return false;
+    }
+    if (_host?.isSlideAnimatingOrActive ?? false) {
+      return false;
+    }
+    final ExtendedImageSlidePageState? slideState =
+        context.findAncestorStateOfType<ExtendedImageSlidePageState>();
+    if (slideState != null &&
+        (slideState.isSliding ||
+            slideState.backAnimationController.isAnimating)) {
+      return false;
+    }
+    return true;
   }
 
   @override
@@ -573,22 +614,13 @@ class _ReaderHorizontalPageTurnBridgeState
   }
 
   bool _canStart() {
-    if (!mounted || _drag != null) {
+    if (!mounted || _activeDrag != null) {
       return false;
     }
     if (_activePointerCount > 1) {
       return false;
     }
-    if (!widget.enabled()) {
-      return false;
-    }
-    if (_host?.isSlideAnimatingOrActive ?? false) {
-      return false;
-    }
-    final ExtendedImageSlidePageState? slideState =
-        context.findAncestorStateOfType<ExtendedImageSlidePageState>();
-    if (slideState != null &&
-        (slideState.isSliding || slideState.backAnimationController.isAnimating)) {
+    if (!_isHorizontalPagingAllowed()) {
       return false;
     }
     return Scrollable.maybeOf(context, axis: Axis.horizontal) != null;
@@ -606,22 +638,35 @@ class _ReaderHorizontalPageTurnBridgeState
   }
 
   void _handleDragStart(Offset globalPosition, Duration? timeStamp) {
-    if (!mounted || _drag != null) {
+    if (!mounted || _activeDrag != null || !_isHorizontalPagingAllowed()) {
       return;
     }
     final ScrollableState? scrollable =
         Scrollable.maybeOf(context, axis: Axis.horizontal);
-    if (scrollable == null) {
+    if (scrollable == null || !scrollable.mounted) {
       return;
     }
-    _drag = scrollable.position.drag(
+    final ScrollPosition position = scrollable.position;
+    late final _ActiveDragHandle handle;
+    final Drag drag = position.drag(
       DragStartDetails(
         sourceTimeStamp: timeStamp,
         globalPosition: globalPosition,
         localPosition: globalPosition,
       ),
-      _disposeDragReference,
+      () {
+        handle.active = false;
+        if (identical(_activeDrag, handle)) {
+          _activeDrag = null;
+        }
+      },
     );
+    handle = _ActiveDragHandle(
+      drag: drag,
+      scrollable: scrollable,
+      position: position,
+    );
+    _activeDrag = handle;
   }
 
   void _handleDragUpdate(
@@ -629,10 +674,16 @@ class _ReaderHorizontalPageTurnBridgeState
     Offset globalPosition,
     Duration? timeStamp,
   ) {
-    if (!mounted || _drag == null) {
+    final _ActiveDragHandle? handle = _activeDrag;
+    if (handle == null) {
       return;
     }
-    _drag!.update(
+    if (!_isHorizontalPagingAllowed() || !handle.canStillCancel) {
+      _cancelActiveDrag();
+      _recognizer?.abortOrCancel();
+      return;
+    }
+    handle.drag.update(
       DragUpdateDetails(
         sourceTimeStamp: timeStamp,
         delta: Offset(dx, 0.0),
@@ -644,12 +695,17 @@ class _ReaderHorizontalPageTurnBridgeState
   }
 
   void _handleDragEnd(double velocityDx) {
-    if (!mounted) {
+    final _ActiveDragHandle? handle = _activeDrag;
+    if (handle == null) {
       return;
     }
-    final Drag? drag = _drag;
-    _drag = null;
-    drag?.end(
+    if (!_isHorizontalPagingAllowed() || !handle.canStillCancel) {
+      _cancelActiveDrag();
+      return;
+    }
+    _activeDrag = null;
+    handle.active = false;
+    handle.drag.end(
       DragEndDetails(
         velocity: Velocity(pixelsPerSecond: Offset(velocityDx, 0.0)),
         primaryVelocity: velocityDx,

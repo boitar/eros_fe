@@ -397,9 +397,15 @@ void main() {
     expect(reader.isVerticalReaderZoomed, isTrue);
     expect(reader.verticalPhotoController!.scale, closeTo(2.0, 0.05));
 
-    // 2) While double-tap zoomed, horizontal drags from interior and x=10 pan and do NOT pop.
+    // 2) While double-tap zoomed, horizontal drags from interior and x=10 pan
+    //    the content (mutating PhotoView position.dx) and do NOT pop.
+    final double dxBeforeInteriorPan = reader.verticalPhotoController!.position.dx;
     await _swipeRight(tester, const Offset(200, 400), dragDx: 160.0);
     expect(find.byType(ImageListView), findsOneWidget);
+    expect(
+      reader.verticalPhotoController!.position.dx,
+      greaterThan(dxBeforeInteriorPan + 40.0),
+    );
     await _swipeRight(tester, const Offset(10, 400), dragDx: 200.0);
     expect(find.byType(ImageListView), findsOneWidget);
 
@@ -615,7 +621,7 @@ void main() {
   });
 
   testWidgets(
-      'opaque iOS, macOS, and non-opaque Android reader routes construct independently, reveal on first move, and restore opaque on cancel',
+      'reader route opacity builds independently per platform (Android non-opaque; iOS/macOS opaque reveals on first move and restores on cancel)',
       (WidgetTester tester) async {
     // Verify Android builds a non-opaque reader page independently.
     PlatformCapabilities.debugHostPlatformOverride = TargetPlatform.android;
@@ -896,6 +902,63 @@ void main() {
     await tester.tapAt(const Offset(200, 400));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
+    await drainReaderTimers(tester);
+  });
+
+  testWidgets(
+      'P0: single-tap center toggles toolbar in vertical reader while double-tap zooms 1x <-> 2x without toggling toolbar',
+      (WidgetTester tester) async {
+    await pumpReaderRoute(
+      tester,
+      viewMode: ViewMode.topToBottom,
+      enableSlideOutPage: true,
+    );
+
+    final ViewExtController reader = Get.find<ViewExtController>();
+    expect(find.byType(ImageGestureDetector), findsOneWidget);
+    expect(find.byType(ImageListView), findsOneWidget);
+    expect(reader.vState.showBar, isFalse);
+
+    // 1) Single-tap center -> wait past kDoubleTapTimeout (300ms) -> showBar flips false -> true!
+    await tester.tapAt(const Offset(200, 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(reader.vState.showBar, isTrue);
+
+    // 2) Second single-tap center -> showBar flips true -> false!
+    await tester.tapAt(const Offset(200, 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(reader.vState.showBar, isFalse);
+
+    // 3) Double-tap off-center (120, 260) -> zooms to 2.0x centered toward tap and does NOT toggle showBar!
+    await tester.tapAt(const Offset(120, 260));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(const Offset(120, 260));
+    await _settle(tester);
+
+    expect(reader.isVerticalReaderZoomed, isTrue);
+    expect(reader.verticalPhotoController!.scale, closeTo(2.0, 0.05));
+    expect(reader.verticalPhotoController!.position.dx, greaterThan(40.0));
+    expect(reader.verticalPhotoController!.position.dy, greaterThan(80.0));
+    expect(reader.vState.showBar, isFalse);
+
+    // 4) Second double-tap -> zooms back out to 1.0x and STILL does NOT toggle showBar!
+    await tester.tapAt(const Offset(120, 260));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(const Offset(120, 260));
+    await _settle(tester);
+
+    expect(reader.isVerticalReaderZoomed, isFalse);
+    expect(reader.verticalPhotoController!.scale, closeTo(1.0, 0.05));
+    expect(reader.vState.showBar, isFalse);
+
+    // 5) Single-tap center after double-tap cycle still toggles toolbar cleanly!
+    await tester.tapAt(const Offset(200, 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(reader.vState.showBar, isTrue);
+
     await drainReaderTimers(tester);
   });
 }
