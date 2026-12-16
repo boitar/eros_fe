@@ -5,7 +5,7 @@
 
 本仓库是 [erosTeam/eros_fe](https://github.com/erosTeam/eros_fe) 的个人深度增强 fork。`custom` 分支围绕现代液态玻璃视觉体系、多端原生交互、内置网络直连、收藏与画廊全链路管理、账号资产与配额体验以及双渠道自动化发布进行了系统重构。
 
-- **当前正式版（Stable）**：[`v1.12.2`](https://github.com/boitar/eros_fe/releases/latest)
+- **当前正式版（Stable）**：[`v1.13.0`](https://github.com/boitar/eros_fe/releases/latest)
 - **最新预览版（Nightly）**：见 [GitHub Releases](https://github.com/boitar/eros_fe/releases)（可在应用内「设置 › 关于」切换接收 Nightly 更新）
 - **iOS Bundle ID**：`cn.honjow.fehv`
 
@@ -60,6 +60,10 @@
 - **收藏体系**：按标签（命名空间/译文/正则/排除）与 10 类画廊分类自动分流的「收藏规则」、收藏多选/滑选批量移动（可撤销）与移出、平铺收藏备注与 200 字编辑、分段范围检索（全部 / 标题 / 标签 / 备注）与关键词高亮。
 - **画廊与下载**：重构画廊元数据详情页与沉底按需展开的画廊统计（四周期榜单与交互柱状图）；新增版本血缘总览与已下载画廊增量更新；新增 iOS 后台下载保活与实时进度通知，彻底修复 Dio 超时单位放大导致的 0 B/s 卡死与 H@H 死节点自动换源补下。
 
+**阅读器漫画图片 AI 翻译**
+- 内置本地漫画气泡检测与日文文字识别（Apple 端采用原生 CoreML 硬件加速，Android / Windows 采用 ONNX Runtime，模型按需下载不打入安装包），支持无痕擦字、竖/横排漫画嵌字、黑底白字保留、双页按阅读顺序依次显示与单气泡查看原文/手改译文。
+- 支持 Apple 本机 / Android ML Kit 离线翻译、谷歌翻译、免费云端源哔哩哔哩 `Index-Translate`（仅上传纯文本）及自定义 OpenAI 兼容 / DeepL API（含本机/局域网免 Key 与每画廊自费源防误扣确认）。
+
 **双渠道更新与自动化发布**
 - 全新关于页展示编译期注入的完整版本、发布渠道（Stable / Nightly / Dev）与提交信息，应用内支持 Stable / Nightly 双渠道 SemVer 更新检测、冷启动提醒浮条、更新详情弹层，以及 Android / macOS（Sparkle 2）/ Windows（Velopack）应用内下载与安装更新。
 
@@ -67,6 +71,7 @@
 
 | 版本 | 日期 | 核心迭代内容 |
 | --- | --- | --- |
+| [**v1.13.0**](https://github.com/boitar/eros_fe/releases/tag/v1.13.0) | 2026-12-16 | 阅读器漫画图片 AI 翻译（本地气泡检测/OCR、无痕擦字与竖/横排嵌字、多翻译源与隐私保护、双页顺序显示，#38）；Apple 端最低系统要求提升至 iOS/iPadOS 16.0+、macOS 14.0+（旧系统保留 `v1.12.2` 与 `archive/v1.12-legacy-ios15` 存档） |
 | [**v1.12.2**](https://github.com/boitar/eros_fe/releases/tag/v1.12.2) | 2026-12-06 | Android / macOS / Windows 应用内下载安装更新、详情页上拉缩略图续滚对齐修复（#33）、iOS 多页点击状态栏回顶修复（#34）、iPhone Duo 分组完成按钮避让与画廊作者 4 级解析/零结果兜底 |
 | [**v1.12.0**](https://github.com/boitar/eros_fe/releases/tag/v1.12.0) | 2026-12-01 | 网络直连（SNI 绕过 / DoH）、账号全资产与三态图片配额、每日登录奖励、规则/批量/备注收藏、画廊信息与版本血缘重设计、0 B/s 下载卡死修复、双渠道更新检测、防闪烁头像与 iOS 浮条/搜索闪烁修复 |
 | [**v1.11.2**](https://github.com/boitar/eros_fe/releases/tag/v1.11.2) | 2026-11-26 | 移动端与窄窗登录页空白修复、iOS 后台画廊下载保活与通知、画廊版本血缘与增量更新初版 |
@@ -75,6 +80,14 @@
 | [**v1.10.1**](https://github.com/boitar/eros_fe/releases/tag/v1.10.1) | 2026-11-11 | 新增「显示完整标题」模式，分行展示活动/社团前缀、主标题与副标题 |
 | **v1.10.0-nightly** | 2026-11-10 | 整套新版 UI 与液态玻璃架构首次跨平台落地 Android 与桌面端（macOS / Windows） |
 | **v1.9.2+566 (custom)** | 2026-10-16 ~ 11-03 | 从上游 `master` 起步整合 11 个基础修复模块，完成 iOS 27.1 原生壳、iPhone Duo 与 UI P1–P5 重构 |
+
+### 2026-12-16：v1.13.0，阅读器漫画图片 AI 翻译与 Apple 端最低系统版本提升
+
+Tag：`v1.13.0`（[Release](https://github.com/boitar/eros_fe/releases/tag/v1.13.0)）。
+
+- **阅读器漫画图片 AI 翻译（[#38](https://github.com/boitar/eros_fe/pull/38)）：** 阅读器底部进度条右端新增 Liquid Glass「译」按钮、轻量阶段状态胶囊与系统原生长按菜单；支持本地按需下载模型完成气泡检测与日文 OCR、保留网点与黑边的无痕擦字、竖/横排漫画嵌字、单气泡查看原文与手改保留，以及双页阅读顺序亮出译文与智能预取。
+- **多翻译来源与隐私保护：** 支持 Apple 本机（iOS 18+ / macOS 15+）与 Android ML Kit 离线翻译、谷歌翻译、免费云端源哔哩哔哩 `Index-Translate`（仅上传纯文本）与自定义 OpenAI 兼容 / DeepL API（支持编辑留空保密、本机/局域网免 Key、自费源翻译前确认提示与自定义超时回退），并内置实时排版预览卡片与 6 语种本地化。
+- **最低系统版本要求提升与 `v1.12` 存档：** 因 Apple 端采用原生 CoreML 推理，自 `v1.13.0` 起最低系统要求提升至 **iOS / iPadOS 16.0+** 与 **macOS 14.0+**；仍停留在 iOS 15.5/15.6 或 macOS 12.1 的设备请继续使用已存档的 [`v1.12.2`](https://github.com/boitar/eros_fe/releases/tag/v1.12.2) Release 与 [`archive/v1.12-legacy-ios15`](https://github.com/boitar/eros_fe/tree/archive/v1.12-legacy-ios15) 分支。
 
 ### 2026-12-06：v1.12.2，应用内更新安装、缩略图续滚与 iOS 状态栏回顶修复、作者 4 级解析与 Duo 顶栏避让
 
@@ -258,8 +271,8 @@ bash benchmark/favorites_ui_tests/run-native.sh \
 本 fork 的四端安装包统一发布在 [GitHub Releases](https://github.com/boitar/eros_fe/releases)，提供 **Stable 正式版**（[Latest](https://github.com/boitar/eros_fe/releases/latest)）与 **Nightly 预览版** 双渠道，并附 `SHA256SUMS.txt` 校验文件：
 
 - **Android**：提供签名 APK，大多数现代手机选择 `arm64-v8a`，不确定架构可选通用包 `universal`。
-- **iOS / iPadOS**：提供无签名 arm64 IPA（`Eros-FE_<version>-unsigned.ipa`，Bundle ID `cn.honjow.fehv`，最低 iOS 15.6），需使用 [AltStore](https://altstore.io) / SideStore 等工具自签安装；同 Bundle ID 覆盖前建议备份数据。
-- **macOS**：提供通用架构 DMG（Apple Silicon + Intel，ad-hoc 签名），打开后拖入「应用程序」，首次启动可能需要右键 › 打开。
+- **iOS / iPadOS**：提供无签名 arm64 IPA（`Eros-FE_<version>-unsigned.ipa`，Bundle ID `cn.honjow.fehv`，自 `v1.13.0` 起最低 iOS 16.0+；旧版 iOS 15.5/15.6 请使用 [`v1.12.2`](https://github.com/boitar/eros_fe/releases/tag/v1.12.2)），需使用 [AltStore](https://altstore.io) / SideStore 等工具自签安装；同 Bundle ID 覆盖前建议备份数据。
+- **macOS**：提供通用架构 DMG（Apple Silicon + Intel，ad-hoc 签名，自 `v1.13.0` 起最低 macOS 14.0+；旧版 macOS 12.1 请使用 [`v1.12.2`](https://github.com/boitar/eros_fe/releases/tag/v1.12.2)），打开后拖入「应用程序」，首次启动可能需要右键 › 打开。
 - **Windows**：提供 x64 便携 ZIP 包，解压后直接运行 `fehviewer.exe`。
 
 > 应用内「设置 › 关于」支持检查 Stable / Nightly 双渠道更新。上游原版构建见 [erosTeam/eros_fe Releases](https://github.com/erosTeam/eros_fe/releases/latest)（不包含本 fork 的增强）。
