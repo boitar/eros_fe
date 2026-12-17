@@ -1,19 +1,7 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-16T11:28:45Z",
+  "updatedAt": "2026-12-17T05:20:10Z",
   "servers": [
-    {
-      "id": "cloudflare",
-      "name": "Cloudflare",
-      "url": "https://cloudflare-dns.com/dns-query",
-      "bootstrapIps": [
-        "1.1.1.1",
-        "1.0.0.1",
-        "104.16.249.249",
-        "104.16.248.249"
-      ],
-      "region": "global"
-    },
     {
       "id": "cloudflare-security",
       "name": "Cloudflare 1.0.0.1",
@@ -41,8 +29,20 @@
       "bootstrapIps": [
         "45.90.28.0",
         "45.90.30.0",
-        "5.161.43.197",
-        "199.119.65.94"
+        "170.39.227.247",
+        "149.248.36.234"
+      ],
+      "region": "global"
+    },
+    {
+      "id": "cloudflare",
+      "name": "Cloudflare",
+      "url": "https://cloudflare-dns.com/dns-query",
+      "bootstrapIps": [
+        "1.1.1.1",
+        "1.0.0.1",
+        "104.16.248.249",
+        "104.16.249.249"
       ],
       "region": "global"
     },
@@ -57,16 +57,6 @@
       "region": "global"
     },
     {
-      "id": "dnspod",
-      "name": "DNSPod",
-      "url": "https://doh.pub/dns-query",
-      "bootstrapIps": [
-        "1.12.12.12",
-        "120.53.53.53"
-      ],
-      "region": "cn"
-    },
-    {
       "id": "dns-sb",
       "name": "DNS.SB",
       "url": "https://doh.dns.sb/dns-query",
@@ -76,12 +66,22 @@
         "104.128.62.173"
       ],
       "region": "global"
+    },
+    {
+      "id": "dnspod",
+      "name": "DNSPod",
+      "url": "https://doh.pub/dns-query",
+      "bootstrapIps": [
+        "1.12.12.12",
+        "120.53.53.53"
+      ],
+      "region": "cn"
     }
   ],
   "fallbackHosts": {
     "e-hentai.org": [
-      "172.66.140.62",
-      "172.66.132.196"
+      "172.66.132.196",
+      "172.66.140.62"
     ],
     "exhentai.org": [
       "104.21.56.202",
@@ -89,9 +89,9 @@
     ],
     "api.e-hentai.org": [
       "212.7.202.51",
-      "212.7.200.104",
-      "37.48.92.161",
-      "95.211.79.44"
+      "95.211.79.44",
+      "89.149.222.80",
+      "37.48.92.161"
     ],
     "ehgt.org": [
       "62.112.8.152",
@@ -103,15 +103,15 @@
       "172.66.132.196"
     ],
     "s.exhentai.org": [
-      "178.175.129.254",
+      "178.175.132.22",
       "178.175.128.254",
-      "178.175.132.22"
+      "178.175.129.254"
     ],
     "ehtracker.org": [
-      "212.7.202.58",
+      "5.79.104.115",
+      "37.48.92.183",
       "37.48.81.218",
-      "212.7.200.122",
-      "95.211.79.57"
+      "89.149.222.91"
     ]
   }
 }
