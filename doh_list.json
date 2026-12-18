@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-17T05:20:10Z",
+  "updatedAt": "2026-12-18T04:46:17Z",
   "servers": [
     {
       "id": "cloudflare-security",
@@ -9,6 +9,18 @@
       "bootstrapIps": [
         "1.0.0.1",
         "1.1.1.1"
+      ],
+      "region": "global"
+    },
+    {
+      "id": "cloudflare",
+      "name": "Cloudflare",
+      "url": "https://cloudflare-dns.com/dns-query",
+      "bootstrapIps": [
+        "1.1.1.1",
+        "1.0.0.1",
+        "104.16.248.249",
+        "104.16.249.249"
       ],
       "region": "global"
     },
@@ -35,35 +47,12 @@
       "region": "global"
     },
     {
-      "id": "cloudflare",
-      "name": "Cloudflare",
-      "url": "https://cloudflare-dns.com/dns-query",
-      "bootstrapIps": [
-        "1.1.1.1",
-        "1.0.0.1",
-        "104.16.248.249",
-        "104.16.249.249"
-      ],
-      "region": "global"
-    },
-    {
       "id": "adguard",
       "name": "AdGuard",
       "url": "https://dns.adguard-dns.com/dns-query",
       "bootstrapIps": [
         "94.140.14.14",
         "94.140.15.15"
-      ],
-      "region": "global"
-    },
-    {
-      "id": "dns-sb",
-      "name": "DNS.SB",
-      "url": "https://doh.dns.sb/dns-query",
-      "bootstrapIps": [
-        "45.11.45.11",
-        "185.222.222.222",
-        "104.128.62.173"
       ],
       "region": "global"
     },
@@ -76,6 +65,17 @@
         "120.53.53.53"
       ],
       "region": "cn"
+    },
+    {
+      "id": "dns-sb",
+      "name": "DNS.SB",
+      "url": "https://doh.dns.sb/dns-query",
+      "bootstrapIps": [
+        "45.11.45.11",
+        "185.222.222.222",
+        "104.128.62.173"
+      ],
+      "region": "global"
     }
   ],
   "fallbackHosts": {
@@ -89,8 +89,8 @@
     ],
     "api.e-hentai.org": [
       "212.7.202.51",
-      "95.211.79.44",
-      "89.149.222.80",
+      "37.48.81.204",
+      "5.79.104.110",
       "37.48.92.161"
     ],
     "ehgt.org": [
@@ -104,14 +104,14 @@
     ],
     "s.exhentai.org": [
       "178.175.132.22",
-      "178.175.128.254",
-      "178.175.129.254"
+      "178.175.129.254",
+      "178.175.128.254"
     ],
     "ehtracker.org": [
+      "212.7.202.58",
+      "212.7.200.122",
       "5.79.104.115",
-      "37.48.92.183",
-      "37.48.81.218",
-      "89.149.222.91"
+      "37.48.81.218"
     ]
   }
 }
