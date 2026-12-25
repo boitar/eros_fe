@@ -36,9 +36,7 @@ class FakeImageTranslateHost implements ImageTranslateHost {
   }
 
   @override
-  bool shouldShowButton({String? galleryLanguage}) =>
-      settings.value.showButton ||
-      (galleryLanguage != null && galleryLanguage != settings.value.targetLang);
+  bool shouldShowButton({String? galleryLanguage}) => settings.value.showButton;
 
   List<SourceMenuEntry> get _sources {
     final byId = {

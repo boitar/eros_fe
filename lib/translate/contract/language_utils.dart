@@ -10,7 +10,13 @@ String? normalizeTranslateLanguageTag(String? raw) {
   if (trimmed == null || trimmed.isEmpty) {
     return null;
   }
-  final lower = trimmed.toLowerCase();
+  var lower = trimmed.toLowerCase().replaceAll('_', '-');
+  if (lower.startsWith('language:')) {
+    lower = lower.substring('language:'.length).trim();
+    if (lower.isEmpty) {
+      return null;
+    }
+  }
 
   // Sentinel / non-language metadata tags that must never be passed as BCP-47.
   switch (lower) {
@@ -90,6 +96,9 @@ String? normalizeTranslateLanguageTag(String? raw) {
       trimmed.contains('韩语') ||
       trimmed.contains('韓語') ||
       trimmed.contains('韩文') ||
+      trimmed.contains('韓文') ||
+      trimmed.contains('朝鲜语') ||
+      trimmed.contains('朝鮮語') ||
       trimmed.contains('한국')) {
     return 'ko';
   }
@@ -143,6 +152,29 @@ String? normalizeTranslateLanguageTag(String? raw) {
     return lower;
   }
   return null;
+}
+
+/// Returns `true` when [galleryLanguage] already matches [targetLang]
+/// (for example, a Korean gallery when `targetLang == 'ko'`, or any Chinese
+/// gallery when `targetLang` is `'zh-Hans'` / `'zh-Hant'`).
+bool matchesTranslateTargetLanguage(
+  String? galleryLanguage,
+  String targetLang,
+) {
+  final normalizedGallery = normalizeTranslateLanguageTag(galleryLanguage);
+  final normalizedTarget = normalizeTranslateLanguageTag(targetLang);
+  if (normalizedGallery == null || normalizedTarget == null) {
+    final g = (galleryLanguage ?? '').trim().toLowerCase().replaceAll('_', '-');
+    final t = targetLang.trim().toLowerCase().replaceAll('_', '-');
+    if (g.isEmpty || t.isEmpty) {
+      return false;
+    }
+    return g == t;
+  }
+  if (normalizedTarget.startsWith('zh') && normalizedGallery.startsWith('zh')) {
+    return true;
+  }
+  return normalizedGallery.toLowerCase() == normalizedTarget.toLowerCase();
 }
 
 /// Infers source language from OCR texts based on dominant script when gallery

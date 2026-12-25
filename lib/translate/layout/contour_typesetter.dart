@@ -120,13 +120,94 @@ class ContourTypesetter {
   static final RegExp _cjkDetectPattern = RegExp(
     r'[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]',
   );
+  static final RegExp _hangulDetectPattern = RegExp(
+    r'[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]',
+  );
   static final RegExp _asciiDigitPattern = RegExp(r'^[0-9]$');
+  static final RegExp _asciiAlnumPattern = RegExp(r'^[0-9A-Za-z]$');
+  static const Set<String> _wideAsciiChars = {'W', 'M', 'w', 'm', '@', '%'};
+  static const Set<String> _mediumWideAsciiChars = {
+    'A',
+    'B',
+    'C',
+    'D',
+    'E',
+    'G',
+    'H',
+    'K',
+    'N',
+    'O',
+    'P',
+    'Q',
+    'R',
+    'S',
+    'U',
+    'V',
+    'X',
+    'Y',
+    'Z',
+    '&',
+    '#',
+  };
+  static const Set<String> _narrowAsciiLetters = {'i', 'l', 'I', 'j'};
+  static const Set<String> _narrowHorizontalChars = {
+    '.',
+    ',',
+    '!',
+    '?',
+    ';',
+    ':',
+    "'",
+    '"',
+    '(',
+    ')',
+    '[',
+    ']',
+    '-',
+    '/',
+  };
+
+  /// Conservative horizontal glyph advance factor relative to `1.0 em`,
+  /// distinguishing wide (`W`/`M`), medium-wide uppercase, standard, and
+  /// narrow Latin/punctuation glyphs so mixed Korean + Latin runs never
+  /// overlap.
+  static double horizontalWidthFactorFor(String ch) {
+    if (ch == ' ') {
+      return 0.45;
+    }
+    if (_wideAsciiChars.contains(ch)) {
+      return 0.96;
+    }
+    if (_mediumWideAsciiChars.contains(ch)) {
+      return 0.78;
+    }
+    if (_narrowAsciiLetters.contains(ch)) {
+      return 0.50;
+    }
+    if (_narrowHorizontalChars.contains(ch)) {
+      return 0.55;
+    }
+    if (_asciiAlnumPattern.hasMatch(ch)) {
+      return 0.66;
+    }
+    return 1.0;
+  }
+
+  /// Returns `true` when [text] contains Hangul (Korean), which modern manga
+  /// typesets horizontally with space-delimited word wrapping unless the user
+  /// explicitly forces [HorizontalTextPolicy.alwaysVertical].
+  static bool prefersHorizontalLayout(String text) =>
+      _hangulDetectPattern.hasMatch(text);
 
   TextOrientation resolveOrientation(
     TextOrientation source,
-    HorizontalTextPolicy policy,
-  ) => switch (policy) {
-    HorizontalTextPolicy.followSource => source,
+    HorizontalTextPolicy policy, {
+    String? translatedText,
+  }) => switch (policy) {
+    HorizontalTextPolicy.followSource =>
+      translatedText != null && prefersHorizontalLayout(translatedText)
+          ? TextOrientation.horizontal
+          : source,
     HorizontalTextPolicy.alwaysHorizontal => TextOrientation.horizontal,
     HorizontalTextPolicy.alwaysVertical => TextOrientation.vertical,
   };
@@ -134,7 +215,7 @@ class ContourTypesetter {
   /// Normalizes manga punctuation before typesetting:
   /// - 4+ consecutive `.` / `・` -> `……`
   /// - 2-3 consecutive `.` / `・` -> `…`
-  /// - Halfwidth `, ; : ! ? ( )` in CJK context -> fullwidth equivalents
+  /// - Halfwidth `, ; : ! ? ( )` in CJK (non-Hangul) context -> fullwidth
   static String normalizeMangaText(String text) {
     var s = text
         .replaceAll('\r\n', '\n')
@@ -151,13 +232,14 @@ class ContourTypesetter {
     }
     s = lines.join('\n');
 
-    // Normalize repeated dots / nakaguro into proper manga ellipses.
-    s = s.replaceAll(RegExp(r'(?:[.・]\s*){4,}'), '……');
-    s = s.replaceAll(RegExp(r'(?:[.・]\s*){2,3}'), '…');
-    // Collapse stray spaces around ellipses.
-    s = s.replaceAll(RegExp(r' *… *'), '…');
+    // Normalize repeated dots / nakaguro into proper manga ellipses without
+    // consuming trailing word-separating spaces after the final dot.
+    s = s.replaceAll(RegExp(r'[.・](?:\s*[.・]){3,}'), '……');
+    s = s.replaceAll(RegExp(r'[.・](?:\s*[.・]){1,2}'), '…');
 
-    if (_cjkDetectPattern.hasMatch(s)) {
+    if (_cjkDetectPattern.hasMatch(s) && !_hangulDetectPattern.hasMatch(s)) {
+      // Collapse stray spaces around ellipses in CJK (Chinese/Japanese).
+      s = s.replaceAll(RegExp(r' *… *'), '…');
       // Convert halfwidth punctuation to fullwidth (avoid breaking decimal
       // numbers like `3.5` or thousands separators like `1,000`).
       s = s.replaceAllMapped(RegExp(r'(?<![0-9]),|,(?![0-9])'), (_) => '，');
@@ -168,6 +250,10 @@ class ContourTypesetter {
           .replaceAll('?', '？')
           .replaceAll('(', '（')
           .replaceAll(')', '）');
+    } else {
+      // Preserve word-separating spaces after ellipses in spaced scripts such
+      // as Korean (`잠깐… 뭐야?`), while removing stray spaces before ellipses.
+      s = s.replaceAll(RegExp(r' +…'), '…');
     }
     return s.trim();
   }
@@ -230,10 +316,29 @@ class ContourTypesetter {
     }
 
     final totalCells = segments.fold<int>(0, (acc, s) => acc + s.length);
+    final expectedVisibleCells = orientation == TextOrientation.horizontal
+        ? segments.fold<int>(
+            0,
+            (acc, s) => acc + s.where((c) => !c.isSpace).length,
+          )
+        : totalCells;
+    if (expectedVisibleCells == 0) {
+      return (glyphs: const [], usedFontSize: 0, overflowFallback: false);
+    }
+    final weightedCells = orientation == TextOrientation.horizontal
+        ? segments
+              .fold<double>(
+                0.0,
+                (acc, s) =>
+                    acc + s.fold<double>(0.0, (sum, c) => sum + c.widthFactor),
+              )
+              .ceil()
+              .clamp(1, totalCells)
+        : totalCells;
     final baseFontSize =
         baseFontSizeOverride ??
         _resolveBaseFontSize(
-          cellCount: totalCells,
+          cellCount: weightedCells,
           safeBox: safeBox,
           field: field,
           aspect: aspect,
@@ -261,15 +366,16 @@ class ContourTypesetter {
             )
           : _layoutHorizontalContour(
               segments: segments,
-              totalCells: totalCells,
+              expectedVisibleCells: expectedVisibleCells,
               safeBox: safeBox,
               field: field,
               fontSize: fontSize,
               aspect: aspect,
               fontWeight: fontWeight,
+              allowMidWordBreak: fontSize <= minNormalFontSize + 1e-6,
             );
       if (attempt.fitsAll &&
-          attempt.glyphs.length == totalCells &&
+          attempt.glyphs.length == expectedVisibleCells &&
           _allGlyphsInBounds(
             attempt.glyphs,
             safeBox: safeBox,
@@ -533,6 +639,7 @@ class ContourTypesetter {
     final out = <_LayoutCell>[];
     for (final rune in line.runes) {
       final ch = String.fromCharCode(rune);
+      final isSpace = ch == ' ';
       out.add(
         _LayoutCell(
           display: ch,
@@ -540,6 +647,8 @@ class ContourTypesetter {
           isTcy: false,
           rotate90: false,
           isNoStart: lineStartForbidden.contains(ch),
+          isSpace: isSpace,
+          widthFactor: horizontalWidthFactorFor(ch),
         ),
       );
     }
@@ -900,7 +1009,13 @@ class ContourTypesetter {
     required double aspect,
     required int fontWeight,
   }) {
-    final flat = <_LayoutCell>[for (final s in segments) ...s];
+    final flat = orientation == TextOrientation.horizontal
+        ? <_LayoutCell>[
+            for (final s in segments)
+              for (final c in s)
+                if (!c.isSpace) c,
+          ]
+        : <_LayoutCell>[for (final s in segments) ...s];
     if (flat.isEmpty) {
       return (glyphs: const [], usedFontSize: startFontSize);
     }
@@ -915,6 +1030,7 @@ class ContourTypesetter {
 
     for (var iter = 0; iter < 40; iter++) {
       final placed = _trySimpleGrid(
+        segments: segments,
         flat: flat,
         orientation: orientation,
         safeBox: safeBox,
@@ -977,6 +1093,7 @@ class ContourTypesetter {
   }
 
   List<GlyphPlacement>? _trySimpleGrid({
+    required List<List<_LayoutCell>> segments,
     required List<_LayoutCell> flat,
     required TextOrientation orientation,
     required Rect safeBox,
@@ -1038,6 +1155,38 @@ class ContourTypesetter {
         1,
         ((safeBox.height - glyphH) / math.max(1e-6, rowStepY)).floor() + 1,
       );
+      final hasSpaces = segments.any((s) => s.any((c) => c.isSpace));
+      if (hasSpaces) {
+        final rowWidths = List<double>.filled(maxRows, safeBox.width);
+        final lines = _wrapHorizontalSpacedSegments(
+          segments: segments,
+          rowWidths: rowWidths,
+          glyphW: glyphW,
+          charStepX: charStepX,
+          allowMidWordBreak: true,
+        );
+        if (lines == null || lines.isEmpty) {
+          return null;
+        }
+        final glyphs = <GlyphPlacement>[];
+        final totalH = (lines.length - 1) * rowStepY;
+        for (var r = 0; r < lines.length; r++) {
+          final cy = safeBox.center.dy - totalH * 0.5 + r * rowStepY;
+          _emitHorizontalLineGlyphs(
+            out: glyphs,
+            line: lines[r],
+            left: safeBox.left,
+            right: safeBox.right,
+            cy: cy,
+            glyphW: glyphW,
+            charStepX: charStepX,
+            fontSize: fontSize,
+            fontWeight: fontWeight,
+          );
+        }
+        return glyphs.length == flat.length ? glyphs : null;
+      }
+
       final cap = math.max(
         1,
         ((safeBox.width - glyphW) / math.max(1e-6, charStepX)).floor() + 1,
@@ -1059,34 +1208,216 @@ class ContourTypesetter {
       for (var r = 0; r < rows.length; r++) {
         final row = rows[r];
         final cy = safeBox.center.dy - totalH * 0.5 + r * rowStepY;
-        final rowW = row.length * charStepX;
-        final left = safeBox.center.dx - rowW * 0.5;
-        for (var c = 0; c < row.length; c++) {
-          final cell = row[c];
-          glyphs.add(
-            GlyphPlacement(
-              cell.display,
-              Offset(left + (c + 0.5) * charStepX, cy),
-              fontSize,
-              rotate90: cell.rotate90,
-              isTcy: cell.isTcy,
-              fontWeight: fontWeight,
-            ),
-          );
-        }
+        _emitHorizontalLineGlyphs(
+          out: glyphs,
+          line: row,
+          left: safeBox.left,
+          right: safeBox.right,
+          cy: cy,
+          glyphW: glyphW,
+          charStepX: charStepX,
+          fontSize: fontSize,
+          fontWeight: fontWeight,
+        );
       }
       return glyphs;
     }
   }
 
+  static const _LayoutCell _horizontalSpaceCell = _LayoutCell(
+    display: ' ',
+    raw: ' ',
+    isTcy: false,
+    rotate90: false,
+    isSpace: true,
+    widthFactor: 0.45,
+  );
+
+  /// Computes the bounding width of a horizontal [line] from the left edge of
+  /// its first glyph (`c_0 - glyphW / 2`) to the right edge of its last glyph
+  /// (`c_{n-1} + glyphW / 2`).
+  static double _horizontalLineWidth(
+    List<_LayoutCell> line,
+    double glyphW,
+    double charStepX,
+  ) {
+    if (line.isEmpty) {
+      return 0.0;
+    }
+    if (line.length == 1) {
+      return glyphW;
+    }
+    var totalAdv = 0.0;
+    for (final c in line) {
+      totalAdv += c.widthFactor * charStepX;
+    }
+    final centerSpan =
+        totalAdv -
+        0.5 * (line.first.widthFactor + line.last.widthFactor) * charStepX;
+    return centerSpan + glyphW;
+  }
+
+  static void _emitHorizontalLineGlyphs({
+    required List<GlyphPlacement> out,
+    required List<_LayoutCell> line,
+    required double left,
+    required double right,
+    required double cy,
+    required double glyphW,
+    required double charStepX,
+    required double fontSize,
+    required int fontWeight,
+  }) {
+    if (line.isEmpty) {
+      return;
+    }
+    final lineW = _horizontalLineWidth(line, glyphW, charStepX);
+    final firstCenterX =
+        left + math.max(0.0, (right - left - lineW) * 0.5) + glyphW * 0.5;
+    final firstHalfAdv = line.first.widthFactor * charStepX * 0.5;
+    var cursor = 0.0;
+    for (final cell in line) {
+      final cellAdv = cell.widthFactor * charStepX;
+      final cx = firstCenterX + (cursor + cellAdv * 0.5 - firstHalfAdv);
+      cursor += cellAdv;
+      if (cell.isSpace) {
+        continue;
+      }
+      out.add(
+        GlyphPlacement(
+          cell.display,
+          Offset(cx, cy),
+          fontSize,
+          fontWeight: fontWeight,
+        ),
+      );
+    }
+  }
+
+  /// Word-aware horizontal wrapper for space-delimited scripts (Korean Hangul,
+  /// English, etc.). Keeps space-separated words intact when they fit within
+  /// [rowWidths], drops wrap-boundary spaces cleanly, and preserves hanging
+  /// kinsoku punctuation if a single long word must break mid-word.
+  static List<List<_LayoutCell>>? _wrapHorizontalSpacedSegments({
+    required List<List<_LayoutCell>> segments,
+    required List<double> rowWidths,
+    required double glyphW,
+    required double charStepX,
+    required bool allowMidWordBreak,
+  }) {
+    final lines = <List<_LayoutCell>>[];
+    var row = 0;
+
+    for (final seg in segments) {
+      // Split segment into contiguous non-space words.
+      final words = <List<_LayoutCell>>[];
+      var currentWord = <_LayoutCell>[];
+      for (final cell in seg) {
+        if (cell.isSpace) {
+          if (currentWord.isNotEmpty) {
+            words.add(currentWord);
+            currentWord = <_LayoutCell>[];
+          }
+        } else {
+          currentWord.add(cell);
+        }
+      }
+      if (currentWord.isNotEmpty) {
+        words.add(currentWord);
+      }
+      if (words.isEmpty) {
+        continue;
+      }
+
+      var currentLine = <_LayoutCell>[];
+      var wIdx = 0;
+      while (wIdx < words.length) {
+        if (row >= rowWidths.length) {
+          return null;
+        }
+        final maxW = rowWidths[row];
+        final word = words[wIdx];
+        final candidate = currentLine.isEmpty
+            ? word
+            : <_LayoutCell>[...currentLine, _horizontalSpaceCell, ...word];
+        if (_horizontalLineWidth(candidate, glyphW, charStepX) <= maxW + 1e-6) {
+          currentLine = candidate;
+          wIdx++;
+          continue;
+        }
+
+        if (currentLine.isNotEmpty) {
+          lines.add(currentLine);
+          currentLine = <_LayoutCell>[];
+          row++;
+          continue;
+        }
+
+        // Current line is empty yet this single word does not fit on row.
+        if (!allowMidWordBreak) {
+          return null;
+        }
+
+        var pos = 0;
+        while (pos < word.length) {
+          if (row >= rowWidths.length) {
+            return null;
+          }
+          final availW = rowWidths[row];
+          var end = pos + 1;
+          while (end < word.length) {
+            final slice = word.sublist(pos, end + 1);
+            if (_horizontalLineWidth(slice, glyphW, charStepX) <=
+                availW + 1e-6) {
+              end++;
+            } else {
+              break;
+            }
+          }
+          // Avoid starting the next line with forbidden punctuation when we
+          // can safely pull one character down or hang punctuation.
+          if (end < word.length && word[end].isNoStart) {
+            final withHanging = word.sublist(pos, end + 1);
+            if (_horizontalLineWidth(withHanging, glyphW, charStepX) <=
+                availW + 1e-6) {
+              end++;
+            } else if (end - pos > 1) {
+              end--;
+            }
+          }
+          final piece = word.sublist(pos, end);
+          if (_horizontalLineWidth(piece, glyphW, charStepX) > availW + 1e-6) {
+            return null;
+          }
+          pos = end;
+          if (pos < word.length) {
+            lines.add(piece);
+            row++;
+          } else {
+            currentLine = piece;
+          }
+        }
+        wIdx++;
+      }
+
+      if (currentLine.isNotEmpty) {
+        lines.add(currentLine);
+        row++;
+      }
+    }
+
+    return lines;
+  }
+
   ({List<GlyphPlacement> glyphs, bool fitsAll}) _layoutHorizontalContour({
     required List<List<_LayoutCell>> segments,
-    required int totalCells,
+    required int expectedVisibleCells,
     required Rect safeBox,
     required BubbleContourField field,
     required double fontSize,
     required double aspect,
     required int fontWeight,
+    required bool allowMidWordBreak,
   }) {
     final glyphW = fontSize / aspect;
     final glyphH = fontSize;
@@ -1097,6 +1428,7 @@ class ContourTypesetter {
       return (glyphs: const [], fitsAll: false);
     }
 
+    final hasSpaces = segments.any((s) => s.any((c) => c.isSpace));
     final maxRows = math.max(
       1,
       ((safeBox.height - glyphH) / rowStepY).floor() + 1,
@@ -1143,24 +1475,97 @@ class ContourTypesetter {
         continue;
       }
 
-      final caps = <int>[
-        for (final s in spans)
-          math.max(0, ((s.$2 - s.$1 - glyphW + charStepX) / charStepX).floor()),
-      ];
-      var lines = _layoutColsWithHangingKinsoku(segments, caps);
-      if (lines == null) {
-        continue;
-      }
-
-      // Balance horizontal line lengths without adding rows.
-      final maxLen0 = lines.fold<int>(0, (acc, l) => math.max(acc, l.length));
-      for (var lim = maxLen0 - 1; lim >= 1; lim--) {
-        final capped = <int>[for (final c in caps) math.min(c, lim)];
-        final balanced = _layoutColsWithHangingKinsoku(segments, capped);
-        if (balanced == null || balanced.length > lines!.length) {
-          break;
+      List<List<_LayoutCell>>? lines;
+      if (hasSpaces) {
+        final rowWidths = <double>[for (final s in spans) s.$2 - s.$1];
+        lines = _wrapHorizontalSpacedSegments(
+          segments: segments,
+          rowWidths: rowWidths,
+          glyphW: glyphW,
+          charStepX: charStepX,
+          allowMidWordBreak: allowMidWordBreak,
+        );
+        if (lines == null) {
+          continue;
         }
-        lines = balanced;
+        // Balance spaced horizontal lines without adding rows.
+        if (lines.length >= 2) {
+          final targetRows = lines.length;
+          double spreadOf(List<List<_LayoutCell>> candidate) {
+            var minW = double.infinity;
+            var maxW = 0.0;
+            for (final l in candidate) {
+              final w = _horizontalLineWidth(l, glyphW, charStepX);
+              if (w < minW) {
+                minW = w;
+              }
+              if (w > maxW) {
+                maxW = w;
+              }
+            }
+            return maxW - minW;
+          }
+
+          var best = lines;
+          var bestSpread = spreadOf(best);
+          final maxW0 = best.fold<double>(
+            0.0,
+            (acc, l) => math.max(acc, _horizontalLineWidth(l, glyphW, charStepX)),
+          );
+          for (final ratio in const <double>[
+            0.94,
+            0.88,
+            0.82,
+            0.76,
+            0.70,
+            0.64,
+            0.58,
+          ]) {
+            final capW = maxW0 * ratio;
+            final cappedWidths = <double>[
+              for (var r = 0; r < targetRows; r++) math.min(rowWidths[r], capW),
+            ];
+            final balanced = _wrapHorizontalSpacedSegments(
+              segments: segments,
+              rowWidths: cappedWidths,
+              glyphW: glyphW,
+              charStepX: charStepX,
+              allowMidWordBreak: allowMidWordBreak,
+            );
+            if (balanced == null || balanced.length > targetRows) {
+              break;
+            }
+            final sp = spreadOf(balanced);
+            if (sp < bestSpread - 1e-6) {
+              best = balanced;
+              bestSpread = sp;
+            }
+          }
+          lines = best;
+        }
+      } else {
+        final caps = <int>[
+          for (final s in spans)
+            math.max(
+              0,
+              ((s.$2 - s.$1 - glyphW + charStepX) / charStepX).floor(),
+            ),
+        ];
+        lines = _layoutColsWithHangingKinsoku(segments, caps);
+        if (lines == null) {
+          continue;
+        }
+
+        // Balance horizontal line lengths without adding rows.
+        final maxLen0 = lines.fold<int>(0, (acc, l) => math.max(acc, l.length));
+        for (var lim = maxLen0 - 1; lim >= 1; lim--) {
+          final capped = <int>[for (final c in caps) math.min(c, lim)];
+          final balanced = _layoutColsWithHangingKinsoku(segments, capped);
+          if (balanced == null || balanced.length > lines!.length) {
+            break;
+          }
+          lines = balanced;
+        }
       }
 
       final usedRows = lines!.length;
@@ -1173,22 +1578,20 @@ class ContourTypesetter {
         final (left, right) = usedRows == rowCount
             ? spans[r]
             : (safeBox.left, safeBox.right);
-        final lineW = (line.length - 1) * charStepX + glyphW;
-        final startX =
-            left + math.max(0.0, (right - left - lineW) * 0.5) + glyphW * 0.5;
-        for (var c = 0; c < line.length; c++) {
-          glyphs.add(
-            GlyphPlacement(
-              line[c].display,
-              Offset(startX + c * charStepX, cy),
-              fontSize,
-              fontWeight: fontWeight,
-            ),
-          );
-        }
+        _emitHorizontalLineGlyphs(
+          out: glyphs,
+          line: line,
+          left: left,
+          right: right,
+          cy: cy,
+          glyphW: glyphW,
+          charStepX: charStepX,
+          fontSize: fontSize,
+          fontWeight: fontWeight,
+        );
       }
 
-      if (glyphs.length == totalCells &&
+      if (glyphs.length == expectedVisibleCells &&
           _allGlyphsInBounds(
             glyphs,
             safeBox: safeBox,
@@ -1269,6 +1672,8 @@ class _LayoutCell {
     required this.isTcy,
     required this.rotate90,
     this.isNoStart = false,
+    this.isSpace = false,
+    this.widthFactor = 1.0,
   });
 
   final String display;
@@ -1276,4 +1681,6 @@ class _LayoutCell {
   final bool isTcy;
   final bool rotate90;
   final bool isNoStart;
+  final bool isSpace;
+  final double widthFactor;
 }

@@ -23,6 +23,7 @@ class ImageTranslatePreviewCard extends StatefulWidget {
     required this.fontLabel,
     this.fontSizePolicy = FontSizePolicy.perBubble,
     this.horizontalPolicy = HorizontalTextPolicy.followSource,
+    this.targetLang = 'zh-Hans',
   });
 
   final ImageTranslateHost? host;
@@ -32,6 +33,7 @@ class ImageTranslatePreviewCard extends StatefulWidget {
   final String fontLabel;
   final FontSizePolicy fontSizePolicy;
   final HorizontalTextPolicy horizontalPolicy;
+  final String targetLang;
 
   @override
   State<ImageTranslatePreviewCard> createState() =>
@@ -57,7 +59,8 @@ class _ImageTranslatePreviewCardState extends State<ImageTranslatePreviewCard> {
         oldWidget.fontFamily != widget.fontFamily ||
         oldWidget.sourceId != widget.sourceId ||
         oldWidget.fontSizePolicy != widget.fontSizePolicy ||
-        oldWidget.horizontalPolicy != widget.horizontalPolicy) {
+        oldWidget.horizontalPolicy != widget.horizontalPolicy ||
+        oldWidget.targetLang != widget.targetLang) {
       unawaited(_refreshPreview());
     }
   }

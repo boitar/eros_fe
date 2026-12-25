@@ -45,6 +45,9 @@ class ReaderTranslateStatusOverlay extends StatelessWidget {
           ]),
           builder: (context, _) {
             final snap = bridge.snapshot;
+            if (!snap.available) {
+              return const SizedBox.shrink();
+            }
             final pageState = _selectStatusPageState(bridge, snap);
 
             final showCapsule =
