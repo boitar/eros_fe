@@ -65,6 +65,12 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
   bool _nativeSearchRowMeasured = false;
   bool _searchRowMeasurePending = false;
   bool _hasText = false;
+  ModalRoute<dynamic>? _observedRoute;
+  TabNavigationStack? _observedTabStack;
+  bool _isSplitPane = false;
+  bool _wasRouteCurrent = true;
+  bool _wasCoveredByDetail = false;
+  Worker? _selectionKeyboardWorker;
 
   GlobalKey centerKey = GlobalKey();
 
@@ -146,17 +152,107 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
     }
     controller.searchTextController.addListener(_onNativeSearchTextChanged);
     _hasText = controller.searchTextController.text.trim().isNotEmpty;
+    _selectionKeyboardWorker = ever<bool>(_selection.selecting, (selecting) {
+      if (selecting) {
+        controller.dismissKeyboard(hidePlatformKeyboard: true);
+      }
+    });
 
     // controller.initStateAddPostFrameCallback(context);
   }
 
+  void _onRouteAnimationStatusChanged(AnimationStatus status) {
+    if (!mounted) {
+      return;
+    }
+    if (status == AnimationStatus.reverse ||
+        status == AnimationStatus.dismissed) {
+      controller.dismissKeyboard(
+        hidePlatformKeyboard: controller.searchFocusNode.hasFocus,
+      );
+    }
+  }
+
+  void _syncDetailCoverage() {
+    if (!mounted) {
+      return;
+    }
+    final coveredByDetail =
+        !_isSplitPane && (_observedTabStack?.detailOnTop ?? false);
+    final becameCoveredByDetail = !_wasCoveredByDetail && coveredByDetail;
+    _wasCoveredByDetail = coveredByDetail;
+    if (becameCoveredByDetail ||
+        (coveredByDetail && controller.searchFocusNode.hasFocus)) {
+      controller.dismissKeyboard(
+        hidePlatformKeyboard: controller.searchFocusNode.hasFocus,
+      );
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _isSplitPane = BrowsePaneScope.isSplit(context);
+    final route = ModalRoute.of(context);
+    if (!identical(route, _observedRoute)) {
+      _observedRoute?.animation?.removeStatusListener(
+        _onRouteAnimationStatusChanged,
+      );
+      _observedRoute = route;
+      _observedRoute?.animation?.addStatusListener(
+        _onRouteAnimationStatusChanged,
+      );
+    }
+    final isCurrent = route?.isCurrent ?? true;
+    final becameNonCurrent = _wasRouteCurrent && !isCurrent;
+    _wasRouteCurrent = isCurrent;
+    if (becameNonCurrent ||
+        (!isCurrent && controller.searchFocusNode.hasFocus)) {
+      controller.dismissKeyboard(
+        hidePlatformKeyboard: controller.searchFocusNode.hasFocus,
+      );
+    }
+    final tabStack = TabNavigationScope.maybeOf(context);
+    if (!identical(tabStack, _observedTabStack)) {
+      _observedTabStack?.detailObserver.revision.removeListener(
+        _syncDetailCoverage,
+      );
+      _observedTabStack = tabStack;
+      _observedTabStack?.detailObserver.revision.addListener(
+        _syncDetailCoverage,
+      );
+    }
+    _syncDetailCoverage();
+  }
+
+  @override
+  void deactivate() {
+    controller.dismissKeyboard();
+    super.deactivate();
+  }
+
   @override
   void dispose() {
+    _observedRoute?.animation?.removeStatusListener(
+      _onRouteAnimationStatusChanged,
+    );
+    _observedRoute = null;
+    _observedTabStack?.detailObserver.revision.removeListener(
+      _syncDetailCoverage,
+    );
+    _observedTabStack = null;
+    _selectionKeyboardWorker?.dispose();
+    _selectionKeyboardWorker = null;
+    controller.dismissKeyboard();
     _selection.onClose();
     _resultsScrollController.dispose();
     controller.searchTextController.removeListener(_onNativeSearchTextChanged);
     super.dispose();
-    Get.delete<SearchPageController>(tag: _tag);
+    if (Get.isRegistered<SearchPageController>(tag: _tag) &&
+        !Get.isPrepared<SearchPageController>(tag: _tag) &&
+        identical(Get.find<SearchPageController>(tag: _tag), controller)) {
+      Get.delete<SearchPageController>(tag: _tag);
+    }
   }
 
   bool _isUnfoldedFavListDetail(BuildContext context) {
@@ -302,14 +398,21 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
                                 id: 'dismissKeyboard',
                                 title: l10n.sp_hide_keyboard,
                                 symbol: 'keyboard.chevron.compact.down',
-                                onPressed: controller.searchFocusNode.unfocus,
+                                onPressed: () => controller.dismissKeyboard(
+                                  hidePlatformKeyboard: true,
+                                ),
                               ),
                             if (!isFavSearch)
                               NativeNavigationAction(
                                 id: 'filter',
                                 title: l10n.sp_filter,
                                 symbol: 'line.3.horizontal.decrease',
-                                onPressed: showFilterSetting,
+                                onPressed: () {
+                                  controller.dismissKeyboard(
+                                    hidePlatformKeyboard: true,
+                                  );
+                                  showFilterSetting();
+                                },
                               ),
                             NativeNavigationAction(
                               id: 'search.more',
@@ -435,6 +538,7 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
                     padding: EdgeInsets.fromLTRB(14, nativeBar ? 4 : 2, 14, 4),
                     child: SearchTextFieldIn(
                       key: _searchFieldKey,
+                      controller: controller,
                       iconOpacity: 1,
                       multiline: true,
                       keyboardVisible: keyboardVisible,
@@ -606,6 +710,7 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
       offstage: !visible,
       child: CustomScrollView(
         controller: _resultsScrollController,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         // cacheExtent: context.height * 2,
         slivers: <Widget>[
           if (topPadding != null)
@@ -768,10 +873,11 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
                                   top: 4,
                                   bottom: 4,
                                 ),
-                                child: SearchTextFieldIn(
-                                  multiline: true,
-                                  iconOpacity: iconOpacity,
-                                ),
+                child: SearchTextFieldIn(
+                  controller: controller,
+                  multiline: true,
+                  iconOpacity: iconOpacity,
+                ),
                                 // child: getSearchTextField(
                                 //   multiline: true,
                                 // ),
@@ -811,12 +917,15 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
             border: _kDefaultNavBarBorder,
           ),
           padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: const Row(
+          child: Row(
             children: <Widget>[
               Expanded(
                 child: Padding(
-                  padding: EdgeInsets.only(left: 4, top: 4, bottom: 4),
-                  child: SearchTextFieldIn(multiline: true),
+                  padding: const EdgeInsets.only(left: 4, top: 4, bottom: 4),
+                  child: SearchTextFieldIn(
+                    controller: controller,
+                    multiline: true,
+                  ),
                 ),
               ),
             ],
@@ -1150,7 +1259,10 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
         id: 'imageSearch',
         title: l10n.sp_image_search,
         symbol: 'photo.on.rectangle',
-        onPressed: () => Get.toNamed<void>(EHRoutes.searchImage),
+        onPressed: () {
+          controller.dismissKeyboard(hidePlatformKeyboard: true);
+          Get.toNamed<void>(EHRoutes.searchImage);
+        },
       ),
       NativeNavigationAction(
         id: 'quickSearchList',
@@ -1242,7 +1354,8 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
                   actionButton(
                     CupertinoIcons.keyboard_chevron_compact_down,
                     l10n.sp_hide_keyboard,
-                    controller.searchFocusNode.unfocus,
+                    () =>
+                        controller.dismissKeyboard(hidePlatformKeyboard: true),
                     key: const ValueKey('search.hideKeyboard'),
                   ),
                   hairline(),
@@ -1251,7 +1364,10 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
                   actionButton(
                     CupertinoIcons.line_horizontal_3_decrease,
                     l10n.sp_filter,
-                    showFilterSetting,
+                    () {
+                      controller.dismissKeyboard(hidePlatformKeyboard: true);
+                      showFilterSetting();
+                    },
                     key: const ValueKey('search.filterAction'),
                   ),
                   hairline(),
@@ -1259,7 +1375,10 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
                 actionButton(
                   CupertinoIcons.ellipsis,
                   l10n.more_actions,
-                  () => presentSearchMoreSheet(context, _moreActions(context)),
+                  () {
+                    controller.dismissKeyboard(hidePlatformKeyboard: true);
+                    presentSearchMoreSheet(context, _moreActions(context));
+                  },
                   key: const ValueKey('search.moreAction'),
                 ),
               ],
@@ -1274,23 +1393,35 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
 class SearchTextFieldIn extends StatelessWidget {
   const SearchTextFieldIn({
     super.key,
+    this.controller,
     this.multiline = false,
     this.iconOpacity = 0.0,
     this.keyboardVisible,
   });
 
+  final SearchPageController? controller;
   final bool multiline;
   final double iconOpacity;
   final bool? keyboardVisible;
 
   @override
   Widget build(BuildContext context) {
-    final tag = searchPageCtrlTagOf(context);
-    SearchPageController controller;
-    if (Get.isRegistered<SearchPageController>(tag: tag)) {
-      controller = Get.find(tag: tag);
+    final SearchPageController effectiveController;
+    if (controller != null) {
+      effectiveController = controller!;
     } else {
-      controller = Get.put(SearchPageController(), tag: tag);
+      final tag = searchPageCtrlTagOf(context);
+      if (Get.isRegistered<SearchPageController>(tag: tag)) {
+        effectiveController = Get.find(tag: tag);
+      } else {
+        effectiveController = Get.put(
+          SearchPageController(
+            controllerTag: tag,
+            repository: SearchRepository(),
+          ),
+          tag: tag,
+        );
+      }
     }
     final l10n = L10n.of(context);
 
@@ -1328,10 +1459,10 @@ class SearchTextFieldIn extends StatelessWidget {
               child: EhSvgIcon(CupertinoIcons.search, size: 18, color: iconColor),
             ),
           ),
-          suffix: GetBuilder<SearchPageController>(
-            id: GetIds.SEARCH_CLEAR_BTN,
-            tag: tag,
-            builder: (SearchPageController controller) {
+          suffix: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: effectiveController.searchTextController,
+            builder: (context, textValue, _) {
+              final hasText = textValue.text.isNotEmpty;
               Widget circle({
                 required IconData icon,
                 required String label,
@@ -1369,42 +1500,54 @@ class SearchTextFieldIn extends StatelessWidget {
                   ),
                 ),
               );
-              return Padding(
-                padding: const EdgeInsetsDirectional.only(end: 4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (GetPlatform.isDesktop)
-                      _DesktopRefreshButton(
-                        color: iconColor,
-                        label: l10n.sp_refresh,
-                        onPressed: controller.reloadData,
-                      ),
-                    if (controller.textIsGalleryUrl)
-                      circle(
-                        icon: CupertinoIcons.arrow_right,
-                        label: l10n.sp_open_link,
-                        prominent: true,
-                        onPressed: controller.jumpToGallery,
-                      ),
-                    if (controller.textIsNotEmpty)
-                      circle(
-                        icon: CupertinoIcons.xmark_circle_fill,
-                        label: l10n.sp_clear_text,
-                        onPressed: controller.clearText,
-                      ),
-                  ],
-                ),
-              );
+              return Obx(() {
+                final urlDetected = effectiveController.textIsGalleryUrl;
+                final isGalleryUrl = hasText && urlDetected;
+                return Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (GetPlatform.isDesktop)
+                        _DesktopRefreshButton(
+                          color: iconColor,
+                          label: l10n.sp_refresh,
+                          onPressed: effectiveController.reloadData,
+                        ),
+                      if (isGalleryUrl)
+                        circle(
+                          icon: CupertinoIcons.arrow_right,
+                          label: l10n.sp_open_link,
+                          prominent: true,
+                          onPressed: effectiveController.jumpToGallery,
+                        ),
+                      if (hasText)
+                        circle(
+                          icon: CupertinoIcons.xmark_circle_fill,
+                          label: l10n.sp_clear_text,
+                          onPressed: effectiveController.clearText,
+                        ),
+                    ],
+                  ),
+                );
+              });
             },
           ),
           padding: const EdgeInsetsDirectional.fromSTEB(6, 11, 6, 11),
-          controller: controller.searchTextController,
-          autofocus: controller.autofocus,
-          onEditingComplete: controller.onEditingComplete,
-          focusNode: controller.searchFocusNode,
-          onTapOutside: (_) => controller.searchFocusNode.unfocus(),
+          controller: effectiveController.searchTextController,
+          autofocus: effectiveController.autofocus,
+          onEditingComplete: effectiveController.onEditingComplete,
+          focusNode: effectiveController.searchFocusNode,
+          onTapOutside: (_) {
+            if (effectiveController.searchFocusNode.hasFocus) {
+              effectiveController.dismissKeyboard(hidePlatformKeyboard: true);
+            }
+          },
           maxLines: expanded ? null : 1,
+          // Keep keyboardType stable across expanded/collapsed maxLines toggles
+          // so iOS EditableText never fires mid-session TextInput.updateConfig
+          // to switch between text and multiline.
+          keyboardType: TextInputType.text,
           textInputAction: TextInputAction.search,
         );
       }

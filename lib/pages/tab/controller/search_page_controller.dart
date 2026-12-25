@@ -20,6 +20,7 @@ import 'package:eros_fe/utils/logger.dart';
 import 'package:eros_fe/utils/tag_search.dart';
 import 'package:eros_fe/utils/vibrate.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
@@ -145,8 +146,30 @@ class SearchPageController extends DefaultTabViewController {
       text: query,
       selection: TextSelection.collapsed(offset: query.length),
     );
-    searchFocusNode.unfocus();
+    dismissKeyboard(hidePlatformKeyboard: true);
     await onEditingComplete();
+  }
+
+  /// Releases focus from the search field and clears active IME composing.
+  /// When [hidePlatformKeyboard] is true, also clears any stray primary focus
+  /// and asks the platform text input channel to hide the soft keyboard.
+  void dismissKeyboard({bool hidePlatformKeyboard = false}) {
+    if (isClosed) {
+      return;
+    }
+    if (searchTextController.value.composing.isValid) {
+      searchTextController.clearComposing();
+    }
+    if (searchFocusNode.hasFocus) {
+      searchFocusNode.unfocus();
+    }
+    if (hidePlatformKeyboard) {
+      final primaryFocus = FocusManager.instance.primaryFocus;
+      if (primaryFocus != null && primaryFocus != searchFocusNode) {
+        primaryFocus.unfocus();
+      }
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    }
   }
 
   bool get translateSearchHistory => ehSettingService.translateSearchHistory;
@@ -228,6 +251,7 @@ class SearchPageController extends DefaultTabViewController {
     }
     favSearchScope.value = scope;
     if (listType == ListType.gallery && searchText.trim().isNotEmpty) {
+      dismissKeyboard(hidePlatformKeyboard: true);
       _startSearch();
     }
   }
@@ -238,6 +262,7 @@ class SearchPageController extends DefaultTabViewController {
     }
     favSearchCat.value = favcat;
     if (listType == ListType.gallery && searchText.trim().isNotEmpty) {
+      dismissKeyboard(hidePlatformKeyboard: true);
       _startSearch();
     }
   }
@@ -245,6 +270,7 @@ class SearchPageController extends DefaultTabViewController {
   void searchInAllFields() {
     favSearchScope.value = FavSearchScope.all;
     if (searchText.trim().isNotEmpty) {
+      dismissKeyboard(hidePlatformKeyboard: true);
       listType = ListType.gallery;
       _startSearch();
     }
@@ -253,6 +279,7 @@ class SearchPageController extends DefaultTabViewController {
   void searchInAllFolders() {
     favSearchCat.value = 'a';
     if (searchText.trim().isNotEmpty) {
+      dismissKeyboard(hidePlatformKeyboard: true);
       listType = ListType.gallery;
       _startSearch();
     }
@@ -264,11 +291,13 @@ class SearchPageController extends DefaultTabViewController {
       return;
     }
     _autoComplete = false;
+    lastSearchText = trimmed;
+    searchText = trimmed;
     searchTextController.value = TextEditingValue(
       text: trimmed,
       selection: TextSelection.collapsed(offset: trimmed.length),
     );
-    searchFocusNode.unfocus();
+    dismissKeyboard(hidePlatformKeyboard: true);
     await onEditingComplete();
   }
 
@@ -352,17 +381,20 @@ class SearchPageController extends DefaultTabViewController {
 
   /// 点击键盘完成
   Future<void> onEditingComplete({bool clear = true}) async {
+    dismissKeyboard(hidePlatformKeyboard: true);
     isBackgroundRefresh = false;
     if (!(cancelToken?.isCancelled ?? false)) {
       cancelToken?.cancel();
     }
+    final trimmed = searchTextController.text.trim();
+    lastSearchText = trimmed;
+    searchText = trimmed;
     change(state, status: RxStatus.success());
     listType = ListType.gallery;
     await _startSearch(clear: clear);
   }
 
-  /// 延迟搜索
-  Future<void> _delayedSearch() async {
+  void _syncClearBtnState() {
     final trimmed = searchTextController.text.trim();
     if (searchText != trimmed) {
       searchText = trimmed;
@@ -380,6 +412,11 @@ class SearchPageController extends DefaultTabViewController {
     if (clearBtnChanged) {
       update([GetIds.SEARCH_CLEAR_BTN]);
     }
+  }
+
+  /// 延迟搜索
+  Future<void> _delayedSearch() async {
+    _syncClearBtnState();
     logger.t(' _delayedSearch');
     const Duration _duration = Duration(milliseconds: 500);
     _lastInputCompleteAt = DateTime.now();
@@ -527,16 +564,17 @@ class SearchPageController extends DefaultTabViewController {
   Future<void> firstLoad() async {
     if (initSearchText != null && initSearchText!.trim().isNotEmpty) {
       searchTextController.text = initSearchText!.trim();
-      autofocus = false;
-    } else {
-      autofocus = true;
     }
+    autofocus = false;
     change(<GalleryProvider>[], status: RxStatus.empty());
     canLoadMore = true;
   }
 
   @override
   void onClose() {
+    if (searchFocusNode.hasFocus) {
+      searchFocusNode.unfocus();
+    }
     searchTextController.removeListener(_delayedSearch);
     searchTextController.dispose();
     searchFocusNode.dispose();
@@ -553,6 +591,7 @@ class SearchPageController extends DefaultTabViewController {
 
   /// 打开快速搜索列表
   Future<void> quickSearchList() async {
+    dismissKeyboard(hidePlatformKeyboard: true);
     final text = await Get.toNamed(
       EHRoutes.quickSearch,
       id: detailNavigatorId,
@@ -576,7 +615,7 @@ class SearchPageController extends DefaultTabViewController {
       ),
     );
 
-    FocusScope.of(Get.context!).requestFocus(searchFocusNode);
+    searchFocusNode.requestFocus();
   }
 
   /// tag搜索结果上屏
@@ -600,7 +639,7 @@ class SearchPageController extends DefaultTabViewController {
           affinity: TextAffinity.downstream, offset: '$_newSearch '.length)),
     );
 
-    FocusScope.of(Get.context!).requestFocus(searchFocusNode);
+    searchFocusNode.requestFocus();
     qryTags.clear();
 
     tagTransController.tapTagTranslate(_qry);
@@ -620,16 +659,19 @@ class SearchPageController extends DefaultTabViewController {
       ),
     );
 
-    FocusScope.of(Get.context!).requestFocus(searchFocusNode);
+    searchFocusNode.requestFocus();
   }
 
   void clearText() {
     vibrateUtil.light();
     searchTextController.clear();
+    lastSearchText = '';
+    _syncClearBtnState();
     resetResultPage();
   }
 
   void jumpToGallery() {
+    dismissKeyboard(hidePlatformKeyboard: true);
     NavigatorUtil.goGalleryPage(
       url: _jumpToUrl,
     );
