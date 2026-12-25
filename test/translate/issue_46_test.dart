@@ -1210,7 +1210,577 @@ void main() {
         }
       },
     );
+
+    test(
+      'P2-01: mixed Korean + wide Latin (W/M) horizontal spacing avoids overlap',
+      () {
+        expect(
+          ContourTypesetter.horizontalWidthFactorFor('W'),
+          greaterThanOrEqualTo(0.90),
+        );
+        expect(
+          ContourTypesetter.horizontalWidthFactorFor('M'),
+          greaterThanOrEqualTo(0.90),
+        );
+        expect(
+          ContourTypesetter.horizontalWidthFactorFor('W'),
+          greaterThan(ContourTypesetter.horizontalWidthFactorFor('a')),
+        );
+        expect(
+          ContourTypesetter.horizontalWidthFactorFor('a'),
+          greaterThan(ContourTypesetter.horizontalWidthFactorFor('i')),
+        );
+
+        const analyzer = BubbleRoiAnalyzer();
+        const typesetter = ContourTypesetter();
+        const box = Rect.fromLTRB(0.15, 0.20, 0.85, 0.65);
+        const imageWidth = 800;
+        const imageHeight = 1200;
+        const aspect = imageWidth / imageHeight;
+        final field = analyzer.buildSyntheticContour(
+          textBox: box,
+          bubbleBox: box,
+          imageWidth: imageWidth,
+          imageHeight: imageHeight,
+        );
+
+        for (final sample in const <String>['WWW', 'MMMM', '와 WWW 대박!']) {
+          final res = typesetter.typeset(
+            text: sample,
+            textBox: box,
+            bubbleBox: box,
+            field: field,
+            orientation: TextOrientation.horizontal,
+            imageWidth: imageWidth,
+            imageHeight: imageHeight,
+          );
+          expect(
+            res.glyphs.map((g) => g.char).join(),
+            sample.replaceAll(' ', ''),
+          );
+
+          // Group by row and verify every adjacent W/M pair has >= 0.92 * glyphW gap.
+          final rows = <int, List<GlyphPlacement>>{};
+          for (final g in res.glyphs) {
+            final rk = (g.center.dy * 1000).round();
+            rows.putIfAbsent(rk, () => []).add(g);
+          }
+          for (final row in rows.values) {
+            row.sort((a, b) => a.center.dx.compareTo(b.center.dx));
+            for (var i = 1; i < row.length; i++) {
+              final prev = row[i - 1];
+              final curr = row[i];
+              final glyphW = curr.fontSize / aspect;
+              if ((prev.char == 'W' && curr.char == 'W') ||
+                  (prev.char == 'M' && curr.char == 'M')) {
+                expect(
+                  curr.center.dx - prev.center.dx,
+                  greaterThanOrEqualTo(glyphW * 0.92),
+                  reason: 'Adjacent wide "${prev.char}${curr.char}" overlapped in "$sample"',
+                );
+              }
+            }
+          }
+          for (final g in res.glyphs) {
+            final halfW = (g.fontSize / aspect) * 0.48;
+            final halfH = g.fontSize * 0.48;
+            expect(g.center.dx - halfW, greaterThanOrEqualTo(box.left - 1e-3));
+            expect(g.center.dx + halfW, lessThanOrEqualTo(box.right + 1e-3));
+            expect(g.center.dy - halfH, greaterThanOrEqualTo(box.top - 1e-3));
+            expect(g.center.dy + halfH, lessThanOrEqualTo(box.bottom + 1e-3));
+          }
+        }
+      },
+    );
   });
+
+  group('Issue #46 Review Fixes: P1-01 & P1-02 async race guards', () {
+    test(
+      'P1-01: turning off showButton while prewarmGallery awaits getGalleryPref prevents scheduling prewarmPage1',
+      () async {
+        final tempDir = Directory.systemTemp.createTempSync('issue46_p101_');
+        final getPrefEntered = Completer<void>();
+        final getPrefGate = Completer<void>();
+        final repo = _GatedPrefRepository(
+          onGetPref: () async {
+            if (!getPrefEntered.isCompleted) {
+              getPrefEntered.complete();
+            }
+            await getPrefGate.future;
+          },
+        );
+        final detector = _RecordingDetector();
+        final ocr = _RecordingOcr();
+        final bridge = _RecordingBridge();
+        final condition = FakeDeviceConditionProbe();
+        final service = ImageTranslateService(
+          settingsStore: InMemorySettingsStore(
+            const ImageTranslateSettings(
+              showButton: true,
+              onOpen: OpenGalleryBehavior.autoWhenNotChinese,
+            ),
+          ),
+          secretStore: InMemorySecretStore(),
+          repository: repo,
+          patchStore: PatchStore('${tempDir.path}/patches'),
+          modelAssets: ModelAssetsManager(
+            modelsDir: '${tempDir.path}/models',
+            specs: const [],
+          ),
+          nativeBridge: bridge,
+          deviceCondition: condition,
+          registry: ProviderRegistry(
+            nativeBridge: bridge,
+            secretStore: InMemorySecretStore(),
+            isWindowsOverride: false,
+          ),
+          scheduler: TranslateScheduler(
+            lanes: TranslateLanePool(),
+            repository: repo,
+            patchStore: PatchStore('${tempDir.path}/patches'),
+            detector: detector,
+            ocr: ocr,
+            layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+          ),
+          initialSettings: const ImageTranslateSettings(
+            showButton: true,
+            onOpen: OpenGalleryBehavior.autoWhenNotChinese,
+          ),
+          requireModelsReadyOnDevice: false,
+        );
+        addTearDown(() async {
+          await service.dispose();
+          condition.dispose();
+          if (tempDir.existsSync()) {
+            tempDir.deleteSync(recursive: true);
+          }
+        });
+
+        final prewarmFuture = service.prewarmGallery(
+          GalleryPrewarmRequest(
+            gid: 'p101',
+            galleryLanguage: 'japanese',
+            firstImage: TranslateImageRef(
+              ser: 1,
+              imageKey: 'eh:p101000001',
+              loadBytes: () async => _kSamplePngBytes,
+            ),
+          ),
+        );
+        await getPrefEntered.future;
+
+        // Disable showButton while prewarmGallery is suspended on getGalleryPref.
+        await service.updateSettings((s) => s.copyWith(showButton: false));
+        // Even toggling back ON should not revive the invalidated prewarm call.
+        await service.updateSettings((s) => s.copyWith(showButton: true));
+
+        getPrefGate.complete();
+        await prewarmFuture;
+
+        expect(detector.detectCalls, 0);
+        expect(ocr.recognizeCalls, 0);
+        expect(bridge.calls, isEmpty);
+      },
+    );
+
+    test(
+      'P1-02a: turning off showButton while switchSource awaits saveGalleryPref prevents dispatching new paid translation requests',
+      () async {
+        final tempDir = Directory.systemTemp.createTempSync('issue46_p102a_');
+        final savePrefEntered = Completer<void>();
+        final savePrefGate = Completer<void>();
+        var gateSave = false;
+        final repo = _GatedPrefRepository(
+          onSavePref: () async {
+            if (!gateSave) {
+              return;
+            }
+            if (!savePrefEntered.isCompleted) {
+              savePrefEntered.complete();
+            }
+            await savePrefGate.future;
+          },
+        );
+        final paidAdapter = _MockDioAdapter(
+          (_) => dio.ResponseBody.fromString(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': '{"b0": "유료 번역"}'},
+                },
+              ],
+            }),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          ),
+        );
+        final paidHttp = dio.Dio()..httpClientAdapter = paidAdapter;
+        final secrets = InMemorySecretStore();
+        final bridge = _RecordingBridge();
+        final detector = _RecordingDetector();
+        final ocr = _RecordingOcr();
+        final condition = FakeDeviceConditionProbe();
+        final patchStore = PatchStore('${tempDir.path}/patches');
+        final service = ImageTranslateService(
+          settingsStore: InMemorySettingsStore(
+            const ImageTranslateSettings(
+              showButton: true,
+              onOpen: OpenGalleryBehavior.alwaysOriginal,
+            ),
+          ),
+          secretStore: secrets,
+          repository: repo,
+          patchStore: patchStore,
+          modelAssets: ModelAssetsManager(
+            modelsDir: '${tempDir.path}/models',
+            specs: const [],
+          ),
+          nativeBridge: bridge,
+          deviceCondition: condition,
+          registry: ProviderRegistry(
+            nativeBridge: bridge,
+            secretStore: secrets,
+            httpClient: paidHttp,
+            isWindowsOverride: false,
+          ),
+          scheduler: TranslateScheduler(
+            lanes: TranslateLanePool(),
+            repository: repo,
+            patchStore: patchStore,
+            detector: detector,
+            ocr: ocr,
+            layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+          ),
+          initialSettings: const ImageTranslateSettings(
+            showButton: true,
+            onOpen: OpenGalleryBehavior.alwaysOriginal,
+          ),
+          requireModelsReadyOnDevice: false,
+          httpClient: paidHttp,
+        );
+        addTearDown(() async {
+          await service.dispose();
+          condition.dispose();
+          if (tempDir.existsSync()) {
+            tempDir.deleteSync(recursive: true);
+          }
+        });
+
+        final paid = await service.addCustomSource(
+          TranslateSourceDraft(
+            kind: TranslateSourceKind.openAiCompatible,
+            displayName: 'Paid GPT',
+            endpoint: Uri.https('api.example.test', '/v1'),
+            model: 'gpt-4o-mini',
+            confirmBeforeTranslate: false,
+          ),
+          apiKey: 'sk-p102a',
+        );
+
+        final controller = service.createReaderController(
+          ReaderTranslateSession(
+            gid: 'p102a',
+            galleryLanguage: 'japanese',
+            images: _StubImages(gid: '102a'),
+          ),
+        );
+        addTearDown(controller.dispose);
+        await controller.setEnabled(true);
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(paidAdapter.requests, isEmpty);
+
+        // Gate saveGalleryPref and start switching to the paid source.
+        gateSave = true;
+        final switchFuture = controller.switchSource(paid.id, confirmed: true);
+        await savePrefEntered.future;
+
+        // Turn off showButton while switchSource is suspended on saveGalleryPref.
+        await service.updateSettings((s) => s.copyWith(showButton: false));
+        expect(controller.snapshot.value.available, isFalse);
+        expect(controller.snapshot.value.enabled, isFalse);
+
+        // Release saveGalleryPref; must NOT dispatch any paid translation request.
+        savePrefGate.complete();
+        await switchFuture;
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+
+        expect(paidAdapter.requests, isEmpty);
+        expect(controller.snapshot.value.available, isFalse);
+        expect(controller.snapshot.value.enabled, isFalse);
+      },
+    );
+
+    test(
+      'P1-02b: turning off showButton while manual retranslatePage awaits recognition/pre-dispatch cancels it without dispatching paid request, while already-dispatched requests still cache cleanly',
+      () async {
+        final tempDir = Directory.systemTemp.createTempSync('issue46_p102b_');
+        final detectEntered = Completer<void>();
+        final detectGate = Completer<void>();
+        final gatedDetector = _GatedDetector(
+          onDetect: () async {
+            if (!detectEntered.isCompleted) {
+              detectEntered.complete();
+            }
+            await detectGate.future;
+          },
+        );
+        final paidAdapter = _MockDioAdapter(
+          (_) => dio.ResponseBody.fromString(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': '{"b0": "유료 재번역"}'},
+                },
+              ],
+            }),
+            200,
+            headers: {
+              dio.Headers.contentTypeHeader: ['application/json'],
+            },
+          ),
+        );
+        final paidHttp = dio.Dio()..httpClientAdapter = paidAdapter;
+        final secrets = InMemorySecretStore();
+        final repo = InMemoryLayerRepository();
+        final patchStore = PatchStore('${tempDir.path}/patches');
+        final bridge = _RecordingBridge();
+        final ocr = _RecordingOcr();
+        final condition = FakeDeviceConditionProbe();
+        final service = ImageTranslateService(
+          settingsStore: InMemorySettingsStore(
+            const ImageTranslateSettings(
+              showButton: true,
+              onOpen: OpenGalleryBehavior.alwaysOriginal,
+            ),
+          ),
+          secretStore: secrets,
+          repository: repo,
+          patchStore: patchStore,
+          modelAssets: ModelAssetsManager(
+            modelsDir: '${tempDir.path}/models',
+            specs: const [],
+          ),
+          nativeBridge: bridge,
+          deviceCondition: condition,
+          registry: ProviderRegistry(
+            nativeBridge: bridge,
+            secretStore: secrets,
+            httpClient: paidHttp,
+            isWindowsOverride: false,
+          ),
+          scheduler: TranslateScheduler(
+            lanes: TranslateLanePool(),
+            repository: repo,
+            patchStore: patchStore,
+            detector: gatedDetector,
+            ocr: ocr,
+            layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+          ),
+          initialSettings: const ImageTranslateSettings(
+            showButton: true,
+            onOpen: OpenGalleryBehavior.alwaysOriginal,
+          ),
+          requireModelsReadyOnDevice: false,
+          httpClient: paidHttp,
+        );
+        addTearDown(() async {
+          await service.dispose();
+          condition.dispose();
+          if (tempDir.existsSync()) {
+            tempDir.deleteSync(recursive: true);
+          }
+        });
+
+        final paid = await service.addCustomSource(
+          TranslateSourceDraft(
+            kind: TranslateSourceKind.openAiCompatible,
+            displayName: 'Paid GPT',
+            endpoint: Uri.https('api.example.test', '/v1'),
+            model: 'gpt-4o-mini',
+            confirmBeforeTranslate: false,
+          ),
+          apiKey: 'sk-p102b',
+        );
+        await service.reorderSources([paid.id, 'system', 'google']);
+
+        final controller = service.createReaderController(
+          ReaderTranslateSession(
+            gid: 'p102b',
+            galleryLanguage: 'japanese',
+            images: _StubImages(gid: '102b'),
+          ),
+        );
+        addTearDown(controller.dispose);
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(controller.snapshot.value.enabled, isFalse);
+
+        // Start manual retranslatePage (which uses requireEnabled: false!)
+        // while translation is OFF; it pauses inside recognition before dispatch.
+        final manualFuture = controller.retranslatePage(1, confirmed: true);
+        await detectEntered.future;
+
+        // Disable showButton globally before network dispatch occurs.
+        await service.updateSettings((s) => s.copyWith(showButton: false));
+        expect(controller.snapshot.value.available, isFalse);
+
+        // Release detector; manual flight MUST abort before dispatching paid request!
+        detectGate.complete();
+        await manualFuture;
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+
+        expect(paidAdapter.requests, isEmpty);
+        expect(controller.page(1).value.bubbles, isEmpty);
+
+        // Part 2: Verify an ALREADY-dispatched request still finishes writing
+        // to cache cleanly when showButton is toggled off mid-flight, while
+        // discarding UI publication.
+        await service.updateSettings((s) => s.copyWith(showButton: true));
+        final outboundDispatched = Completer<void>();
+        final outboundRelease = Completer<void>();
+        final gatedBridge = _GatedOutboundBridge(
+          onDispatched: () {
+            if (!outboundDispatched.isCompleted) {
+              outboundDispatched.complete();
+            }
+          },
+          gate: () => outboundRelease.future,
+        );
+        final repo2 = InMemoryLayerRepository();
+        final patchStore2 = PatchStore('${tempDir.path}/patches2');
+        final service2 = ImageTranslateService(
+          settingsStore: InMemorySettingsStore(
+            const ImageTranslateSettings(
+              showButton: true,
+              onOpen: OpenGalleryBehavior.alwaysOriginal,
+            ),
+          ),
+          secretStore: InMemorySecretStore(),
+          repository: repo2,
+          patchStore: patchStore2,
+          modelAssets: ModelAssetsManager(
+            modelsDir: '${tempDir.path}/models2',
+            specs: const [],
+          ),
+          nativeBridge: gatedBridge,
+          deviceCondition: condition,
+          registry: ProviderRegistry(
+            nativeBridge: gatedBridge,
+            secretStore: InMemorySecretStore(),
+            isWindowsOverride: false,
+          ),
+          scheduler: TranslateScheduler(
+            lanes: TranslateLanePool(),
+            repository: repo2,
+            patchStore: patchStore2,
+            detector: _RecordingDetector(),
+            ocr: _RecordingOcr(),
+            layoutRunner: const LayoutIsolateRunner(useIsolate: false),
+          ),
+          initialSettings: const ImageTranslateSettings(
+            showButton: true,
+            onOpen: OpenGalleryBehavior.alwaysOriginal,
+          ),
+          requireModelsReadyOnDevice: false,
+        );
+        addTearDown(service2.dispose);
+
+        final ctrl2 = service2.createReaderController(
+          ReaderTranslateSession(
+            gid: 'p102c',
+            galleryLanguage: 'japanese',
+            images: _StubImages(gid: '102c'),
+          ),
+        );
+        addTearDown(ctrl2.dispose);
+        await ctrl2.setEnabled(true);
+        await outboundDispatched.future;
+
+        // Disable showButton AFTER outbound request already dispatched.
+        await service2.updateSettings((s) => s.copyWith(showButton: false));
+        expect(ctrl2.snapshot.value.available, isFalse);
+        expect(ctrl2.snapshot.value.enabled, isFalse);
+
+        // Release in-flight response: cache is populated, UI stays unpublished.
+        outboundRelease.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+
+        final cached = await repo2.getLayer('eh:0102c00001');
+        expect(cached, isNotNull);
+        expect(cached!.results, isNotEmpty);
+        expect(ctrl2.page(1).value.bubbles, isEmpty);
+      },
+    );
+  });
+}
+
+class _GatedPrefRepository extends InMemoryLayerRepository {
+  _GatedPrefRepository({this.onGetPref, this.onSavePref});
+
+  final Future<void> Function()? onGetPref;
+  final Future<void> Function()? onSavePref;
+
+  @override
+  Future<GalleryTranslatePref?> getGalleryPref(String gid) async {
+    await onGetPref?.call();
+    return super.getGalleryPref(gid);
+  }
+
+  @override
+  Future<void> saveGalleryPref(GalleryTranslatePref pref) async {
+    await onSavePref?.call();
+    return super.saveGalleryPref(pref);
+  }
+}
+
+class _GatedDetector extends _RecordingDetector {
+  _GatedDetector({required this.onDetect});
+
+  final Future<void> Function() onDetect;
+
+  @override
+  Future<DetectionResult> detect(DetectorInput input) async {
+    await onDetect();
+    return super.detect(input);
+  }
+}
+
+class _GatedOutboundBridge implements NativeTranslateBridge {
+  _GatedOutboundBridge({required this.onDispatched, required this.gate});
+
+  final VoidCallback onDispatched;
+  final Future<void> Function() gate;
+
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Future<TranslateAvailability> availability(String from, String to) async =>
+      const TranslateAvailability(TranslateAvailabilityStatus.ready);
+
+  @override
+  Future<bool> requestLanguagePack(String from, String to) async => true;
+
+  @override
+  Future<List<String>> translateBatch(
+    String from,
+    String to,
+    List<String> texts, {
+    bool Function()? shouldDispatch,
+    void Function()? onRequestDispatched,
+  }) async {
+    if (shouldDispatch?.call() == false) {
+      throw const TranslateCancelled();
+    }
+    onRequestDispatched?.call();
+    onDispatched();
+    await gate();
+    return [for (final t in texts) 'CACHED:$t'];
+  }
+
+  @override
+  Future<void> deleteLanguagePack(String from, String to) async {}
 }
 
 class _TrackingLanguagePackHost extends FakeImageTranslateHost {

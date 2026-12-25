@@ -125,6 +125,31 @@ class ContourTypesetter {
   );
   static final RegExp _asciiDigitPattern = RegExp(r'^[0-9]$');
   static final RegExp _asciiAlnumPattern = RegExp(r'^[0-9A-Za-z]$');
+  static const Set<String> _wideAsciiChars = {'W', 'M', 'w', 'm', '@', '%'};
+  static const Set<String> _mediumWideAsciiChars = {
+    'A',
+    'B',
+    'C',
+    'D',
+    'E',
+    'G',
+    'H',
+    'K',
+    'N',
+    'O',
+    'P',
+    'Q',
+    'R',
+    'S',
+    'U',
+    'V',
+    'X',
+    'Y',
+    'Z',
+    '&',
+    '#',
+  };
+  static const Set<String> _narrowAsciiLetters = {'i', 'l', 'I', 'j'};
   static const Set<String> _narrowHorizontalChars = {
     '.',
     ',',
@@ -141,6 +166,32 @@ class ContourTypesetter {
     '-',
     '/',
   };
+
+  /// Conservative horizontal glyph advance factor relative to `1.0 em`,
+  /// distinguishing wide (`W`/`M`), medium-wide uppercase, standard, and
+  /// narrow Latin/punctuation glyphs so mixed Korean + Latin runs never
+  /// overlap.
+  static double horizontalWidthFactorFor(String ch) {
+    if (ch == ' ') {
+      return 0.45;
+    }
+    if (_wideAsciiChars.contains(ch)) {
+      return 0.96;
+    }
+    if (_mediumWideAsciiChars.contains(ch)) {
+      return 0.78;
+    }
+    if (_narrowAsciiLetters.contains(ch)) {
+      return 0.50;
+    }
+    if (_narrowHorizontalChars.contains(ch)) {
+      return 0.55;
+    }
+    if (_asciiAlnumPattern.hasMatch(ch)) {
+      return 0.66;
+    }
+    return 1.0;
+  }
 
   /// Returns `true` when [text] contains Hangul (Korean), which modern manga
   /// typesets horizontally with space-delimited word wrapping unless the user
@@ -589,13 +640,6 @@ class ContourTypesetter {
     for (final rune in line.runes) {
       final ch = String.fromCharCode(rune);
       final isSpace = ch == ' ';
-      final widthFactor = isSpace
-          ? 0.45
-          : _narrowHorizontalChars.contains(ch)
-          ? 0.55
-          : _asciiAlnumPattern.hasMatch(ch)
-          ? 0.62
-          : 1.0;
       out.add(
         _LayoutCell(
           display: ch,
@@ -604,7 +648,7 @@ class ContourTypesetter {
           rotate90: false,
           isNoStart: lineStartForbidden.contains(ch),
           isSpace: isSpace,
-          widthFactor: widthFactor,
+          widthFactor: horizontalWidthFactorFor(ch),
         ),
       );
     }

@@ -59,6 +59,8 @@ class ImageTranslateService implements ImageTranslateHost {
   final Map<String, SimpleCancelToken> _activePrewarms = {};
   Future<void> _settingsMutationQueue = Future<void>.value();
   SimpleCancelToken? _activeModelDownloadCancel;
+  int _prewarmGeneration = 0;
+  bool _disposed = false;
   int _customIdSeq = 1;
 
   /// Loads persisted settings and prunes expired cache entries on startup.
@@ -91,6 +93,7 @@ class ImageTranslateService implements ImageTranslateHost {
       await settingsStore.save(next);
       _settings.value = next;
       if (!next.showButton) {
+        _prewarmGeneration++;
         _activePrewarms.keys.toList().forEach(cancelPrewarm);
       }
     });
@@ -126,11 +129,17 @@ class ImageTranslateService implements ImageTranslateHost {
 
   @override
   Future<void> prewarmGallery(GalleryPrewarmRequest request) async {
-    final currentSettings = _settings.value;
-    if (!currentSettings.showButton) {
+    final startGeneration = _prewarmGeneration;
+    if (_disposed || !_settings.value.showButton) {
       return;
     }
     final pref = await repository.getGalleryPref(request.gid);
+    final currentSettings = _settings.value;
+    if (_disposed ||
+        !currentSettings.showButton ||
+        _prewarmGeneration != startGeneration) {
+      return;
+    }
 
     final providers = registry.orderedProviders(currentSettings);
     if (providers.isEmpty) {
@@ -674,6 +683,8 @@ class ImageTranslateService implements ImageTranslateHost {
   Future<void> onMemoryWarning() => modelAssets.onMemoryWarning();
 
   Future<void> dispose() async {
+    _disposed = true;
+    _prewarmGeneration++;
     _activePrewarms.keys.toList().forEach(cancelPrewarm);
     scheduler.lanes.dispose();
     await modelAssets.dispose();

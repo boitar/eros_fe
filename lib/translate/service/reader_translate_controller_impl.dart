@@ -116,6 +116,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   int _generation = 0;
   int _sourceGeneration = 0;
   int _enableGeneration = 0;
+  int _availabilityGeneration = 0;
   int _prefetchGeneration = 0;
   int _nextJobId = 0;
   late String _lastTargetLang;
@@ -271,9 +272,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     );
   }
 
-  void _cancelPreDispatchVisibleFlights() {
+  void _cancelPreDispatchVisibleFlights({bool includeManual = false}) {
     for (final flight in _inFlightPages.values.toList()) {
-      if (!flight.isPrefetch && flight.requireEnabled && !flight.dispatched) {
+      if (!flight.isPrefetch &&
+          (includeManual || flight.requireEnabled) &&
+          !flight.dispatched) {
         flight.preDispatchCancel.cancel();
       }
     }
@@ -366,6 +369,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
     final expectedSourceGen = _sourceGeneration;
     final expectedEnableGen = _enableGeneration;
+    final expectedAvailabilityGen = _availabilityGeneration;
     await repository.saveGalleryPref(
       GalleryTranslatePref(
         gid: session.gid,
@@ -375,6 +379,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       ),
     );
     if (_disposed ||
+        (on &&
+            (!_resolvedAvailable ||
+                _availabilityGeneration != expectedAvailabilityGen)) ||
         _sourceGeneration != expectedSourceGen ||
         _enableGeneration != expectedEnableGen ||
         _snapshot.value.activeSourceId != nextSourceId ||
@@ -402,7 +409,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
   @override
   Future<void> switchSource(String sourceId, {bool confirmed = false}) async {
-    if (_disposed) {
+    if (_disposed || !_resolvedAvailable) {
       return;
     }
     final old = _snapshot.value;
@@ -457,6 +464,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     _notifyRevealWaiters();
 
     final expectedSourceGen = _sourceGeneration;
+    final expectedAvailabilityGen = _availabilityGeneration;
     await repository.saveGalleryPref(
       GalleryTranslatePref(
         gid: session.gid,
@@ -466,6 +474,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       ),
     );
     if (_disposed ||
+        !_resolvedAvailable ||
+        _availabilityGeneration != expectedAvailabilityGen ||
         _sourceGeneration != expectedSourceGen ||
         _snapshot.value.activeSourceId != sourceId ||
         registry.findById(sourceId, _settings) == null) {
@@ -542,6 +552,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       );
       _notifyRevealWaiters();
       final expectedSourceGen = _sourceGeneration;
+      final expectedAvailabilityGen = _availabilityGeneration;
       await repository.saveGalleryPref(
         GalleryTranslatePref(
           gid: session.gid,
@@ -551,6 +562,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         ),
       );
       if (_disposed ||
+          !_resolvedAvailable ||
+          _availabilityGeneration != expectedAvailabilityGen ||
           _sourceGeneration != expectedSourceGen ||
           _snapshot.value.activeSourceId != targetSourceId ||
           registry.findById(targetSourceId, _settings) == null) {
@@ -621,8 +634,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
     if (provider.config.cost == TranslateCostTier.paid && !confirmed) {
       final expectedSourceGen = _sourceGeneration;
+      final expectedAvailabilityGen = _availabilityGeneration;
       final estimate = await _estimateGalleryCostCny(provider);
       if (_disposed ||
+          !_resolvedAvailable ||
+          _availabilityGeneration != expectedAvailabilityGen ||
           _sourceGeneration != expectedSourceGen ||
           _snapshot.value.activeSourceId != snap.activeSourceId) {
         return;
@@ -673,6 +689,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final old = _snapshot.value;
     final hasExplicitSource = sourceId != null;
     final expectedSourceGen = _sourceGeneration;
+    final expectedAvailabilityGen = _availabilityGeneration;
     final targetSourceId = sourceId ?? old.activeSourceId;
     final provider = registry.findById(targetSourceId, _settings);
     if (provider == null) {
@@ -696,7 +713,10 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       _updateSnapshot(clearNotice: true);
     }
     final layer = await _loadLayerForSer(ser);
-    if (layer == null || _disposed) {
+    if (layer == null ||
+        _disposed ||
+        !_resolvedAvailable ||
+        _availabilityGeneration != expectedAvailabilityGen) {
       return;
     }
     if (!hasExplicitSource &&
@@ -721,7 +741,19 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         requestTimeoutSeconds: _settings.requestTimeoutSeconds,
         forceRetranslate: true,
         onlyBubbleIds: [bubbleId],
+        shouldDispatch: () =>
+            !_disposed &&
+            _resolvedAvailable &&
+            _availabilityGeneration == expectedAvailabilityGen &&
+            (hasExplicitSource ||
+                (_sourceGeneration == expectedSourceGen &&
+                    _snapshot.value.activeSourceId == targetSourceId)),
       );
+      if (_disposed ||
+          !_resolvedAvailable ||
+          _availabilityGeneration != expectedAvailabilityGen) {
+        return;
+      }
       final newResult = updated.results[resultKey];
       if (sourceId != null &&
           sourceId != _snapshot.value.activeSourceId &&
@@ -764,6 +796,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     final old = _snapshot.value;
     final hasExplicitSource = sourceId != null;
     final expectedSourceGen = _sourceGeneration;
+    final expectedAvailabilityGen = _availabilityGeneration;
     final targetSourceId = sourceId ?? old.activeSourceId;
     final provider = registry.findById(targetSourceId, _settings);
     if (provider == null) {
@@ -790,7 +823,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
     final layer = await _loadLayerForSer(ser);
     final imageRef = await session.images.resolve(ser);
-    if (_disposed || layer == null || imageRef == null) {
+    if (_disposed ||
+        !_resolvedAvailable ||
+        _availabilityGeneration != expectedAvailabilityGen ||
+        layer == null ||
+        imageRef == null) {
       return;
     }
     if (registry.findById(targetSourceId, _settings) == null) {
@@ -807,7 +844,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       imageRef: imageRef,
       tag: _visibleTag(ser),
     );
-    if (_disposed || updated == null || identical(updated, layer)) {
+    if (_disposed ||
+        !_resolvedAvailable ||
+        _availabilityGeneration != expectedAvailabilityGen ||
+        updated == null ||
+        identical(updated, layer)) {
       return;
     }
     if (registry.findById(targetSourceId, _settings) == null) {
@@ -1312,13 +1353,17 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     _PageFlight? waitForPreviousReveal,
     int Function()? minTranslatePriority,
   }) {
-    if (_disposed || ser < 1 || ser > session.images.fileCount) {
+    if (_disposed ||
+        !_resolvedAvailable ||
+        ser < 1 ||
+        ser > session.images.fileCount) {
       return null;
     }
     final jobSourceId = _snapshot.value.activeSourceId;
     final jobTargetLang = _settings.targetLang;
     final jobSourceGeneration = _sourceGeneration;
     final jobEnableGeneration = _enableGeneration;
+    final jobAvailabilityGeneration = _availabilityGeneration;
     final jobPrefetchGeneration = _prefetchGeneration;
     final jobResultKey = registry
         .findById(jobSourceId, _settings)
@@ -1345,6 +1390,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           !existingFlight.preDispatchCancel.isCancelled &&
           !existingFlight.isPrefetch &&
           sameResultKey &&
+          existingFlight.availabilityGeneration == _availabilityGeneration &&
           (!existingFlight.requireEnabled ||
               existingFlight.dispatched ||
               existingFlight.enableGeneration == _enableGeneration);
@@ -1354,6 +1400,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
           isPrefetch &&
           existingFlight.isPrefetch &&
           sameResultKey &&
+          existingFlight.availabilityGeneration == _availabilityGeneration &&
           (existingFlight.dispatched ||
               (!existingFlight.preDispatchCancel.isCancelled &&
                   existingFlight.prefetchGeneration == _prefetchGeneration));
@@ -1420,6 +1467,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       isPrefetch: isPrefetch,
       requireEnabled: requireEnabled,
       enableGeneration: jobEnableGeneration,
+      availabilityGeneration: jobAvailabilityGeneration,
       prefetchGeneration: jobPrefetchGeneration,
       resultKey: jobResultKey,
       cancel: cancel,
@@ -1498,19 +1546,22 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
     bool canDispatchNewWork() =>
         isStillCurrent() &&
+        _resolvedAvailable &&
+        _availabilityGeneration == flight.availabilityGeneration &&
         !cancel.isCancelled &&
+        !preDispatchCancel.isCancelled &&
         (!isPrefetch ||
             (_foreground &&
-                _prefetchGeneration == flight.prefetchGeneration &&
-                !preDispatchCancel.isCancelled)) &&
+                _prefetchGeneration == flight.prefetchGeneration)) &&
         (!requireEnabled ||
             (_snapshot.value.enabled &&
-                _enableGeneration == flight.enableGeneration &&
-                !preDispatchCancel.isCancelled));
+                _enableGeneration == flight.enableGeneration));
 
     bool canPublishUi() => isPrefetch
         ? canDispatchNewWork()
         : isStillCurrent() &&
+              _resolvedAvailable &&
+              _availabilityGeneration == flight.availabilityGeneration &&
               !cancel.isCancelled &&
               (!requireEnabled ||
                   (_snapshot.value.enabled &&
@@ -1652,7 +1703,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         await Future.any<void>([
           waitForPreviousDispatch,
           cancel.whenCancelled,
-          if (requireEnabled || isPrefetch) preDispatchCancel.whenCancelled,
+          preDispatchCancel.whenCancelled,
         ]);
         if (!canDispatchNewWork()) {
           return;
@@ -2153,6 +2204,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       ),
     );
 
+    if (_disposed || !_resolvedAvailable) {
+      return;
+    }
     if (failure is LanguagePackMissing) {
       _updateSnapshot(notice: LanguagePackRequired(failure.from, failure.to));
       return;
@@ -2236,9 +2290,13 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   }
 
   Future<void> _rerenderAndPublish(int ser, TranslationLayer layer) async {
+    if (_disposed || !_resolvedAvailable) {
+      return;
+    }
     final activeSourceId = _snapshot.value.activeSourceId;
     final targetLang = _settings.targetLang;
     final sourceGeneration = _sourceGeneration;
+    final availabilityGeneration = _availabilityGeneration;
     final jobId = _allocatePageJobId(ser);
     final provider = registry.findById(activeSourceId, _settings);
     if (provider == null) {
@@ -2246,6 +2304,11 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     }
     final resultKey = provider.resultKeyFor(targetLang);
     final imageRef = await session.images.resolve(ser);
+    if (_disposed ||
+        !_resolvedAvailable ||
+        _availabilityGeneration != availabilityGeneration) {
+      return;
+    }
     final rendered = await scheduler.renderLayer(
       layer: layer,
       resultKey: resultKey,
@@ -2255,6 +2318,8 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       loadBytesIfNeeded: imageRef?.loadBytes,
     );
     if (!rendered.committed ||
+        !_resolvedAvailable ||
+        _availabilityGeneration != availabilityGeneration ||
         !_isCurrentJob(
           ser,
           jobId: jobId,
@@ -2265,13 +2330,15 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       return;
     }
     await _predecodePatches(ser, rendered.renders);
-    if (!_isCurrentJob(
-      ser,
-      jobId: jobId,
-      sourceGeneration: sourceGeneration,
-      sourceId: activeSourceId,
-      targetLang: targetLang,
-    )) {
+    if (!_resolvedAvailable ||
+        _availabilityGeneration != availabilityGeneration ||
+        !_isCurrentJob(
+          ser,
+          jobId: jobId,
+          sourceGeneration: sourceGeneration,
+          sourceId: activeSourceId,
+          targetLang: targetLang,
+        )) {
       return;
     }
     _setPageState(
@@ -2513,18 +2580,19 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       _lastFreeText = _settings.freeText;
       _lastFontSize = _settings.fontSize;
       _lastHorizontal = _settings.horizontal;
+      _availabilityGeneration++;
+      _enableGeneration++;
+      _cancelPreDispatchVisibleFlights(includeManual: true);
+      _cancelQueuedAndWaitingPrefetches();
+      scheduler.lanes.cancelQueuedWhere(_isReaderTag);
+      _notifyRevealWaiters();
       if (old.enabled) {
-        _enableGeneration++;
-        _cancelPreDispatchVisibleFlights();
-        _cancelQueuedAndWaitingPrefetches();
-        scheduler.lanes.cancelQueuedWhere(_isReaderTag);
         _updateSnapshot(
           available: false,
           enabled: false,
           sources: _buildSourceEntries(providers, null, enabledOverride: false),
           clearNotice: true,
         );
-        _notifyRevealWaiters();
         _emit(const TranslateToggled(false));
       } else if (old.available || old.notice != null) {
         _updateSnapshot(
@@ -2787,6 +2855,7 @@ class _PageFlight {
     required this.isPrefetch,
     required this.requireEnabled,
     required this.enableGeneration,
+    required this.availabilityGeneration,
     required this.prefetchGeneration,
     required this.resultKey,
     required this.cancel,
@@ -2799,6 +2868,7 @@ class _PageFlight {
   final bool isPrefetch;
   final bool requireEnabled;
   int enableGeneration;
+  final int availabilityGeneration;
   int prefetchGeneration;
   final ResultKey? resultKey;
   final SimpleCancelToken cancel;
