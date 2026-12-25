@@ -301,12 +301,458 @@ void main() {
       expect(report.titles.safe.title, isNotEmpty);
       expect(report.titles.normal.title, isNot(report.titles.safe.title));
       expect(report.titles.safe.title, isNot(contains('绅士')));
+      expect(report.titles.safe.title, isNot(contains('老司机')));
       expect(report.titles.safe.subtitle, isNot(contains('施法')));
+      expect(report.titles.safe.title, isNot(contains('长筒袜')));
 
       // 无 Phase 3 会话时保持禁用状态
       expect(report.sessionTelemetry.hasSessionTelemetry, isFalse);
       expect(report.coverage.hasSessionTelemetry, isFalse);
       expect(report.coverage.notes, isNotEmpty);
+    });
+  });
+
+  group('Smart representative picking (Phase 3 & historical scoring)', () {
+    test('prefers Phase 3 mostReread and longestDuration, while prioritizing covered galleries', () {
+      final t1 = DateTime(2026, 3, 1, 20, 0).millisecondsSinceEpoch;
+      final t2 = DateTime(2026, 4, 1, 20, 0).millisecondsSinceEpoch;
+      final t3 = DateTime(2026, 5, 1, 20, 0).millisecondsSinceEpoch;
+
+      final history = <AnnualReportGalleryItem>[
+        // gid 1: 无封面，但重刷 5 次 -> 应让位给有封面的候选
+        AnnualReportGalleryItem(
+          gid: '1',
+          englishTitle: 'No Cover Heavy Reread',
+          imgUrl: '',
+          category: 'Doujinshi',
+          filecount: 40,
+          rating: 5.0,
+          lastViewTime: t1,
+          hasFullDetailTags: true,
+          tags: const [
+            AnnualReportTagInput(namespace: 'artist', key: 'alpha'),
+            AnnualReportTagInput(namespace: 'parody', key: 'fate'),
+          ],
+        ),
+        // gid 2: 有封面，重刷 3 次 -> 赢得 alpha 与 fate 的代表作 (mostReread)
+        AnnualReportGalleryItem(
+          gid: '2',
+          englishTitle: 'Covered Reread Winner',
+          imgUrl: 'https://ehgt.org/2.jpg',
+          category: 'Doujinshi',
+          filecount: 30,
+          rating: 4.1,
+          lastViewTime: t2,
+          hasFullDetailTags: true,
+          tags: const [
+            AnnualReportTagInput(namespace: 'artist', key: 'alpha'),
+            AnnualReportTagInput(namespace: 'parody', key: 'fate'),
+            AnnualReportTagInput(namespace: 'character', key: 'saber'),
+          ],
+        ),
+        // gid 3: 有封面，单次会话但停留 900s -> 仅在 beta 下赢得 longestDuration
+        AnnualReportGalleryItem(
+          gid: '3',
+          englishTitle: 'Covered Long Session',
+          imgUrl: 'https://ehgt.org/3.jpg',
+          category: 'Doujinshi',
+          filecount: 50,
+          rating: 4.9,
+          lastViewTime: t3,
+          hasFullDetailTags: true,
+          tags: const [
+            AnnualReportTagInput(namespace: 'artist', key: 'alpha'),
+            AnnualReportTagInput(namespace: 'artist', key: 'beta'),
+            AnnualReportTagInput(namespace: 'parody', key: 'fate'),
+          ],
+        ),
+        // gid 4: beta 下也有单次会话但停留较短 (120s)
+        AnnualReportGalleryItem(
+          gid: '4',
+          englishTitle: 'Covered Short Session',
+          imgUrl: 'https://ehgt.org/4.jpg',
+          category: 'Doujinshi',
+          filecount: 80,
+          rating: 4.95,
+          lastViewTime: t3,
+          hasFullDetailTags: true,
+          tags: const [
+            AnnualReportTagInput(namespace: 'artist', key: 'beta'),
+          ],
+        ),
+      ];
+
+      final sessions = <AnnualReportSessionItem>[
+        for (var i = 0; i < 5; i++)
+          AnnualReportSessionItem(
+            gid: '1',
+            startTime: t1 + i * 3600000,
+            endTime: t1 + i * 3600000 + 300000,
+            durationSec: 300,
+            pagesRead: 30,
+            maxPageIndex: 29,
+            totalPages: 40,
+            completed: false,
+          ),
+        for (var i = 0; i < 3; i++)
+          AnnualReportSessionItem(
+            gid: '2',
+            startTime: t2 + i * 3600000,
+            endTime: t2 + i * 3600000 + 180000,
+            durationSec: 180,
+            pagesRead: 25,
+            maxPageIndex: 29,
+            totalPages: 30,
+            completed: true,
+          ),
+        AnnualReportSessionItem(
+          gid: '3',
+          startTime: t3,
+          endTime: t3 + 900000,
+          durationSec: 900,
+          pagesRead: 45,
+          maxPageIndex: 44,
+          totalPages: 50,
+          completed: false,
+        ),
+        AnnualReportSessionItem(
+          gid: '4',
+          startTime: t3,
+          endTime: t3 + 120000,
+          durationSec: 120,
+          pagesRead: 10,
+          maxPageIndex: 9,
+          totalPages: 80,
+          completed: false,
+        ),
+      ];
+
+      final report = AnnualReportAggregator.aggregate(
+        AnnualReportAggregateInput(
+          config: const AnnualReportConfig(year: 2026),
+          historyItems: history,
+          readingSessions: sessions,
+          generatedAtMs: t3,
+        ),
+      );
+
+      final alpha = report.topCreators.firstWhere((c) => c.canonicalKey == 'alpha');
+      expect(alpha.representative?.gid, '2');
+      expect(alpha.representative?.pickReason, RepresentativePickReason.mostReread);
+      expect(alpha.representative?.sessionCount, 3);
+      expect(alpha.representative?.totalDurationSec, 540);
+      expect(alpha.representative?.completed, isTrue);
+
+      final beta = report.topCreators.firstWhere((c) => c.canonicalKey == 'beta');
+      expect(beta.representative?.gid, '3');
+      expect(beta.representative?.pickReason, RepresentativePickReason.longestDuration);
+      expect(beta.representative?.sessionCount, 1);
+      expect(beta.representative?.totalDurationSec, 900);
+
+      final fate = report.topParodies.firstWhere((t) => t.key == 'fate');
+      expect(fate.representative?.gid, '2');
+      expect(fate.representative?.pickReason, RepresentativePickReason.mostReread);
+
+      final saber = report.topCharacters.firstWhere((t) => t.key == 'saber');
+      expect(saber.representative?.gid, '2');
+      expect(saber.representative?.pickReason, RepresentativePickReason.mostReread);
+    });
+
+    test('uses historical multi-signal scoring without fabricating session metrics', () {
+      final t1 = DateTime(2026, 2, 1).millisecondsSinceEpoch;
+      final t2 = DateTime(2026, 6, 1).millisecondsSinceEpoch;
+
+      final history = <AnnualReportGalleryItem>[
+        // artist c1: gid 10 超长 500 页未完读未收藏 vs gid 11 仅 28 页但完读+收藏
+        AnnualReportGalleryItem(
+          gid: '10',
+          englishTitle: 'Huge Unfinished CG Pack',
+          imgUrl: 'https://ehgt.org/10.jpg',
+          category: 'Image Set',
+          filecount: 500,
+          rating: 4.5,
+          lastViewTime: t2,
+          hasFullDetailTags: true,
+          tags: const [AnnualReportTagInput(namespace: 'artist', key: 'c1')],
+        ),
+        AnnualReportGalleryItem(
+          gid: '11',
+          englishTitle: 'Completed Fav Gem',
+          imgUrl: 'https://ehgt.org/11.jpg',
+          category: 'Doujinshi',
+          filecount: 28,
+          rating: 4.6,
+          lastViewTime: t1,
+          favcat: '1',
+          favTitle: '精选',
+          hasFullDetailTags: true,
+          tags: const [AnnualReportTagInput(namespace: 'artist', key: 'c1')],
+        ),
+        // artist c2: 仅有收藏差异，带 favNote 的应胜过无备注收藏
+        AnnualReportGalleryItem(
+          gid: '20',
+          englishTitle: 'Plain Fav',
+          imgUrl: 'https://ehgt.org/20.jpg',
+          category: 'Manga',
+          filecount: 30,
+          rating: 4.2,
+          lastViewTime: t2,
+          favcat: '1',
+          favTitle: '精选',
+          hasFullDetailTags: true,
+          tags: const [AnnualReportTagInput(namespace: 'artist', key: 'c2')],
+        ),
+        AnnualReportGalleryItem(
+          gid: '21',
+          englishTitle: 'Noted Fav',
+          imgUrl: 'https://ehgt.org/21.jpg',
+          category: 'Manga',
+          filecount: 30,
+          rating: 4.2,
+          lastViewTime: t1,
+          favcat: '1',
+          favTitle: '精选',
+          favNote: '神级分镜',
+          hasFullDetailTags: true,
+          tags: const [AnnualReportTagInput(namespace: 'artist', key: 'c2')],
+        ),
+        // artist c3: 已下载胜过普通高分未读
+        AnnualReportGalleryItem(
+          gid: '30',
+          englishTitle: 'Only High Rated',
+          imgUrl: 'https://ehgt.org/30.jpg',
+          category: 'Manga',
+          filecount: 24,
+          rating: 4.9,
+          lastViewTime: t2,
+          hasFullDetailTags: true,
+          tags: const [AnnualReportTagInput(namespace: 'artist', key: 'c3')],
+        ),
+        AnnualReportGalleryItem(
+          gid: '31',
+          englishTitle: 'Downloaded Keeper',
+          imgUrl: 'https://ehgt.org/31.jpg',
+          category: 'Manga',
+          filecount: 24,
+          rating: 4.3,
+          lastViewTime: t1,
+          hasFullDetailTags: true,
+          tags: const [AnnualReportTagInput(namespace: 'artist', key: 'c3')],
+        ),
+        // artist c4: 均未读未收藏未下载未评分 -> 按 recent 选最新
+        AnnualReportGalleryItem(
+          gid: '40',
+          englishTitle: 'Older Plain',
+          imgUrl: 'https://ehgt.org/40.jpg',
+          category: 'Manga',
+          filecount: 20,
+          lastViewTime: t1,
+          hasFullDetailTags: true,
+          tags: const [AnnualReportTagInput(namespace: 'artist', key: 'c4')],
+        ),
+        AnnualReportGalleryItem(
+          gid: '41',
+          englishTitle: 'Newer Plain',
+          imgUrl: 'https://ehgt.org/41.jpg',
+          category: 'Manga',
+          filecount: 20,
+          lastViewTime: t2,
+          hasFullDetailTags: true,
+          tags: const [AnnualReportTagInput(namespace: 'artist', key: 'c4')],
+        ),
+      ];
+
+      final report = AnnualReportAggregator.aggregate(
+        AnnualReportAggregateInput(
+          config: const AnnualReportConfig(year: 2026),
+          historyItems: history,
+          galleryCaches: const {
+            '10': AnnualReportCacheItem(gid: '10', lastIndex: 250),
+            '11': AnnualReportCacheItem(gid: '11', lastIndex: 27),
+          },
+          downloadTasks: [
+            AnnualReportDownloadItem(
+              gid: '31',
+              title: 'Downloaded Keeper',
+              fileCount: 24,
+              addTime: t1,
+            ),
+          ],
+          generatedAtMs: t2,
+        ),
+      );
+
+      final c1 = report.topCreators.firstWhere((c) => c.canonicalKey == 'c1');
+      expect(c1.representative?.gid, '11');
+      expect(
+        c1.representative?.pickReason,
+        RepresentativePickReason.completedFavorited,
+      );
+      expect(c1.representative?.sessionCount, 0);
+      expect(c1.representative?.totalDurationSec, 0);
+      expect(c1.representative?.completed, isTrue);
+      expect(c1.representative?.isFavorited, isTrue);
+
+      final c2 = report.topCreators.firstWhere((c) => c.canonicalKey == 'c2');
+      expect(c2.representative?.gid, '21');
+      expect(c2.representative?.pickReason, RepresentativePickReason.favorited);
+      expect(c2.representative?.isFavorited, isTrue);
+
+      final c3 = report.topCreators.firstWhere((c) => c.canonicalKey == 'c3');
+      expect(c3.representative?.gid, '31');
+      expect(c3.representative?.pickReason, RepresentativePickReason.downloaded);
+      expect(c3.representative?.isDownloaded, isTrue);
+
+      final c4 = report.topCreators.firstWhere((c) => c.canonicalKey == 'c4');
+      expect(c4.representative?.gid, '41');
+      expect(c4.representative?.pickReason, RepresentativePickReason.recent);
+    });
+  });
+
+  group('XpContrastInsights & expressive normal vs safe titles', () {
+    test('detects fatalSwitchTag and secretCravingTag without overlap and drives dynamic normal titles', () {
+      final baseTs = DateTime(2026, 7, 1, 15, 0).millisecondsSinceEpoch;
+      final items = <AnnualReportGalleryItem>[
+        // stockings: 看 4 本收 4 本 (100%) -> fatalSwitchTag
+        for (var i = 0; i < 4; i++)
+          AnnualReportGalleryItem(
+            gid: 'f-$i',
+            englishTitle: 'Stockings $i',
+            imgUrl: 'https://ehgt.org/f$i.jpg',
+            category: 'Doujinshi',
+            filecount: 30,
+            lastViewTime: baseTs + i * 60000,
+            favcat: '1',
+            favTitle: '精选',
+            hasFullDetailTags: true,
+            tags: const [
+              AnnualReportTagInput(namespace: 'female', key: 'stockings'),
+            ],
+          ),
+        // tentacle: 看 5 本收 0 本 (0%) -> secretCravingTag
+        for (var i = 0; i < 5; i++)
+          AnnualReportGalleryItem(
+            gid: 's-$i',
+            englishTitle: 'Secret $i',
+            imgUrl: 'https://ehgt.org/s$i.jpg',
+            category: 'Doujinshi',
+            filecount: 25,
+            lastViewTime: baseTs + (10 + i) * 60000,
+            hasFullDetailTags: true,
+            tags: const [
+              AnnualReportTagInput(namespace: 'female', key: 'tentacles'),
+            ],
+          ),
+      ];
+
+      final report = AnnualReportAggregator.aggregate(
+        AnnualReportAggregateInput(
+          config: const AnnualReportConfig(year: 2026, translateTags: true),
+          historyItems: items,
+          tagTranslations: const {
+            'female:stockings': '黑丝',
+            'female:tentacles': '触手',
+          },
+          generatedAtMs: baseTs,
+        ),
+      );
+
+      expect(report.xpContrastInsights.hasAny, isTrue);
+      expect(report.xpContrastInsights.fatalSwitchTag?.key, 'stockings');
+      expect(report.xpContrastInsights.fatalSwitchTag?.translatedName, '黑丝');
+      expect(report.xpContrastInsights.fatalSwitchTag?.favConversionRate, 1.0);
+      expect(report.xpContrastInsights.secretCravingTag?.key, 'tentacles');
+      expect(report.xpContrastInsights.secretCravingTag?.translatedName, '触手');
+      expect(report.xpContrastInsights.secretCravingTag?.favConversionRate, 0.0);
+
+      // normal 版动态嵌入致命开关与嘴硬反差梗，safe 版完全脱敏
+      expect(report.titles.normal.personaKey, 'fatal_xp_hunter');
+      expect(report.titles.normal.title, contains('黑丝'));
+      expect(report.titles.normal.subtitle, contains('触手'));
+      expect(report.titles.safe.title, isNot(contains('黑丝')));
+      expect(report.titles.safe.title, isNot(contains('触手')));
+      expect(report.titles.safe.subtitle, isNot(contains('黑丝')));
+      expect(report.titles.safe.subtitle, isNot(contains('触手')));
+      expect(report.titles.safe.title, isNot(contains('绅士')));
+    });
+
+    test('falls back to readCount >= 2 for fatalSwitch and >= 3 for secretCraving', () {
+      final baseTs = DateTime(2026, 8, 1, 14, 0).millisecondsSinceEpoch;
+      final items = <AnnualReportGalleryItem>[
+        // maid: 看 2 本收 2 本 (兜底 >= 2)
+        for (var i = 0; i < 2; i++)
+          AnnualReportGalleryItem(
+            gid: 'm-$i',
+            englishTitle: 'Maid $i',
+            category: 'Manga',
+            filecount: 20,
+            lastViewTime: baseTs + i * 1000,
+            favcat: '1',
+            hasFullDetailTags: true,
+            tags: const [AnnualReportTagInput(namespace: 'female', key: 'maid')],
+          ),
+        // glasses: 看 3 本收 0 本 (兜底 >= 3)
+        for (var i = 0; i < 3; i++)
+          AnnualReportGalleryItem(
+            gid: 'g-$i',
+            englishTitle: 'Glasses $i',
+            category: 'Manga',
+            filecount: 20,
+            lastViewTime: baseTs + (10 + i) * 1000,
+            hasFullDetailTags: true,
+            tags: const [
+              AnnualReportTagInput(namespace: 'female', key: 'glasses'),
+            ],
+          ),
+      ];
+
+      final report = AnnualReportAggregator.aggregate(
+        AnnualReportAggregateInput(
+          config: const AnnualReportConfig(year: 2026, translateTags: true),
+          historyItems: items,
+          tagTranslations: const {
+            'female:maid': '女仆',
+            'female:glasses': '眼镜',
+          },
+          generatedAtMs: baseTs,
+        ),
+      );
+
+      expect(report.xpContrastInsights.fatalSwitchTag?.key, 'maid');
+      expect(report.xpContrastInsights.secretCravingTag?.key, 'glasses');
+    });
+
+    test('midnight normal title weaves specific late hour and top XP while safe title stays clean', () {
+      final items = <AnnualReportGalleryItem>[
+        for (var i = 0; i < 6; i++)
+          AnnualReportGalleryItem(
+            gid: 'n-$i',
+            englishTitle: 'Late Night $i',
+            category: 'Doujinshi',
+            filecount: 32,
+            lastViewTime: DateTime(2026, 9, 1 + i, 2, 15).millisecondsSinceEpoch,
+            hasFullDetailTags: true,
+            tags: const [
+              AnnualReportTagInput(namespace: 'female', key: 'ponytail'),
+            ],
+          ),
+      ];
+
+      final report = AnnualReportAggregator.aggregate(
+        AnnualReportAggregateInput(
+          config: const AnnualReportConfig(year: 2026, translateTags: true),
+          historyItems: items,
+          tagTranslations: const {'female:ponytail': '马尾'},
+          generatedAtMs: DateTime(2026, 12, 25).millisecondsSinceEpoch,
+        ),
+      );
+
+      expect(report.titles.normal.personaKey, 'midnight_connoisseur');
+      expect(report.titles.normal.title, contains('凌晨两点'));
+      expect(report.titles.normal.title, contains('马尾'));
+      expect(report.titles.safe.title, isNot(contains('马尾')));
+      expect(report.titles.safe.title, isNot(contains('老司机')));
+      expect(report.titles.safe.subtitle, isNot(contains('施法')));
     });
   });
 

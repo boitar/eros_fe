@@ -69,7 +69,34 @@ class AnnualReportConfig {
   }
 }
 
-/// 画廊亮点摘要（最厚、最高分、年初首本、年末收官本、画师代表作等）。
+/// 画廊代表作的透明推选理由，确保 UI 准确表达依据而不虚标重刷数据。
+enum RepresentativePickReason {
+  /// Phase 3：同一画廊存在 >= 2 次阅读会话，重刷次数最多。
+  mostReread,
+
+  /// Phase 3：存在真实阅读会话记录，累计停留时长最长。
+  longestDuration,
+
+  /// 存量历史：既已完读又已收藏，投入度最高。
+  completedFavorited,
+
+  /// 存量历史：已完读或阅读页数最深。
+  deepestRead,
+
+  /// 存量历史：已收藏（含云端收藏或备注加成）。
+  favorited,
+
+  /// 存量历史：已下载到本地长期保存。
+  downloaded,
+
+  /// 存量历史：评分最高。
+  highestRated,
+
+  /// 存量历史：无更强交互信号，按最近浏览/收藏时间推选。
+  recent,
+}
+
+/// 画廊亮点摘要（最厚、最高分、年初首本、年末收官本、画师/原作代表作等）。
 class GalleryHighlight {
   const GalleryHighlight({
     required this.gid,
@@ -83,6 +110,13 @@ class GalleryHighlight {
     this.url,
     this.favcat,
     this.favNote,
+    this.sessionCount = 0,
+    this.totalDurationSec = 0,
+    this.pagesRead = 0,
+    this.completed = false,
+    this.isFavorited = false,
+    this.isDownloaded = false,
+    this.pickReason,
   });
 
   final String gid;
@@ -96,6 +130,69 @@ class GalleryHighlight {
   final String? url;
   final String? favcat;
   final String? favNote;
+
+  /// Phase 3 统计的当年阅读会话次数（无会话埋点时为 0）。
+  final int sessionCount;
+
+  /// Phase 3 统计的累计阅读时长秒数（无会话埋点时为 0）。
+  final int totalDurationSec;
+
+  /// 估算或实测累计阅读页数。
+  final int pagesRead;
+
+  /// 是否已完读。
+  final bool completed;
+
+  /// 是否已收藏（本地历史收藏标记或云端收藏命中）。
+  final bool isFavorited;
+
+  /// 是否命中本地下载任务。
+  final bool isDownloaded;
+
+  /// 代表作选作依据（仅作为代表作返回时填充）。
+  final RepresentativePickReason? pickReason;
+
+  GalleryHighlight copyWith({
+    String? gid,
+    String? token,
+    String? title,
+    String? imgUrl,
+    String? category,
+    int? filecount,
+    double? rating,
+    int? timestampMs,
+    String? url,
+    String? favcat,
+    String? favNote,
+    int? sessionCount,
+    int? totalDurationSec,
+    int? pagesRead,
+    bool? completed,
+    bool? isFavorited,
+    bool? isDownloaded,
+    RepresentativePickReason? pickReason,
+  }) {
+    return GalleryHighlight(
+      gid: gid ?? this.gid,
+      token: token ?? this.token,
+      title: title ?? this.title,
+      imgUrl: imgUrl ?? this.imgUrl,
+      category: category ?? this.category,
+      filecount: filecount ?? this.filecount,
+      rating: rating ?? this.rating,
+      timestampMs: timestampMs ?? this.timestampMs,
+      url: url ?? this.url,
+      favcat: favcat ?? this.favcat,
+      favNote: favNote ?? this.favNote,
+      sessionCount: sessionCount ?? this.sessionCount,
+      totalDurationSec: totalDurationSec ?? this.totalDurationSec,
+      pagesRead: pagesRead ?? this.pagesRead,
+      completed: completed ?? this.completed,
+      isFavorited: isFavorited ?? this.isFavorited,
+      isDownloaded: isDownloaded ?? this.isDownloaded,
+      pickReason: pickReason ?? this.pickReason,
+    );
+  }
 }
 
 /// 年度阅读总览指标。
@@ -299,6 +396,7 @@ class TagRankItem {
     required this.favCount,
     required this.totalCount,
     required this.favConversionRate,
+    this.representative,
   });
 
   final String namespace;
@@ -310,6 +408,27 @@ class TagRankItem {
 
   /// 收藏转化率（0.0 ~ 1.0）。
   final double favConversionRate;
+
+  /// 最能代表该原作/角色/标签的作品摘要（含智能选作依据）。
+  final GalleryHighlight? representative;
+}
+
+/// 「身体很诚实」XP 对比洞察：致命开关 vs 嘴上不收偷偷在刷。
+class XpContrastInsights {
+  const XpContrastInsights({
+    this.fatalSwitchTag,
+    this.secretCravingTag,
+  });
+
+  static const empty = XpContrastInsights();
+
+  /// 致命开关（见一本收一本）：高频浏览且收藏转化率最高的非噪声 XP 标签。
+  final TagRankItem? fatalSwitchTag;
+
+  /// 嘴上不收、偷偷在刷：高频浏览但收藏转化率极低的非噪声 XP 标签。
+  final TagRankItem? secretCravingTag;
+
+  bool get hasAny => fatalSwitchTag != null || secretCravingTag != null;
 }
 
 /// 单套年度称号文案。
@@ -517,6 +636,7 @@ class AnnualReportData {
     required this.topParodies,
     required this.topCharacters,
     required this.topXpTags,
+    this.xpContrastInsights = XpContrastInsights.empty,
     required this.titles,
     required this.collectionRecap,
     required this.sessionTelemetry,
@@ -534,6 +654,7 @@ class AnnualReportData {
   final List<TagRankItem> topParodies;
   final List<TagRankItem> topCharacters;
   final List<TagRankItem> topXpTags;
+  final XpContrastInsights xpContrastInsights;
   final AnnualTitlePair titles;
   final CollectionRecap collectionRecap;
   final SessionTelemetryStats sessionTelemetry;

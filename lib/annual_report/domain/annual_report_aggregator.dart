@@ -11,6 +11,7 @@ import 'annual_report_title_generator.dart';
 /// 完全不依赖 Flutter Widgets / GetX / Isar，可直接放入 `Isolate.run` 执行。
 abstract final class AnnualReportAggregator {
   static const int defaultTopLimit = 20;
+  static const int xpContrastPoolLimit = 30;
 
   /// 顶层同步入口（便于作为 `Isolate.run(() => AnnualReportAggregator.aggregate(input))` 目标）。
   static AnnualReportData aggregate(AnnualReportAggregateInput input) {
@@ -50,6 +51,22 @@ abstract final class AnnualReportAggregator {
             .toList(growable: false)
         : const <_FusedCloudFav>[];
     final cloudFavGidSet = fusedCloudFavs.map((e) => e.gid).toSet();
+    final downloadedGidSet = input.config.includeDownloads
+        ? input.downloadTasks
+            .map((t) => t.gid.trim())
+            .where((g) => g.isNotEmpty)
+            .toSet()
+        : const <String>{};
+
+    // 为每部参与统计的画廊预构建投入度画像，供创作者 / 原作 / 角色 / 标签智能选代表作。
+    final engagementProfiles = _buildEngagementProfiles(
+      historyItems: input.historyItems,
+      fusedCloudFavs: fusedCloudFavs,
+      galleryCaches: input.galleryCaches,
+      sessionsByGid: sessionsByGid,
+      cloudFavGidSet: cloudFavGidSet,
+      downloadedGidSet: downloadedGidSet,
+    );
 
     // 4) 年度阅读总览 & 12 个月 / 24 小时分布。
     final monthlyBrowsed = List<int>.filled(12, 0);
@@ -274,6 +291,7 @@ abstract final class AnnualReportAggregator {
     final topCreators = _buildCreatorRanking(
       readItems: readRecordsForComparison,
       favItems: favRecordsForComparison,
+      engagementProfiles: engagementProfiles,
       tagTranslations: input.tagTranslations,
       translateTags: config.translateTags,
       limit: defaultTopLimit,
@@ -282,9 +300,11 @@ abstract final class AnnualReportAggregator {
     final tagRanks = _buildTagRankings(
       readItems: readRecordsForComparison,
       favItems: favRecordsForComparison,
+      engagementProfiles: engagementProfiles,
       tagTranslations: input.tagTranslations,
       translateTags: config.translateTags,
       limit: defaultTopLimit,
+      xpPoolLimit: xpContrastPoolLimit,
     );
 
     // 7) 收藏与囤积回顾（离线口径 + 云端融合口径）。
@@ -293,6 +313,12 @@ abstract final class AnnualReportAggregator {
       historyFavoritedCount: historyFavoritedCount,
       fusedCloudFavs: fusedCloudFavs,
       useCloud: useCloud,
+    );
+
+    // 7.5) 「身体很诚实」XP 对比洞察（致命开关 vs 嘴上不收偷偷在刷）。
+    final xpContrastInsights = _buildXpContrastInsights(
+      xpPool: tagRanks.xpContrastPool,
+      baselineFavRate: collectionRecap.historyFavConversionRate,
     );
 
     // 8) Phase 3 增强统计（有阅读会话数据才启用）。
@@ -309,6 +335,7 @@ abstract final class AnnualReportAggregator {
       categories: categories,
       topCreators: topCreators,
       topXpTags: tagRanks.xpTags,
+      xpContrastInsights: xpContrastInsights,
       collectionRecap: collectionRecap,
       sessionTelemetry: sessionTelemetry,
     );
@@ -335,6 +362,7 @@ abstract final class AnnualReportAggregator {
       topParodies: tagRanks.parodies,
       topCharacters: tagRanks.characters,
       topXpTags: tagRanks.xpTags,
+      xpContrastInsights: xpContrastInsights,
       titles: titles,
       collectionRecap: collectionRecap,
       sessionTelemetry: sessionTelemetry,
@@ -771,9 +799,295 @@ abstract final class AnnualReportAggregator {
     return extracted;
   }
 
+  static Map<String, _GalleryEngagementProfile> _buildEngagementProfiles({
+    required List<AnnualReportGalleryItem> historyItems,
+    required List<_FusedCloudFav> fusedCloudFavs,
+    required Map<String, AnnualReportCacheItem> galleryCaches,
+    required Map<String, List<AnnualReportSessionItem>> sessionsByGid,
+    required Set<String> cloudFavGidSet,
+    required Set<String> downloadedGidSet,
+  }) {
+    final baseByGid = <String, GalleryHighlight>{};
+    final favNoteByGid = <String, bool>{};
+
+    for (final item in historyItems) {
+      if (item.gid.isEmpty) {
+        continue;
+      }
+      baseByGid[item.gid] = _highlightFromGallery(item);
+      if (item.favNote != null && item.favNote!.trim().isNotEmpty) {
+        favNoteByGid[item.gid] = true;
+      }
+    }
+
+    for (final fav in fusedCloudFavs) {
+      if (fav.gid.isEmpty) {
+        continue;
+      }
+      final existing = baseByGid[fav.gid];
+      if (existing == null) {
+        baseByGid[fav.gid] = fav.highlight;
+      } else {
+        baseByGid[fav.gid] = existing.copyWith(
+          token: existing.token.isNotEmpty ? existing.token : fav.token,
+          title: existing.title.isNotEmpty ? existing.title : fav.title,
+          imgUrl: existing.imgUrl.trim().isNotEmpty
+              ? existing.imgUrl
+              : fav.imgUrl,
+          category:
+              existing.category.isNotEmpty ? existing.category : fav.category,
+          filecount:
+              existing.filecount > 0 ? existing.filecount : fav.filecount,
+          rating: existing.rating ?? fav.rating,
+          timestampMs: math.max(existing.timestampMs ?? 0, fav.favTime),
+          favcat: (existing.favcat?.isNotEmpty ?? false)
+              ? existing.favcat
+              : (fav.favcat.isEmpty ? null : fav.favcat),
+          favNote: (existing.favNote?.trim().isNotEmpty ?? false)
+              ? existing.favNote
+              : fav.favNote,
+        );
+      }
+      if (fav.favNote != null && fav.favNote!.trim().isNotEmpty) {
+        favNoteByGid[fav.gid] = true;
+      }
+    }
+
+    final historyMap = <String, AnnualReportGalleryItem>{
+      for (final h in historyItems)
+        if (h.gid.isNotEmpty) h.gid: h,
+    };
+
+    final profiles = <String, _GalleryEngagementProfile>{};
+    for (final entry in baseByGid.entries) {
+      final gid = entry.key;
+      final base = entry.value;
+      final hist = historyMap[gid];
+      final cache = galleryCaches[gid];
+      final sessions = sessionsByGid[gid] ?? const <AnnualReportSessionItem>[];
+
+      int sessionDurationSec = 0;
+      int sessionPagesRead = 0;
+      bool sessionCompleted = false;
+      int maxSessionTotal = 0;
+      int latestSessionTs = 0;
+      for (final s in sessions) {
+        sessionDurationSec += math.max(0, s.durationSec);
+        sessionPagesRead += math.max(0, s.pagesRead);
+        if (s.completed) {
+          sessionCompleted = true;
+        }
+        if (s.totalPages > maxSessionTotal) {
+          maxSessionTotal = s.totalPages;
+        }
+        final ts = math.max(s.endTime, s.startTime);
+        if (ts > latestSessionTs) {
+          latestSessionTs = ts;
+        }
+      }
+
+      final hasCacheProgress =
+          cache != null && cache.lastIndex != null && cache.lastIndex! >= 0;
+      final totalPages =
+          base.filecount > 0 ? base.filecount : maxSessionTotal;
+      int cachePages = 0;
+      if (hasCacheProgress) {
+        final rawPages = cache.lastIndex! + 1;
+        cachePages =
+            totalPages > 0 ? math.min(rawPages, totalPages) : rawPages;
+      }
+
+      final pagesRead = math.max(cachePages, sessionPagesRead);
+      final cacheCompleted = hasCacheProgress &&
+          totalPages > 0 &&
+          cache.lastIndex! + 1 >= totalPages;
+      final completed = sessionCompleted || cacheCompleted;
+
+      final isFavorited = cloudFavGidSet.contains(gid) ||
+          (base.favcat != null && base.favcat!.trim().isNotEmpty) ||
+          (hist != null && _isHistoryFavorited(hist, cloudFavGidSet));
+      final hasFavNote = favNoteByGid[gid] ?? false;
+      final isDownloaded = downloadedGidSet.contains(gid);
+      final timestampMs = math.max(base.timestampMs ?? 0, latestSessionTs);
+
+      profiles[gid] = _GalleryEngagementProfile(
+        gid: gid,
+        highlight: base.copyWith(
+          timestampMs: timestampMs > 0 ? timestampMs : base.timestampMs,
+          sessionCount: sessions.length,
+          totalDurationSec: sessionDurationSec,
+          pagesRead: pagesRead,
+          completed: completed,
+          isFavorited: isFavorited,
+          isDownloaded: isDownloaded,
+        ),
+        hasCover: base.imgUrl.trim().isNotEmpty,
+        sessionCount: sessions.length,
+        totalDurationSec: sessionDurationSec,
+        totalSessionPagesRead: sessionPagesRead,
+        pagesRead: pagesRead,
+        completed: completed,
+        isFavorited: isFavorited,
+        hasFavNote: hasFavNote,
+        isDownloaded: isDownloaded,
+        rating: base.rating ?? 0.0,
+        timestampMs: timestampMs,
+      );
+    }
+
+    return profiles;
+  }
+
+  /// 两层透明代表作智能选作算法：
+  /// 1. 封面优先：存在 `imgUrl` 非空的候选时仅在有封面池内竞争；
+  /// 2. 第一优先级（Phase 3 会话数据）：按 `sessionCount` -> `totalDurationSec` -> `totalSessionPagesRead` 选出，
+  ///    `sessionCount >= 2` 标 `mostReread`，否则标 `longestDuration`；
+  /// 3. 第二优先级（存量历史）：综合完读、对数平滑页数、收藏(+备注)、下载、评分与时间评分决胜，
+  ///    并诚实标注主导信号对应的 [RepresentativePickReason]。
+  static GalleryHighlight? _pickRepresentative(
+    Iterable<String> candidateGids,
+    Map<String, _GalleryEngagementProfile> profiles,
+  ) {
+    final allCandidates = <_GalleryEngagementProfile>[];
+    for (final gid in candidateGids) {
+      final profile = profiles[gid];
+      if (profile != null) {
+        allCandidates.add(profile);
+      }
+    }
+    if (allCandidates.isEmpty) {
+      return null;
+    }
+
+    final withCover =
+        allCandidates.where((c) => c.hasCover).toList(growable: false);
+    final pool = withCover.isNotEmpty ? withCover : allCandidates;
+
+    // 第一优先级：Phase 3 真实阅读会话数据。
+    final withSessions =
+        pool.where((c) => c.sessionCount > 0).toList(growable: false);
+    if (withSessions.isNotEmpty) {
+      final sorted = List<_GalleryEngagementProfile>.of(withSessions)
+        ..sort((a, b) {
+          final sessCmp = b.sessionCount.compareTo(a.sessionCount);
+          if (sessCmp != 0) {
+            return sessCmp;
+          }
+          final durCmp = b.totalDurationSec.compareTo(a.totalDurationSec);
+          if (durCmp != 0) {
+            return durCmp;
+          }
+          final pagesCmp =
+              b.totalSessionPagesRead.compareTo(a.totalSessionPagesRead);
+          if (pagesCmp != 0) {
+            return pagesCmp;
+          }
+          if (a.isFavorited != b.isFavorited) {
+            return b.isFavorited ? 1 : -1;
+          }
+          final tsCmp = b.timestampMs.compareTo(a.timestampMs);
+          if (tsCmp != 0) {
+            return tsCmp;
+          }
+          return a.gid.compareTo(b.gid);
+        });
+      final winner = sorted.first;
+      final reason = winner.sessionCount >= 2
+          ? RepresentativePickReason.mostReread
+          : (winner.totalDurationSec > 0
+              ? RepresentativePickReason.longestDuration
+              : _inferHistoricalPickReason(winner));
+      return winner.highlight.copyWith(pickReason: reason);
+    }
+
+    // 第二优先级：存量历史智能综合评分推选（绝不虚标重刷/停留）。
+    final scored = pool
+        .map((c) => (profile: c, score: _computeHistoricalScore(c)))
+        .toList(growable: false)
+      ..sort((a, b) {
+        final scoreDiff = b.score - a.score;
+        if (scoreDiff.abs() > 1e-6) {
+          return scoreDiff > 0 ? 1 : -1;
+        }
+        if (a.profile.isFavorited != b.profile.isFavorited) {
+          return b.profile.isFavorited ? 1 : -1;
+        }
+        if (a.profile.completed != b.profile.completed) {
+          return b.profile.completed ? 1 : -1;
+        }
+        final pagesCmp = b.profile.pagesRead.compareTo(a.profile.pagesRead);
+        if (pagesCmp != 0) {
+          return pagesCmp;
+        }
+        final ratingCmp = b.profile.rating.compareTo(a.profile.rating);
+        if (ratingCmp != 0) {
+          return ratingCmp;
+        }
+        final tsCmp = b.profile.timestampMs.compareTo(a.profile.timestampMs);
+        if (tsCmp != 0) {
+          return tsCmp;
+        }
+        return a.profile.gid.compareTo(b.profile.gid);
+      });
+
+    final winner = scored.first.profile;
+    return winner.highlight.copyWith(
+      pickReason: _inferHistoricalPickReason(winner),
+    );
+  }
+
+  static double _computeHistoricalScore(_GalleryEngagementProfile p) {
+    final completedScore = p.completed ? 36.0 : 0.0;
+    final depthScore = p.pagesRead > 0
+        ? math.min(28.0, math.log(p.pagesRead + 1) * 6.5)
+        : 0.0;
+    final favScore =
+        p.isFavorited ? (26.0 + (p.hasFavNote ? 10.0 : 0.0)) : 0.0;
+    final synergyScore = (p.completed && p.isFavorited) ? 8.0 : 0.0;
+    final downloadScore = p.isDownloaded ? 18.0 : 0.0;
+    final ratingScore = p.rating > 0 ? p.rating.clamp(0.0, 5.0) * 3.0 : 0.0;
+    return completedScore +
+        depthScore +
+        favScore +
+        synergyScore +
+        downloadScore +
+        ratingScore;
+  }
+
+  static RepresentativePickReason _inferHistoricalPickReason(
+    _GalleryEngagementProfile p,
+  ) {
+    if (p.completed && p.isFavorited) {
+      return RepresentativePickReason.completedFavorited;
+    }
+    final readScore = (p.completed ? 36.0 : 0.0) +
+        (p.pagesRead > 0
+            ? math.min(28.0, math.log(p.pagesRead + 1) * 6.5)
+            : 0.0);
+    final favScore =
+        p.isFavorited ? (26.0 + (p.hasFavNote ? 10.0 : 0.0)) : 0.0;
+    final dlScore = p.isDownloaded ? 18.0 : 0.0;
+    final ratingScore = p.rating > 0 ? p.rating.clamp(0.0, 5.0) * 3.0 : 0.0;
+
+    if (readScore > 0 && readScore >= favScore && readScore >= dlScore) {
+      return RepresentativePickReason.deepestRead;
+    }
+    if (p.isFavorited && favScore >= dlScore) {
+      return RepresentativePickReason.favorited;
+    }
+    if (p.isDownloaded) {
+      return RepresentativePickReason.downloaded;
+    }
+    if (ratingScore > 0) {
+      return RepresentativePickReason.highestRated;
+    }
+    return RepresentativePickReason.recent;
+  }
+
   static List<CreatorRankItem> _buildCreatorRanking({
     required List<_ComparableGalleryMeta> readItems,
     required List<_ComparableGalleryMeta> favItems,
+    required Map<String, _GalleryEngagementProfile> engagementProfiles,
     required Map<String, String> tagTranslations,
     required bool translateTags,
     required int limit,
@@ -806,7 +1120,6 @@ abstract final class AnnualReportAggregator {
           bucket.readGids.add(item.gid);
         }
         bucket.allGids.add(item.gid);
-        bucket.representative ??= item.highlight;
       }
     }
 
@@ -827,7 +1140,7 @@ abstract final class AnnualReportAggregator {
             readCount: b.readGids.length,
             favCount: b.favGids.length,
             totalCount: b.allGids.length,
-            representative: b.representative,
+            representative: _pickRepresentative(b.allGids, engagementProfiles),
           ),
         )
         .toList()
@@ -850,12 +1163,15 @@ abstract final class AnnualReportAggregator {
     List<TagRankItem> parodies,
     List<TagRankItem> characters,
     List<TagRankItem> xpTags,
+    List<TagRankItem> xpContrastPool,
   }) _buildTagRankings({
     required List<_ComparableGalleryMeta> readItems,
     required List<_ComparableGalleryMeta> favItems,
+    required Map<String, _GalleryEngagementProfile> engagementProfiles,
     required Map<String, String> tagTranslations,
     required bool translateTags,
     required int limit,
+    required int xpPoolLimit,
   }) {
     final parodyBuckets = <String, _TagBucket>{};
     final characterBuckets = <String, _TagBucket>{};
@@ -876,9 +1192,6 @@ abstract final class AnnualReportAggregator {
 
         Map<String, _TagBucket>? targetMap;
         if (ns == 'parody') {
-          if (key == 'original') {
-            // 原创同人允许保留在 parody 中，或视作正常条目统计。
-          }
           targetMap = parodyBuckets;
         } else if (ns == 'character') {
           targetMap = characterBuckets;
@@ -927,7 +1240,10 @@ abstract final class AnnualReportAggregator {
       absorb(item, isFav: true);
     }
 
-    List<TagRankItem> finalize(Map<String, _TagBucket> map) {
+    List<TagRankItem> finalize(
+      Map<String, _TagBucket> map, {
+      required int takeLimit,
+    }) {
       final list = map.values
           .map((b) {
             final readCount = b.readGids.length;
@@ -952,6 +1268,8 @@ abstract final class AnnualReportAggregator {
               favCount: favCount,
               totalCount: totalCount,
               favConversionRate: favRate.clamp(0.0, 1.0),
+              representative:
+                  _pickRepresentative(b.allGids, engagementProfiles),
             );
           })
           .toList()
@@ -966,13 +1284,112 @@ abstract final class AnnualReportAggregator {
           }
           return a.key.compareTo(b.key);
         });
-      return List<TagRankItem>.unmodifiable(list.take(limit));
+      return List<TagRankItem>.unmodifiable(list.take(takeLimit));
     }
 
+    final xpPool = finalize(
+      xpBuckets,
+      takeLimit: math.max(limit, xpPoolLimit),
+    );
     return (
-      parodies: finalize(parodyBuckets),
-      characters: finalize(characterBuckets),
-      xpTags: finalize(xpBuckets),
+      parodies: finalize(parodyBuckets, takeLimit: limit),
+      characters: finalize(characterBuckets, takeLimit: limit),
+      xpTags: List<TagRankItem>.unmodifiable(xpPool.take(limit)),
+      xpContrastPool: xpPool,
+    );
+  }
+
+  /// 构建「身体很诚实」XP 对比洞察：
+  /// - `fatalSwitchTag`：`readCount >= 3`（不足时兜底 `>= 2`）且 `favConversionRate > 0` 的最高转化率标签；
+  /// - `secretCravingTag`：`readCount >= 4`（不足时兜底 `>= 3`）、不与 `fatalSwitchTag` 重复、
+  ///   且 `favConversionRate` 明显偏低（`<= 0.15` 或远低于整体收藏率）的最低转化率高频标签。
+  static XpContrastInsights _buildXpContrastInsights({
+    required List<TagRankItem> xpPool,
+    required double baselineFavRate,
+  }) {
+    if (xpPool.isEmpty) {
+      return XpContrastInsights.empty;
+    }
+
+    // 1) 致命开关（见一本收一本）
+    List<TagRankItem> fatalCandidates = xpPool
+        .where((t) => t.readCount >= 3 && t.favConversionRate > 0)
+        .toList(growable: false);
+    if (fatalCandidates.isEmpty) {
+      fatalCandidates = xpPool
+          .where((t) => t.readCount >= 2 && t.favConversionRate > 0)
+          .toList(growable: false);
+    }
+
+    TagRankItem? fatalSwitchTag;
+    if (fatalCandidates.isNotEmpty) {
+      final sorted = List<TagRankItem>.of(fatalCandidates)
+        ..sort((a, b) {
+          final rateDiff = b.favConversionRate - a.favConversionRate;
+          if (rateDiff.abs() > 1e-6) {
+            return rateDiff > 0 ? 1 : -1;
+          }
+          final favCmp = b.favCount.compareTo(a.favCount);
+          if (favCmp != 0) {
+            return favCmp;
+          }
+          final readCmp = b.readCount.compareTo(a.readCount);
+          if (readCmp != 0) {
+            return readCmp;
+          }
+          return a.key.compareTo(b.key);
+        });
+      fatalSwitchTag = sorted.first;
+    }
+
+    // 2) 嘴上不收、偷偷在刷
+    bool isLowFavRate(TagRankItem t) {
+      if (t.favConversionRate <= 0.15) {
+        return true;
+      }
+      return baselineFavRate > 0.25 &&
+          t.favConversionRate < 0.5 &&
+          t.favConversionRate <= baselineFavRate * 0.45;
+    }
+
+    bool notSameAsFatal(TagRankItem t) {
+      if (fatalSwitchTag == null) {
+        return true;
+      }
+      return !(t.namespace == fatalSwitchTag.namespace &&
+          t.key == fatalSwitchTag.key);
+    }
+
+    List<TagRankItem> secretCandidates = xpPool
+        .where((t) => t.readCount >= 4 && notSameAsFatal(t) && isLowFavRate(t))
+        .toList(growable: false);
+    if (secretCandidates.isEmpty) {
+      secretCandidates = xpPool
+          .where(
+              (t) => t.readCount >= 3 && notSameAsFatal(t) && isLowFavRate(t))
+          .toList(growable: false);
+    }
+
+    TagRankItem? secretCravingTag;
+    if (secretCandidates.isNotEmpty) {
+      final sorted = List<TagRankItem>.of(secretCandidates)
+        ..sort((a, b) {
+          final rateDiff = a.favConversionRate - b.favConversionRate;
+          if (rateDiff.abs() > 1e-6) {
+            return rateDiff > 0 ? 1 : -1;
+          }
+          final readCmp = b.readCount.compareTo(a.readCount);
+          if (readCmp != 0) {
+            return readCmp;
+          }
+          return a.key.compareTo(b.key);
+        });
+      secretCravingTag = sorted.first;
+    }
+
+    return XpContrastInsights(
+      fatalSwitchTag: fatalSwitchTag,
+      secretCravingTag: secretCravingTag,
     );
   }
 
@@ -1391,6 +1808,38 @@ class _ExtractedCreator {
   final String? namespace;
 }
 
+class _GalleryEngagementProfile {
+  const _GalleryEngagementProfile({
+    required this.gid,
+    required this.highlight,
+    required this.hasCover,
+    required this.sessionCount,
+    required this.totalDurationSec,
+    required this.totalSessionPagesRead,
+    required this.pagesRead,
+    required this.completed,
+    required this.isFavorited,
+    required this.hasFavNote,
+    required this.isDownloaded,
+    required this.rating,
+    required this.timestampMs,
+  });
+
+  final String gid;
+  final GalleryHighlight highlight;
+  final bool hasCover;
+  final int sessionCount;
+  final int totalDurationSec;
+  final int totalSessionPagesRead;
+  final int pagesRead;
+  final bool completed;
+  final bool isFavorited;
+  final bool hasFavNote;
+  final bool isDownloaded;
+  final double rating;
+  final int timestampMs;
+}
+
 class _CreatorBucket {
   _CreatorBucket({
     required this.name,
@@ -1406,7 +1855,6 @@ class _CreatorBucket {
   final Set<String> readGids = <String>{};
   final Set<String> favGids = <String>{};
   final Set<String> allGids = <String>{};
-  GalleryHighlight? representative;
 }
 
 class _TagBucket {
