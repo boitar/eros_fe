@@ -7449,10 +7449,10 @@ class L10n {
     );
   }
 
-  /// `When One-Step Favorite is also on, tapping checks enabled rules first and falls back to One-Step Favorite if no rules are enabled.`
+  /// `When One-Step Favorite is also on, tapping checks enabled rules first; with no enabled rules, it uses One-Step Favorite unless Fixed Folder fallback is set.`
   String get fav_rule_coexist_tap_hint {
     return Intl.message(
-      'When One-Step Favorite is also on, tapping checks enabled rules first and falls back to One-Step Favorite if no rules are enabled.',
+      'When One-Step Favorite is also on, tapping checks enabled rules first; with no enabled rules, it uses One-Step Favorite unless Fixed Folder fallback is set.',
       name: 'fav_rule_coexist_tap_hint',
       desc: '',
       args: [],

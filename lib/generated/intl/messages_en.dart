@@ -784,7 +784,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "When One-Step Favorite is also on, tapping uses One-Step Favorite and long-pressing triggers Rule Favorites.",
     ),
     "fav_rule_coexist_tap_hint": MessageLookupByLibrary.simpleMessage(
-      "When One-Step Favorite is also on, tapping checks enabled rules first and falls back to One-Step Favorite if no rules are enabled.",
+      "When One-Step Favorite is also on, tapping checks enabled rules first; with no enabled rules, it uses One-Step Favorite unless Fixed Folder fallback is set.",
     ),
     "fav_rule_conditions": MessageLookupByLibrary.simpleMessage("Conditions"),
     "fav_rule_count_items": m34,

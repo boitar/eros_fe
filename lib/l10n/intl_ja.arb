@@ -867,7 +867,7 @@
   "fav_rule_status_disabled": "オフ",
   "fav_rule_enable": "ルールお気に入りを有効にする",
   "fav_rule_enable_desc": "一致したルールのフォルダへワンステップで保存",
-  "fav_rule_coexist_tap_hint": "ワンステップお気に入りもオンの場合、タップ時は有効なルールを優先し、有効なルールがなければワンステップお気に入りで保存します。",
+  "fav_rule_coexist_tap_hint": "ワンステップお気に入りもオンの場合、タップ時は有効なルールを優先し、有効なルールがない場合は固定フォルダ設定時を除きワンステップお気に入りで保存します。",
   "fav_rule_coexist_long_press_hint": "ワンステップお気に入りもオンの場合、タップでワンステップお気に入り、長押しでルールお気に入りが動作します。",
   "fav_rule_section_trigger": "トリガーとフォールバック",
   "fav_rule_trigger": "トリガー操作",

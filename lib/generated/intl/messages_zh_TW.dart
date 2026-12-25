@@ -635,7 +635,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "與單點收藏同時開啟時，單擊直接單點收藏，長按觸發規則收藏",
     ),
     "fav_rule_coexist_tap_hint": MessageLookupByLibrary.simpleMessage(
-      "與單點收藏同時開啟時，單擊優先比對已啟用規則；無啟用規則時沿用單點收藏",
+      "與單點收藏同時開啟時，單擊優先比對已啟用規則；無啟用規則時（未設固定收藏夾備援）沿用單點收藏",
     ),
     "fav_rule_conditions": MessageLookupByLibrary.simpleMessage("條件"),
     "fav_rule_count_items": m34,

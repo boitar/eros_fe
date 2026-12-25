@@ -668,7 +668,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "ワンステップお気に入りもオンの場合、タップでワンステップお気に入り、長押しでルールお気に入りが動作します。",
     ),
     "fav_rule_coexist_tap_hint": MessageLookupByLibrary.simpleMessage(
-      "ワンステップお気に入りもオンの場合、タップ時は有効なルールを優先し、有効なルールがなければワンステップお気に入りで保存します。",
+      "ワンステップお気に入りもオンの場合、タップ時は有効なルールを優先し、有効なルールがない場合は固定フォルダ設定時を除きワンステップお気に入りで保存します。",
     ),
     "fav_rule_conditions": MessageLookupByLibrary.simpleMessage("条件"),
     "fav_rule_count_items": m34,

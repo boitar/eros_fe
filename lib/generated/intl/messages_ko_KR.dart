@@ -685,7 +685,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "원스텝 즐겨찾기도 켜져 있으면 탭은 원스텝 즐겨찾기로, 길게 누르기는 규칙 즐겨찾기로 동작합니다.",
     ),
     "fav_rule_coexist_tap_hint": MessageLookupByLibrary.simpleMessage(
-      "원스텝 즐겨찾기도 켜져 있으면 탭할 때 활성 규칙을 먼저 확인하며, 활성 규칙이 없으면 원스텝 즐겨찾기로 저장합니다.",
+      "원스텝 즐겨찾기도 켜져 있으면 탭할 때 활성 규칙을 먼저 확인하며, 활성 규칙이 없으면 고정 폴더 대체가 아닐 때 원스텝 즐겨찾기로 저장합니다.",
     ),
     "fav_rule_conditions": MessageLookupByLibrary.simpleMessage("조건"),
     "fav_rule_count_items": m34,

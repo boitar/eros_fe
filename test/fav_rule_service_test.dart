@@ -186,6 +186,64 @@ void main() {
       expect(syncCalls, 0);
     });
 
+    test(
+        'v3 preserves explicit v2 longPress zero-rule config with fallback last and stays idempotent on reload',
+        () {
+      var stored = jsonEncode(<String, dynamic>{
+        'version': 2,
+        'enabled': true,
+        'trigger': 'longPress',
+        'fallback': 'last',
+        'fallbackFavcat': '0',
+        'existing': 'move',
+        'listMenuStyle': 'contextMenu',
+        'pickerStyle': 'grid',
+        'migratedFromOneStep': true,
+        'showMigrationBanner': false,
+        'rules': <Map<String, dynamic>>[],
+      });
+      var oneStepFlag = false;
+      var syncCalls = 0;
+      final service = FavRuleService(
+        readJson: () => stored,
+        writeJson: (json) async => stored = json,
+        readLegacyOneStep: () => oneStepFlag,
+        syncLegacyOneStep: (val) {
+          syncCalls++;
+          oneStepFlag = val;
+        },
+        readLegacyFavPicker: () => false,
+      );
+
+      service.loadAndMigrate();
+      expect(service.config.version, FavRuleConfig.currentVersion);
+      expect(service.config.enabled, isTrue);
+      expect(service.config.trigger, FavRuleTrigger.longPress);
+      expect(service.config.fallback, FavRuleFallback.last);
+      expect(service.config.rules, isEmpty);
+      expect(oneStepFlag, isFalse);
+      expect(syncCalls, 0);
+
+      // Reloading stays idempotent and keeps every user choice intact.
+      final reloaded = FavRuleService(
+        readJson: () => stored,
+        writeJson: (json) async => stored = json,
+        readLegacyOneStep: () => oneStepFlag,
+        syncLegacyOneStep: (val) {
+          syncCalls++;
+          oneStepFlag = val;
+        },
+        readLegacyFavPicker: () => false,
+      );
+      reloaded.loadAndMigrate();
+      expect(reloaded.config.version, FavRuleConfig.currentVersion);
+      expect(reloaded.config.enabled, isTrue);
+      expect(reloaded.config.trigger, FavRuleTrigger.longPress);
+      expect(reloaded.config.fallback, FavRuleFallback.last);
+      expect(oneStepFlag, isFalse);
+      expect(syncCalls, 0);
+    });
+
     test('upgrades v1 stored config to v2 tap trigger even when unmigrated', () {
       var stored = jsonEncode(<String, dynamic>{
         'version': 1,

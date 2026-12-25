@@ -816,15 +816,11 @@ class GalleryItemController extends GetxController {
     final ruleService =
         Get.isRegistered<FavRuleService>() ? Get.find<FavRuleService>() : null;
     final oneStepEnabled = _ehSettingService.isFavLongTap.value;
-    final hasEnabledRules = ruleService != null &&
-        ruleService.enabled &&
-        ruleService.config.enabledRuleCount > 0;
     final rulesActive = ruleService != null &&
-        ruleService.enabled &&
-        (hasEnabledRules ||
-            (ruleService.config.fallback != FavRuleFallback.picker &&
-                !(oneStepEnabled &&
-                    ruleService.config.fallback == FavRuleFallback.last)));
+        ruleService.shouldRunRulesForGesture(
+          FavRuleTrigger.tap,
+          oneStepEnabled: oneStepEnabled,
+        );
     if (!rulesActive) {
       if (oneStepEnabled && _ehSettingService.lastFavcat.isNotEmpty) {
         await _saveOneStepFavorite();

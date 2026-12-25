@@ -171,31 +171,12 @@ class GalleryFavController extends GetxController {
 
   bool get _oneStepEnabled => _ehSettingService.isFavLongTap.value;
 
-  bool _shouldRunRuleFavFor(FavRuleTrigger gesture) {
-    final ruleService = _favRuleService;
-    if (ruleService == null || !ruleService.enabled) {
-      return false;
-    }
-    final cfg = ruleService.config;
-    if (cfg.trigger != gesture) {
-      return false;
-    }
-    if (cfg.enabledRuleCount > 0) {
-      return true;
-    }
-    if (cfg.fallback == FavRuleFallback.picker) {
-      return false;
-    }
-    // When both One-Step Favorite and Rule Favorites (tap) are on with zero
-    // enabled rules and fallback == last, let quiet One-Step Favorite handle
-    // taps without showing the rule-miss "New Rule" banner.
-    if (gesture == FavRuleTrigger.tap &&
-        _oneStepEnabled &&
-        cfg.fallback == FavRuleFallback.last) {
-      return false;
-    }
-    return true;
-  }
+  bool _shouldRunRuleFavFor(FavRuleTrigger gesture) =>
+      _favRuleService?.shouldRunRulesForGesture(
+        gesture,
+        oneStepEnabled: _oneStepEnabled,
+      ) ??
+      false;
 
   Future<void> _saveOneStep() async {
     final isLoggedIn =

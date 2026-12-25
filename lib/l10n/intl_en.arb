@@ -867,7 +867,7 @@
   "fav_rule_status_disabled": "Off",
   "fav_rule_enable": "Enable Rule Favorites",
   "fav_rule_enable_desc": "Save directly to the matching folder when a rule hits",
-  "fav_rule_coexist_tap_hint": "When One-Step Favorite is also on, tapping checks enabled rules first and falls back to One-Step Favorite if no rules are enabled.",
+  "fav_rule_coexist_tap_hint": "When One-Step Favorite is also on, tapping checks enabled rules first; with no enabled rules, it uses One-Step Favorite unless Fixed Folder fallback is set.",
   "fav_rule_coexist_long_press_hint": "When One-Step Favorite is also on, tapping uses One-Step Favorite and long-pressing triggers Rule Favorites.",
   "fav_rule_section_trigger": "Trigger & Fallback",
   "fav_rule_trigger": "Trigger Gesture",

@@ -186,7 +186,7 @@ void main() {
     Get.find<EhSettingService>().isFavLongTap.value = true;
     await tester.pumpAndSettle();
     expect(
-      find.text('与单点收藏同时开启时，单击优先匹配已启用规则；无启用规则时沿用单点收藏'),
+      find.text('与单点收藏同时开启时，单击优先匹配已启用规则；无启用规则时（未设固定收藏夹回退）沿用单点收藏'),
       findsOneWidget,
     );
 
@@ -245,7 +245,7 @@ void main() {
     expect(service.enabled, isFalse);
     expect(find.text('未开启'), findsOneWidget);
     expect(
-      find.text('与单点收藏同时开启时，单击优先匹配已启用规则；无启用规则时沿用单点收藏'),
+      find.text('与单点收藏同时开启时，单击优先匹配已启用规则；无启用规则时（未设固定收藏夹回退）沿用单点收藏'),
       findsNothing,
     );
 
@@ -253,7 +253,7 @@ void main() {
     await service.setEnabled(true);
     await tester.pumpAndSettle();
     expect(
-      find.text('与单点收藏同时开启时，单击优先匹配已启用规则；无启用规则时沿用单点收藏'),
+      find.text('与单点收藏同时开启时，单击优先匹配已启用规则；无启用规则时（未设固定收藏夹回退）沿用单点收藏'),
       findsOneWidget,
     );
 
@@ -336,6 +336,135 @@ void main() {
     expect(find.text('记住'), findsNothing);
     dismissAllToast(showAnim: false);
     await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets(
+      'List quick-favorite action aligns with detail tap priority when both options are enabled',
+      (tester) async {
+    String? stored;
+    final service = FavRuleService(
+      readJson: () => stored,
+      writeJson: (json) async => stored = json,
+      readLegacyOneStep: () => false,
+      readLegacyFavPicker: () => false,
+    );
+    service.loadAndMigrate();
+    await service.addRule(
+      const FavRule(
+        id: 'r_quick_align',
+        name: '画师精选',
+        favcat: '2',
+        conditions: <FavRuleCondition>[
+          FavRuleCondition(namespace: 'artist', value: 'mitsuki'),
+        ],
+      ),
+    );
+    await service.setTrigger(FavRuleTrigger.longPress);
+    await service.setListMenuStyle(FavListMenuStyle.contextMenu);
+    Get.put<FavRuleService>(service);
+    Get.find<EhSettingService>()
+      ..isFavLongTap.value = true
+      ..lastFavcat = '4';
+    Get.put<UserController>(_LoggedInUserController());
+    final fakeFav = _RecordingFavController()..pickerResult = null;
+    Get.put<FavController>(fakeFav);
+
+    final itemLongPress = GalleryItemController(
+      galleryProvider: const GalleryProvider(
+        gid: '1101',
+        token: 'tok1101',
+        englishTitle: 'Aligned LongPress Card',
+        category: 'Non-H',
+        tagsFromApi: <dynamic>['artist:mitsuki'],
+      ),
+    );
+
+    await tester.pumpWidget(
+      _wrapApp(
+        CupertinoPageScaffold(
+          child: Center(
+            child: SizedBox(
+              width: 160,
+              height: 236,
+              child: Builder(
+                builder: (cardCtx) => GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => itemLongPress.onLongPress(cardCtx),
+                  child: RepaintBoundary(
+                    child: Container(
+                      color: const Color(0xFF202126),
+                      alignment: Alignment.center,
+                      child: const Text('AlignedCard1'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // 1) Both on + trigger == longPress + matching rule:
+    //    Quick-bar "收藏夹" matches detail tap priority -> quiet One-Step save to '4'!
+    await tester.tap(find.text('AlignedCard1'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(kGalleryContextMenuRuleBannerKey), findsOneWidget);
+    await tester.tap(find.text('收藏夹'));
+    await tester.pumpAndSettle();
+    expect(fakeFav.savedFavcats, <String>['4']);
+    expect(fakeFav.pickerOpened, 0);
+    expect(find.text('撤销'), findsNothing);
+
+    // 2) Switch to trigger == tap + matching rule:
+    //    Quick-bar "收藏夹" prioritizes Rule Favorites -> saves to rule folder '2'!
+    await service.setTrigger(FavRuleTrigger.tap);
+    final itemTap = GalleryItemController(
+      galleryProvider: const GalleryProvider(
+        gid: '1102',
+        token: 'tok1102',
+        englishTitle: 'Aligned Tap Card',
+        category: 'Non-H',
+        tagsFromApi: <dynamic>['artist:mitsuki'],
+      ),
+    );
+    await tester.pumpWidget(
+      _wrapApp(
+        CupertinoPageScaffold(
+          child: Center(
+            child: SizedBox(
+              width: 160,
+              height: 236,
+              child: Builder(
+                builder: (cardCtx) => GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => itemTap.onLongPress(cardCtx),
+                  child: RepaintBoundary(
+                    child: Container(
+                      color: const Color(0xFF202126),
+                      alignment: Alignment.center,
+                      child: const Text('AlignedCard2'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('AlignedCard2'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('收藏夹'));
+    await tester.pumpAndSettle();
+    expect(fakeFav.savedFavcats, <String>['4', '2']);
+    expect(find.text('撤销'), findsOneWidget);
+
+    dismissFavRuleFeedbackBanner();
+    dismissAllToast(showAnim: false);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('FavRuleEditPage renders prefilled rule and folder grid',
