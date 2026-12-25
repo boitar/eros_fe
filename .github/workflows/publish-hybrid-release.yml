@@ -1,0 +1,326 @@
+name: Publish Hybrid Release (Ubuntu)
+
+# 手动混合补签发版流水线：
+# 当 Apple hosted runner 缺机、需要复用已有 Release Workflow Run 的 Android/Windows 产物，
+# 并结合本机同口径实打、预上传至 Draft Release 的 iOS IPA 与 macOS DMG 完成 16KB 对齐、
+# Android 正式签名、SHA256SUMS 生成与 GitHub Release 发布时，在目标 v* tag 上手动触发。
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Target release tag matching the dispatched ref (e.g. v1.13.2-nightly)'
+        required: true
+        type: string
+      source_run_id:
+        description: 'Source GitHub Actions run ID providing release-android, Windows portable ZIP, and update-windows'
+        required: true
+        type: string
+      build_name:
+        description: 'Release version name without leading v (e.g. 1.13.2-nightly or 1.13.2)'
+        required: true
+        type: string
+      build_number:
+        description: 'Monotonic build number / Android versionCode (e.g. 618)'
+        required: true
+        type: string
+      publish_prerelease:
+        description: 'Promote the Draft Release to a published Pre-release after uploading all 10 assets'
+        required: false
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PACKAGE_NAME: Eros-FE
+
+jobs:
+  Publish_hybrid_release:
+    name: Sign Android & Publish Hybrid Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Validate dispatch inputs and tag ref
+        id: validate
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          BUILD_NAME: ${{ inputs.build_name }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          PUBLISH_PRERELEASE: ${{ inputs.publish_prerelease }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release_tag format: ${RELEASE_TAG}" >&2
+            exit 1
+          fi
+          if [ "$GITHUB_REF_FULL" != "refs/tags/${RELEASE_TAG}" ]; then
+            echo "Dispatched ref (${GITHUB_REF_FULL}) must exactly match refs/tags/${RELEASE_TAG}" >&2
+            exit 1
+          fi
+          if [[ ! "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "source_run_id must be digits only: ${SOURCE_RUN_ID}" >&2
+            exit 1
+          fi
+          if [[ ! "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "build_number must be digits only: ${BUILD_NUMBER}" >&2
+            exit 1
+          fi
+          if [[ ! "$BUILD_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid build_name format: ${BUILD_NAME}" >&2
+            exit 1
+          fi
+          if [ "${RELEASE_TAG#v}" != "$BUILD_NAME" ]; then
+            echo "build_name (${BUILD_NAME}) must match release_tag without leading v (${RELEASE_TAG#v})" >&2
+            exit 1
+          fi
+          if [ "$PUBLISH_PRERELEASE" = "true" ] && [[ "$RELEASE_TAG" != *-* ]]; then
+            echo "Refusing publish_prerelease=true for stable tag ${RELEASE_TAG} (missing prerelease hyphen)" >&2
+            exit 1
+          fi
+
+          app_version="${BUILD_NAME}+${BUILD_NUMBER}"
+          # scripts/resolve_release_metadata.py strips any -prerelease suffix for Flutter --build-name,
+          # so Android APKs built by release.yml carry MAJOR.MINOR.PATCH as versionName.
+          android_version_name="${BUILD_NAME%%-*}"
+          echo "app_version=${app_version}" >> "$GITHUB_OUTPUT"
+          echo "android_version_name=${android_version_name}" >> "$GITHUB_OUTPUT"
+          echo "Validated hybrid release | tag=${RELEASE_TAG} | source_run_id=${SOURCE_RUN_ID} | build_name=${BUILD_NAME} | android_version_name=${android_version_name} | build_number=${BUILD_NUMBER} | app_version=${app_version} | publish_prerelease=${PUBLISH_PRERELEASE}"
+
+      - name: Checkout (shallow, for changelog only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Java JDK (for apksigner)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Download unsigned Android APK bundle from source run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-android
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+          path: /tmp/release-artifacts/release-android
+
+      - name: Download raw Windows portable ZIP from source run (no auto-decompress)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Eros-FE_${{ inputs.build_name }}+${{ inputs.build_number }}-windows-x64-portable.zip
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+          path: /tmp/release-artifacts/single
+          skip-decompress: true
+
+      - name: Download Windows Velopack update feed and archive from source run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: update-windows
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+          path: /tmp/release-artifacts/single
+
+      - name: Download pre-uploaded iOS IPA and macOS DMG from Draft Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          APP_VERSION: ${{ steps.validate.outputs.app_version }}
+        run: |
+          set -euo pipefail
+          ipa_name="${PACKAGE_NAME}_${APP_VERSION}-unsigned.ipa"
+          dmg_name="${PACKAGE_NAME}_${APP_VERSION}-macos-adhoc.dmg"
+          out_dir="/tmp/release-artifacts/single"
+          mkdir -p "$out_dir"
+
+          gh release download "$RELEASE_TAG" \
+            --pattern "$ipa_name" \
+            --pattern "$dmg_name" \
+            --dir "$out_dir" \
+            --clobber
+
+          ipa_path="${out_dir}/${ipa_name}"
+          dmg_path="${out_dir}/${dmg_name}"
+          for asset in "$ipa_path" "$dmg_path"; do
+            if [ ! -s "$asset" ]; then
+              echo "Missing or empty pre-uploaded Draft Release asset: ${asset}" >&2
+              exit 1
+            fi
+            asset_size="$(stat -c%s "$asset")"
+            echo "Verified Draft Release asset $(basename "$asset") | size=${asset_size} bytes"
+            if [ "$asset_size" -lt 10485760 ]; then
+              echo "Pre-uploaded asset too small (< 10 MiB): ${asset} (${asset_size} bytes)" >&2
+              exit 1
+            fi
+          done
+
+          unzip -tq "$ipa_path"
+          ls -lh "$out_dir"
+
+      - name: Sign & 16KB-align Android APKs and generate SHA256SUMS
+        shell: bash
+        env:
+          ENCODED_KEYSTORE: ${{ secrets.ENCODED_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          APP_VERSION: ${{ steps.validate.outputs.app_version }}
+          ANDROID_VERSION_NAME: ${{ steps.validate.outputs.android_version_name }}
+          BUILD_NAME: ${{ inputs.build_name }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          for var in ENCODED_KEYSTORE KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!var:-}" ]; then
+              echo "Missing required release environment secret: ${var}" >&2
+              exit 1
+            fi
+          done
+
+          build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          test -x "$build_tools/aapt2"
+          ks_file="$(mktemp /tmp/android-signing-XXXXXX.p12)"
+          chmod 600 "$ks_file"
+          cleanup() {
+            if [ -f "$ks_file" ]; then
+              shred -u "$ks_file" 2>/dev/null || rm -f "$ks_file"
+            fi
+          }
+          trap cleanup EXIT
+
+          printf '%s' "$ENCODED_KEYSTORE" | base64 -d > "$ks_file"
+          test -s "$ks_file"
+
+          stage_dir="/tmp/release-final"
+          rm -rf "$stage_dir"
+          mkdir -p "$stage_dir"
+
+          shopt -s nullglob
+          unsigned_apks=(/tmp/release-artifacts/release-android/*-release-unsigned.apk)
+          if [ ${#unsigned_apks[@]} -ne 4 ]; then
+            echo "Expected 4 unsigned APKs, found ${#unsigned_apks[@]}" >&2
+            ls -la /tmp/release-artifacts/release-android/ >&2
+            exit 1
+          fi
+
+          for unsigned_apk in "${unsigned_apks[@]}"; do
+            base="$(basename "$unsigned_apk")"
+            case "$base" in
+              *-arm64-v8a-release-unsigned.apk)   abi="arm64-v8a" ;;
+              *-armeabi-v7a-release-unsigned.apk) abi="armeabi-v7a" ;;
+              *-x86_64-release-unsigned.apk)      abi="x86_64" ;;
+              *-universal-release-unsigned.apk)   abi="universal" ;;
+              *)
+                echo "Unexpected APK filename: $base" >&2
+                exit 1
+                ;;
+            esac
+            aligned_apk="/tmp/${abi}-aligned.apk"
+            signed_apk="${stage_dir}/${PACKAGE_NAME}_${APP_VERSION}-android-${abi}-signed.apk"
+
+            "$build_tools/zipalign" -P 16 -f 4 "$unsigned_apk" "$aligned_apk"
+            "$build_tools/apksigner" sign \
+              --ks "$ks_file" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:KEYSTORE_PASSWORD \
+              --key-pass env:KEY_PASSWORD \
+              --out "$signed_apk" \
+              "$aligned_apk"
+            rm -f "$aligned_apk"
+
+            "$build_tools/zipalign" -c -P 16 4 "$signed_apk"
+            "$build_tools/apksigner" verify --verbose --print-certs "$signed_apk"
+
+            badging="$("$build_tools/aapt2" dump badging "$signed_apk" | head -n 1)"
+            actual_name="$(printf '%s' "$badging" | sed -nE "s/.*versionName='([^']+)'.*/\1/p")"
+            actual_code="$(printf '%s' "$badging" | sed -nE "s/.*versionCode='([^']+)'.*/\1/p")"
+            echo "Signed APK $(basename "$signed_apk") | versionName=${actual_name} (expected ${ANDROID_VERSION_NAME}) | versionCode=${actual_code} (expected ${BUILD_NUMBER})"
+            test "$actual_name" = "${ANDROID_VERSION_NAME}"
+            test "$actual_code" = "${BUILD_NUMBER}"
+          done
+
+          # Copy iOS, macOS, and Windows raw release artifacts into final staging directory
+          find /tmp/release-artifacts/single -type f \( -name '*.ipa' -o -name '*.dmg' -o -name '*.zip' -o -name '*.nupkg' -o -name 'releases.win-x64.json' \) -exec cp {} "$stage_dir/" \;
+
+          apks=("$stage_dir"/*.apk)
+          ipas=("$stage_dir"/*.ipa)
+          dmgs=("$stage_dir"/*.dmg)
+          zips=("$stage_dir"/*-windows-x64-portable.zip)
+          nupkgs=("$stage_dir"/*.nupkg)
+          win_feed=("$stage_dir"/releases.win-x64.json)
+          if [ ${#apks[@]} -ne 4 ] || [ ${#ipas[@]} -ne 1 ] || [ ${#dmgs[@]} -ne 1 ] || [ ${#zips[@]} -ne 1 ] || [ ${#nupkgs[@]} -ne 1 ] || [ ${#win_feed[@]} -ne 1 ]; then
+            echo "Unexpected staged asset breakdown: apks=${#apks[@]} ipas=${#ipas[@]} dmgs=${#dmgs[@]} zips=${#zips[@]} nupkgs=${#nupkgs[@]} win_feed=${#win_feed[@]}" >&2
+            ls -la "$stage_dir" >&2
+            exit 1
+          fi
+          unzip -tq "${zips[0]}"
+
+          # Generate SHA-256 checksums for all 9 release artifacts
+          (
+            cd "$stage_dir"
+            checksum_files=( *.apk *.ipa *.dmg *.zip *.nupkg releases.win-x64.json )
+            if [ ${#checksum_files[@]} -ne 9 ]; then
+              echo "Expected 9 checksum targets, found ${#checksum_files[@]}" >&2
+              printf '%s\n' "${checksum_files[@]}" >&2
+              exit 1
+            fi
+            sha256sum "${checksum_files[@]}" > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+          ls -lh "$stage_dir"
+
+      - name: Upload all 10 assets and publish Pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PUBLISH_PRERELEASE: ${{ inputs.publish_prerelease }}
+        run: |
+          set -euo pipefail
+          stage_dir="/tmp/release-final"
+
+          shopt -s nullglob
+          assets=(
+            "$stage_dir"/*.apk
+            "$stage_dir"/*.ipa
+            "$stage_dir"/*.dmg
+            "$stage_dir"/*.zip
+            "$stage_dir"/*.nupkg
+            "$stage_dir"/releases.win-x64.json
+            "$stage_dir"/SHA256SUMS.txt
+          )
+          if [ ${#assets[@]} -ne 10 ]; then
+            echo "Expected 10 release assets, found ${#assets[@]}" >&2
+            printf '%s\n' "${assets[@]}" >&2
+            exit 1
+          fi
+
+          gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+
+          if [ "$PUBLISH_PRERELEASE" = "true" ]; then
+            if [[ "$RELEASE_TAG" != *-* ]]; then
+              echo "Refusing to publish non-prerelease tag ${RELEASE_TAG} as Pre-release" >&2
+              exit 1
+            fi
+            notes_file="changelog/${RELEASE_TAG}.md"
+            if [ ! -s "$notes_file" ]; then
+              echo "Missing or empty release notes file: ${notes_file}" >&2
+              exit 1
+            fi
+            gh release edit "$RELEASE_TAG" \
+              --draft=false \
+              --prerelease \
+              --title "${PACKAGE_NAME} ${RELEASE_TAG}" \
+              --notes-file "$notes_file"
+          fi
