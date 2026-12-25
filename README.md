@@ -5,7 +5,7 @@ A cross-platform unofficial E-Hentai / ExHentai client built with Flutter, nativ
 
 This repository is a deeply reworked personal fork of [erosTeam/eros_fe](https://github.com/erosTeam/eros_fe). The `custom` branch systematically rebuilds the app around a modern Liquid Glass design system, native multi-platform interactions, built-in Direct Connection (SNI bypass / DoH), end-to-end favorites & gallery management, account assets & quota UX, and dual-channel automated releases.
 
-- **Current Stable Release:** [`v1.13.0`](https://github.com/boitar/eros_fe/releases/latest)
+- **Current Stable Release:** [`v1.13.1`](https://github.com/boitar/eros_fe/releases/latest)
 - **Latest Nightly Build:** [GitHub Releases](https://github.com/boitar/eros_fe/releases) (switch channels anytime in **Settings › About**)
 - **iOS Bundle ID:** `cn.honjow.fehv`
 
@@ -74,6 +74,7 @@ The native vertical bars sit on the right edge.
 
 | Version | Date | Key Highlights |
 | --- | --- | --- |
+| [**v1.13.1**](https://github.com/boitar/eros_fe/releases/tag/v1.13.1) | 2026-12-25 | Full-screen right-swipe back for vertical reading, gallery details & all 4 sub-pages, shorter reader slide-out threshold with fling/reverse cancel (Fixes #39, #40); portrait favorite sheet & centered overlay safe-area and keyboard spacing fix (#41) |
 | [**v1.13.0**](https://github.com/boitar/eros_fe/releases/tag/v1.13.0) | 2026-12-16 | Reader AI manga image translation (on-device detection/OCR, seamless erasure & vertical/horizontal typesetting, multi-provider & privacy controls, reading-order spreads, #38); raises Apple minimum OS to iOS/iPadOS 16.0+ & macOS 14.0+ (`v1.12.2` & `archive/v1.12-legacy-ios15` archived) |
 | [**v1.12.2**](https://github.com/boitar/eros_fe/releases/tag/v1.12.2) | 2026-12-06 | In-app update download/install (Android / macOS / Windows), All Thumbnails pull-up continuation fix (#33), iOS status bar tap-to-top fix (#34), iPhone Duo group button safe-area fix & 4-stage gallery byline parsing |
 | [**v1.12.0**](https://github.com/boitar/eros_fe/releases/tag/v1.12.0) | 2026-12-01 | Direct Connection (SNI bypass / DoH), account assets & 3-state image quota, daily login rewards, favorite rules/batch/notes, gallery info & lineage redesign, 0 B/s download stall fix, dual-channel updates, flicker-free avatars & iOS top-banner/search flicker fixes |
@@ -83,6 +84,13 @@ The native vertical bars sit on the right edge.
 | [**v1.10.1**](https://github.com/boitar/eros_fe/releases/tag/v1.10.1) | 2026-11-11 | "Show Full Title" mode displaying event/circle prefix, main title, and subtitle on separate lines |
 | **v1.10.0-nightly** | 2026-11-10 | First cross-platform launch of the redesigned UI & Liquid Glass system on Android and desktop (macOS / Windows) |
 | **v1.9.2+566 (custom)** | 2026-10-16 – 11-03 | Integrated 11 foundational fix modules from upstream `master`, built iOS 27.1 native shell, iPhone Duo adaptive layout & UI P1–P5 redesign |
+
+### 2026-12-25: v1.13.1, full-screen back swipe expansion, faster reader slide-out & portrait overlay safe-area fix
+
+Tag: `v1.13.1` ([release](https://github.com/boitar/eros_fe/releases/tag/v1.13.1)).
+
+- **Full-screen back swipe & faster reader slide-out (Fixes [#39](https://github.com/boitar/eros_fe/issues/39), [#40](https://github.com/boitar/eros_fe/pull/40)):** With **Read Settings › Slide Out Page** enabled, vertical reading supports interactive full-screen right-swipe back from anywhere on screen while unzoomed (preserving vertical scrolling, double-tap zoom, and single-tap toolbar toggling; automatically disabled while zoomed in, with instant two-finger cancellation). Full-screen right-swipe back is also added across the **Gallery Details** page and all 4 sub-pages (**All Thumbnails**, **All Comments**, **Gallery Info**, and **Version Lineage**) without affecting desktop mouse selection or trackpads. Vertical slide-out dismiss distance in horizontal single-page, double-page, and foldable layouts is shortened (capped at `96pt`) with same-direction fling dismissal and instant reverse-pull spring-back.
+- **Portrait favorite sheet & centered overlay safe-area fix ([#41](https://github.com/boitar/eros_fe/pull/41)):** Fixes top-corner status bar or system capsule cutouts in portrait layouts (such as iPhone Duo) being miscalculated as full-height sidebars, restoring symmetric horizontal centering for **Add to Favorites**, rule sheets, tag details, creator info, and card context menus while keeping landscape Dynamic Island and foldable avoidance intact. Adds comfortable bottom clearance above floating bars at normal heights, avoids double spacing with the keyboard open, and compacts decorative insets in very short windows to prevent overflow.
 
 ### 2026-12-16: v1.13.0, reader AI manga image translation & Apple minimum OS bump
 

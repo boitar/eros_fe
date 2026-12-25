@@ -5,7 +5,7 @@
 
 本仓库是 [erosTeam/eros_fe](https://github.com/erosTeam/eros_fe) 的个人深度增强 fork。`custom` 分支围绕现代液态玻璃视觉体系、多端原生交互、内置网络直连、收藏与画廊全链路管理、账号资产与配额体验以及双渠道自动化发布进行了系统重构。
 
-- **当前正式版（Stable）**：[`v1.13.0`](https://github.com/boitar/eros_fe/releases/latest)
+- **当前正式版（Stable）**：[`v1.13.1`](https://github.com/boitar/eros_fe/releases/latest)
 - **最新预览版（Nightly）**：见 [GitHub Releases](https://github.com/boitar/eros_fe/releases)（可在应用内「设置 › 关于」切换接收 Nightly 更新）
 - **iOS Bundle ID**：`cn.honjow.fehv`
 
@@ -71,6 +71,7 @@
 
 | 版本 | 日期 | 核心迭代内容 |
 | --- | --- | --- |
+| [**v1.13.1**](https://github.com/boitar/eros_fe/releases/tag/v1.13.1) | 2026-12-25 | 全屏右滑返回扩展至垂直阅读、画廊详情页及全部 4 个子页，缩短阅读器滑出阈值并新增轻甩/反向取消（修复 #39，#40）；修复竖屏收藏框偏左及居中浮层底部安全区与键盘避让（#41） |
 | [**v1.13.0**](https://github.com/boitar/eros_fe/releases/tag/v1.13.0) | 2026-12-16 | 阅读器漫画图片 AI 翻译（本地气泡检测/OCR、无痕擦字与竖/横排嵌字、多翻译源与隐私保护、双页顺序显示，#38）；Apple 端最低系统要求提升至 iOS/iPadOS 16.0+、macOS 14.0+（旧系统保留 `v1.12.2` 与 `archive/v1.12-legacy-ios15` 存档） |
 | [**v1.12.2**](https://github.com/boitar/eros_fe/releases/tag/v1.12.2) | 2026-12-06 | Android / macOS / Windows 应用内下载安装更新、详情页上拉缩略图续滚对齐修复（#33）、iOS 多页点击状态栏回顶修复（#34）、iPhone Duo 分组完成按钮避让与画廊作者 4 级解析/零结果兜底 |
 | [**v1.12.0**](https://github.com/boitar/eros_fe/releases/tag/v1.12.0) | 2026-12-01 | 网络直连（SNI 绕过 / DoH）、账号全资产与三态图片配额、每日登录奖励、规则/批量/备注收藏、画廊信息与版本血缘重设计、0 B/s 下载卡死修复、双渠道更新检测、防闪烁头像与 iOS 浮条/搜索闪烁修复 |
@@ -80,6 +81,13 @@
 | [**v1.10.1**](https://github.com/boitar/eros_fe/releases/tag/v1.10.1) | 2026-11-11 | 新增「显示完整标题」模式，分行展示活动/社团前缀、主标题与副标题 |
 | **v1.10.0-nightly** | 2026-11-10 | 整套新版 UI 与液态玻璃架构首次跨平台落地 Android 与桌面端（macOS / Windows） |
 | **v1.9.2+566 (custom)** | 2026-10-16 ~ 11-03 | 从上游 `master` 起步整合 11 个基础修复模块，完成 iOS 27.1 原生壳、iPhone Duo 与 UI P1–P5 重构 |
+
+### 2026-12-25：v1.13.1，全屏滑动返回扩展、阅读器滑出阈值优化与竖屏浮层安全区修复
+
+Tag：`v1.13.1`（[Release](https://github.com/boitar/eros_fe/releases/tag/v1.13.1)）。
+
+- **全屏滑动返回与阅读器滑出体验优化（修复 [#39](https://github.com/boitar/eros_fe/issues/39)，[#40](https://github.com/boitar/eros_fe/pull/40)）：** 开启「阅读设置 › 拖动返回」后，垂直阅读未放大时支持在屏幕任意位置右滑返回（保留垂直滚动、双击缩放与单击呼出工具栏，放大后自动禁用并支持双指取消）；画廊详情页及「所有缩略图 / 全部评论 / 画廊详细信息 / 版本历史」全部 4 个子页同步支持全屏右滑返回（不影响桌面端鼠标框选与触控板）；横向单页、双页与折叠屏阅读的上下滑出阈值缩短至最高 `96pt`，并新增同向轻甩退出与反向回拉即时取消。
+- **竖屏收藏框及居中浮层安全区修复（[#41](https://github.com/boitar/eros_fe/pull/41)）：** 修正竖屏顶角状态栏/系统胶囊遮挡被误算为全高侧边栏导致的偏左问题，使「收藏到」及规则、标签详情、作者信息、卡片长按菜单等居中浮层恢复水平对称居中；同时在常规高度下为底部导航栏预留舒适呼吸间距，并完善软键盘弹出中途与极矮窗口的避让及防溢出逻辑。
 
 ### 2026-12-16：v1.13.0，阅读器漫画图片 AI 翻译与 Apple 端最低系统版本提升
 
