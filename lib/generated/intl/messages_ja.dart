@@ -664,6 +664,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_category_used_count": m33,
     "fav_rule_change_folder": MessageLookupByLibrary.simpleMessage("変更"),
     "fav_rule_clear_selection": MessageLookupByLibrary.simpleMessage("クリア"),
+    "fav_rule_coexist_long_press_hint": MessageLookupByLibrary.simpleMessage(
+      "ワンステップお気に入りもオンの場合、タップでワンステップお気に入り、長押しでルールお気に入りが動作します。",
+    ),
+    "fav_rule_coexist_tap_hint": MessageLookupByLibrary.simpleMessage(
+      "ワンステップお気に入りもオンの場合、タップ時は有効なルールを優先し、有効なルールがない場合は固定フォルダ設定時を除きワンステップお気に入りで保存します。",
+    ),
     "fav_rule_conditions": MessageLookupByLibrary.simpleMessage("条件"),
     "fav_rule_count_items": m34,
     "fav_rule_create_by_category": m35,
@@ -1620,11 +1626,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "off": MessageLookupByLibrary.simpleMessage("オフ"),
     "ok": MessageLookupByLibrary.simpleMessage("OK"),
     "on": MessageLookupByLibrary.simpleMessage("オン"),
-    "one_step_favorite": MessageLookupByLibrary.simpleMessage(
-      "One Step Favorite",
-    ),
+    "one_step_favorite": MessageLookupByLibrary.simpleMessage("ワンステップお気に入り"),
     "one_step_favorite_desc": MessageLookupByLibrary.simpleMessage(
-      "Quickly add gallery to favorite, short press to save to the last selected favorite, long press to display the favorite dialog.",
+      "タップで前回のお気に入りフォルダへ直接保存し、長押しでフォルダ選択ダイアログを表示します。",
     ),
     "open_supported_links": MessageLookupByLibrary.simpleMessage(
       "Open supported links",

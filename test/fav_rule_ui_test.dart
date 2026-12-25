@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:eros_fe/adaptive/adaptive_environment.dart';
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
 import 'package:eros_fe/adaptive/tab_navigation.dart';
+import 'package:eros_fe/common/controller/tag_trans_controller.dart';
 import 'package:eros_fe/common/controller/user_controller.dart';
 import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/common/service/fav_rule_service.dart';
 import 'package:eros_fe/common/service/layout_service.dart';
+import 'package:eros_fe/common/service/locale_service.dart';
 import 'package:eros_fe/common/service/theme_service.dart';
 import 'package:eros_fe/const/eh_palette.dart';
 import 'package:eros_fe/const/theme_colors.dart';
@@ -22,6 +24,7 @@ import 'package:eros_fe/pages/controller/fav_controller.dart';
 import 'package:eros_fe/pages/gallery/view/sliver/gallery_hero.dart';
 import 'package:eros_fe/pages/gallery/view/taginfo_dialog.dart';
 import 'package:eros_fe/pages/item/controller/galleryitem_controller.dart';
+import 'package:eros_fe/pages/setting/eh_setting_page.dart';
 import 'package:eros_fe/pages/setting/fav_rule/fav_rule_condition_sheet.dart';
 import 'package:eros_fe/pages/setting/fav_rule/fav_rule_edit_page.dart';
 import 'package:eros_fe/pages/setting/fav_rule/fav_rule_setting_page.dart';
@@ -46,10 +49,29 @@ import 'package:oktoast/oktoast.dart';
 
 class _TestSettings extends GetxService implements EhSettingService {
   final RxBool _liquidGlass = true.obs;
+  final RxBool _linkRedirect = false.obs;
+  final RxBool _redirectThumbLink = false.obs;
+  final RxBool _autoSelectProfile = false.obs;
   @override
   RxBool isFavPicker = false.obs;
   @override
   RxBool isFavLongTap = false.obs;
+  @override
+  RxBool isClipboardLink = false.obs;
+  @override
+  bool get linkRedirect => _linkRedirect.value;
+  @override
+  set linkRedirect(bool value) => _linkRedirect.value = value;
+  @override
+  bool get redirectThumbLink => _redirectThumbLink.value;
+  @override
+  set redirectThumbLink(bool value) => _redirectThumbLink.value = value;
+  @override
+  bool get autoSelectProfile => _autoSelectProfile.value;
+  @override
+  set autoSelectProfile(bool value) => _autoSelectProfile.value = value;
+  @override
+  final RxBool isSiteEx = false.obs;
   @override
   final RxBool vibrate = false.obs;
   @override
@@ -154,11 +176,295 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('规则收藏'), findsOneWidget);
-    expect(find.text('单点收藏已升级为规则收藏'), findsOneWidget);
+    expect(find.text('单点收藏已升级为规则收藏'), findsNothing);
     expect(find.text('触发方式'), findsOneWidget);
     expect(find.text('列表长按菜单'), findsOneWidget);
     expect(find.text('收藏夹选择弹窗'), findsOneWidget);
     expect(find.text('喜欢的画师'), findsOneWidget);
+
+    // When One-Step Favorite is also enabled, coexistence hint reflects trigger mode.
+    Get.find<EhSettingService>().isFavLongTap.value = true;
+    await tester.pumpAndSettle();
+    expect(
+      find.text('与单点收藏同时开启时，单击优先匹配已启用规则；无启用规则时（未设固定收藏夹回退）沿用单点收藏'),
+      findsOneWidget,
+    );
+
+    await service.setTrigger(FavRuleTrigger.longPress);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('与单点收藏同时开启时，单击直接单点收藏，长按触发规则收藏'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'EhSettingPage renders independent One-Step Favorite switch alongside Rule Favorites entry with coexistence hint',
+      (tester) async {
+    String? stored;
+    final service = FavRuleService(
+      readJson: () => stored,
+      writeJson: (json) async => stored = json,
+      readLegacyOneStep: () => false,
+      readLegacyFavPicker: () => false,
+    );
+    service.loadAndMigrate();
+    Get.put<FavRuleService>(service);
+    Get.put<UserController>(_LoggedOutUserController());
+    Get.put<TagTransController>(_StubTagTransController());
+    Get.put<LocaleService>(LocaleService());
+
+    await tester.pumpWidget(_wrapApp(const EhSettingPage()));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey<String>('eh-setting-fav-rule-row')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    final oneStepRow =
+        find.byKey(const ValueKey<String>('eh-setting-one-step-fav-row'));
+    final favRuleRow =
+        find.byKey(const ValueKey<String>('eh-setting-fav-rule-row'));
+    expect(oneStepRow, findsOneWidget);
+    expect(favRuleRow, findsOneWidget);
+    expect(find.text('单点收藏'), findsOneWidget);
+    expect(find.text('规则收藏'), findsOneWidget);
+    expect(find.text('未开启'), findsOneWidget);
+
+    // Toggle One-Step Favorite switch independently: Rule Favorites stays off.
+    final oneStepSwitch = find.descendant(
+      of: oneStepRow,
+      matching: find.byType(CupertinoSwitch),
+    );
+    await tester.tap(oneStepSwitch);
+    await tester.pumpAndSettle();
+    expect(Get.find<EhSettingService>().isFavLongTap.value, isTrue);
+    expect(service.enabled, isFalse);
+    expect(find.text('未开启'), findsOneWidget);
+    expect(
+      find.text('与单点收藏同时开启时，单击优先匹配已启用规则；无启用规则时（未设固定收藏夹回退）沿用单点收藏'),
+      findsNothing,
+    );
+
+    // Enable Rule Favorites too -> coexistence hint appears and tracks trigger mode.
+    await service.setEnabled(true);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('与单点收藏同时开启时，单击优先匹配已启用规则；无启用规则时（未设固定收藏夹回退）沿用单点收藏'),
+      findsOneWidget,
+    );
+
+    await service.setTrigger(FavRuleTrigger.longPress);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('与单点收藏同时开启时，单击直接单点收藏，长按触发规则收藏'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'List card long-press menu hides create-rule row when Rule Favorites is off and quick-fav saves quietly via One-Step Favorite',
+      (tester) async {
+    String? stored;
+    final service = FavRuleService(
+      readJson: () => stored,
+      writeJson: (json) async => stored = json,
+      readLegacyOneStep: () => true,
+      readLegacyFavPicker: () => false,
+    );
+    service.loadAndMigrate();
+    expect(service.enabled, isFalse);
+    Get.find<EhSettingService>()
+      ..isFavLongTap.value = true
+      ..lastFavcat = '4';
+    Get.put<FavRuleService>(service);
+    Get.put<UserController>(_LoggedInUserController());
+    final fakeFav = _RecordingFavController()..pickerResult = null;
+    Get.put<FavController>(fakeFav);
+
+    final itemCtrl = GalleryItemController(
+      galleryProvider: const GalleryProvider(
+        gid: '1099',
+        token: 'tok1099',
+        englishTitle: 'Quiet One-Step Card',
+        category: 'Non-H',
+      ),
+    );
+
+    await tester.pumpWidget(
+      _wrapApp(
+        CupertinoPageScaffold(
+          child: Center(
+            child: SizedBox(
+              width: 160,
+              height: 236,
+              child: Builder(
+                builder: (cardCtx) => GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => itemCtrl.onLongPress(cardCtx),
+                  child: RepaintBoundary(
+                    child: Container(
+                      color: const Color(0xFF202126),
+                      alignment: Alignment.center,
+                      child: const Text('QuietCard'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('QuietCard'));
+    await tester.pumpAndSettle();
+
+    // No rule banner and no "按「Non-H」新建规则" entry when Rule Favorites is off.
+    expect(find.byKey(kGalleryContextMenuRuleBannerKey), findsNothing);
+    expect(find.byKey(kGalleryContextMenuCreateRuleRowKey), findsNothing);
+
+    // Quick-bar "收藏夹" saves quietly to lastFavcat ('4') without opening picker or New Rule banner.
+    await tester.tap(find.text('收藏夹'));
+    await tester.pumpAndSettle();
+    expect(fakeFav.savedFavcats, <String>['4']);
+    expect(fakeFav.pickerOpened, 0);
+    expect(find.text('新建规则'), findsNothing);
+    expect(find.text('记住'), findsNothing);
+    dismissAllToast(showAnim: false);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets(
+      'List quick-favorite action aligns with detail tap priority when both options are enabled',
+      (tester) async {
+    String? stored;
+    final service = FavRuleService(
+      readJson: () => stored,
+      writeJson: (json) async => stored = json,
+      readLegacyOneStep: () => false,
+      readLegacyFavPicker: () => false,
+    );
+    service.loadAndMigrate();
+    await service.addRule(
+      const FavRule(
+        id: 'r_quick_align',
+        name: '画师精选',
+        favcat: '2',
+        conditions: <FavRuleCondition>[
+          FavRuleCondition(namespace: 'artist', value: 'mitsuki'),
+        ],
+      ),
+    );
+    await service.setTrigger(FavRuleTrigger.longPress);
+    await service.setListMenuStyle(FavListMenuStyle.contextMenu);
+    Get.put<FavRuleService>(service);
+    Get.find<EhSettingService>()
+      ..isFavLongTap.value = true
+      ..lastFavcat = '4';
+    Get.put<UserController>(_LoggedInUserController());
+    final fakeFav = _RecordingFavController()..pickerResult = null;
+    Get.put<FavController>(fakeFav);
+
+    final itemLongPress = GalleryItemController(
+      galleryProvider: const GalleryProvider(
+        gid: '1101',
+        token: 'tok1101',
+        englishTitle: 'Aligned LongPress Card',
+        category: 'Non-H',
+        tagsFromApi: <dynamic>['artist:mitsuki'],
+      ),
+    );
+
+    await tester.pumpWidget(
+      _wrapApp(
+        CupertinoPageScaffold(
+          child: Center(
+            child: SizedBox(
+              width: 160,
+              height: 236,
+              child: Builder(
+                builder: (cardCtx) => GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => itemLongPress.onLongPress(cardCtx),
+                  child: RepaintBoundary(
+                    child: Container(
+                      color: const Color(0xFF202126),
+                      alignment: Alignment.center,
+                      child: const Text('AlignedCard1'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // 1) Both on + trigger == longPress + matching rule:
+    //    Quick-bar "收藏夹" matches detail tap priority -> quiet One-Step save to '4'!
+    await tester.tap(find.text('AlignedCard1'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(kGalleryContextMenuRuleBannerKey), findsOneWidget);
+    await tester.tap(find.text('收藏夹'));
+    await tester.pumpAndSettle();
+    expect(fakeFav.savedFavcats, <String>['4']);
+    expect(fakeFav.pickerOpened, 0);
+    expect(find.text('撤销'), findsNothing);
+
+    // 2) Switch to trigger == tap + matching rule:
+    //    Quick-bar "收藏夹" prioritizes Rule Favorites -> saves to rule folder '2'!
+    await service.setTrigger(FavRuleTrigger.tap);
+    final itemTap = GalleryItemController(
+      galleryProvider: const GalleryProvider(
+        gid: '1102',
+        token: 'tok1102',
+        englishTitle: 'Aligned Tap Card',
+        category: 'Non-H',
+        tagsFromApi: <dynamic>['artist:mitsuki'],
+      ),
+    );
+    await tester.pumpWidget(
+      _wrapApp(
+        CupertinoPageScaffold(
+          child: Center(
+            child: SizedBox(
+              width: 160,
+              height: 236,
+              child: Builder(
+                builder: (cardCtx) => GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => itemTap.onLongPress(cardCtx),
+                  child: RepaintBoundary(
+                    child: Container(
+                      color: const Color(0xFF202126),
+                      alignment: Alignment.center,
+                      child: const Text('AlignedCard2'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('AlignedCard2'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('收藏夹'));
+    await tester.pumpAndSettle();
+    expect(fakeFav.savedFavcats, <String>['4', '2']);
+    expect(find.text('撤销'), findsOneWidget);
+
+    dismissFavRuleFeedbackBanner();
+    dismissAllToast(showAnim: false);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('FavRuleEditPage renders prefilled rule and folder grid',
@@ -3205,6 +3511,21 @@ class _LoggedInUserController extends GetxController implements UserController {
   final Rx<User> user = const User(memberId: '1', passHash: 'hash').obs;
   @override
   bool get isLogin => true;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _LoggedOutUserController extends GetxController implements UserController {
+  @override
+  final Rx<User> user = const User().obs;
+  @override
+  bool get isLogin => false;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StubTagTransController extends GetxController
+    implements TagTransController {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

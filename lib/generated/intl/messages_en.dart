@@ -780,6 +780,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_category_used_count": m33,
     "fav_rule_change_folder": MessageLookupByLibrary.simpleMessage("Change"),
     "fav_rule_clear_selection": MessageLookupByLibrary.simpleMessage("Clear"),
+    "fav_rule_coexist_long_press_hint": MessageLookupByLibrary.simpleMessage(
+      "When One-Step Favorite is also on, tapping uses One-Step Favorite and long-pressing triggers Rule Favorites.",
+    ),
+    "fav_rule_coexist_tap_hint": MessageLookupByLibrary.simpleMessage(
+      "When One-Step Favorite is also on, tapping checks enabled rules first; with no enabled rules, it uses One-Step Favorite unless Fixed Folder fallback is set.",
+    ),
     "fav_rule_conditions": MessageLookupByLibrary.simpleMessage("Conditions"),
     "fav_rule_count_items": m34,
     "fav_rule_create_by_category": m35,

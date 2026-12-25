@@ -169,92 +169,30 @@ class GalleryFavController extends GetxController {
     return p.englishTitle ?? '';
   }
 
-  /// 点击收藏按钮处理
-  Future<void> tapFav() async {
-    if (isLoading || favoriteStates.isBusy(_pageState.gid)) {
-      return;
-    }
+  bool get _oneStepEnabled => _ehSettingService.isFavLongTap.value;
 
-    await vibrateUtil.light();
+  bool _shouldRunRuleFavFor(FavRuleTrigger gesture) =>
+      _favRuleService?.shouldRunRulesForGesture(
+        gesture,
+        oneStepEnabled: _oneStepEnabled,
+      ) ??
+      false;
 
-    if (favcat.isNotEmpty || _pageState.localFav) {
-      logger.d(' del fav');
-      await delFav();
-      return;
-    }
-
-    final ruleService = _favRuleService;
-    final ruleEnabled = ruleService?.enabled ?? false;
-    final hasEnabledRules =
-        ruleEnabled && ruleService!.config.enabledRuleCount > 0;
-    final triggerIsTap =
-        ruleEnabled && ruleService!.config.trigger == FavRuleTrigger.tap;
-
-    // Default v2 behavior: when rules exist (or when tap-mode fallback is
-    // last/fixed, e.g. migrated One-Step Favorite), tapping ♡ evaluates rules
-    // directly -> auto-saves on hit, or opens picker on miss!
-    if (triggerIsTap &&
-        (hasEnabledRules ||
-            ruleService.config.fallback != FavRuleFallback.picker)) {
-      await _ruleFav();
-      return;
-    }
-
-    // Only honor retired `isFavLongTap` if FavRuleService has not replaced it.
-    final legacyOneStepActive =
-        (ruleService == null || !ruleService.config.migratedFromOneStep) &&
-            _ehSettingService.isFavLongTap.value &&
-            _ehSettingService.lastFavcat.isNotEmpty;
-    if (!ruleEnabled && legacyOneStepActive) {
-      await _saveDirectly(_ehSettingService.lastFavcat);
-      return;
-    }
-
-    final provider = _pageState.galleryProvider;
-    final hasMatchedRule = ruleService != null &&
-        provider != null &&
-        ruleEnabled &&
-        hasEnabledRules &&
-        ruleService.evaluateGallerySync(provider).isHit;
-    final missContext =
-        (ruleService != null && provider != null && !hasMatchedRule)
-            ? FavRuleMissContext(
-                galleryTitle: _galleryDisplayTitle,
-                keyTags: ruleService.extractSuggestionTags(provider),
-              )
-            : null;
-
-    await _selectToSave(
-      ruleMissContext: missContext,
-      triggerRememberOnPick: missContext != null,
-    );
+  Future<void> _saveOneStep() async {
+    final isLoggedIn =
+        Get.isRegistered<UserController>() && Get.find<UserController>().isLogin;
+    final targetFavcat = isLoggedIn ? _ehSettingService.lastFavcat : 'l';
+    await _saveDirectly(targetFavcat);
   }
 
-  // 长按事件
-  Future<void> longTapFav() async {
-    if (isLoading || favoriteStates.isBusy(_pageState.gid)) {
-      return;
-    }
-    vibrateUtil.heavy();
-
+  Future<void> _openManualPicker() async {
     final ruleService = _favRuleService;
     final ruleEnabled = ruleService?.enabled ?? false;
-    final hasEnabledRules =
-        ruleEnabled && ruleService!.config.enabledRuleCount > 0;
-    final ruleOnLongPress = ruleEnabled &&
-        ruleService!.config.trigger == FavRuleTrigger.longPress &&
-        (hasEnabledRules ||
-            ruleService.config.fallback != FavRuleFallback.picker);
-
-    if (ruleOnLongPress) {
-      await _ruleFav();
-      return;
-    }
-
-    // 在默认 trigger == FavRuleTrigger.tap（或未启用规则）时，长按 ♡ 打开手选收藏夹弹窗；
-    // 仅在“尚未收藏且没有规则命中”时附带底部未命中建议与选后顺手记住提示。
     final provider = _pageState.galleryProvider;
-    if (!isFav && ruleService != null && provider != null) {
+    // Only attach rule-miss suggestions and the post-pick "Remember" banner
+    // when Rule Favorites is explicitly enabled and no rule matched.
+    if (!isFav && ruleEnabled && ruleService != null && provider != null) {
+      final hasEnabledRules = ruleService.config.enabledRuleCount > 0;
       final alreadyMatched =
           hasEnabledRules && ruleService.evaluateGallerySync(provider).isHit;
       if (!alreadyMatched) {
@@ -269,6 +207,52 @@ class GalleryFavController extends GetxController {
       }
     }
     await _selectToSave();
+  }
+
+  /// 点击收藏按钮处理
+  Future<void> tapFav() async {
+    if (isLoading || favoriteStates.isBusy(_pageState.gid)) {
+      return;
+    }
+
+    await vibrateUtil.light();
+
+    if (favcat.isNotEmpty || _pageState.localFav) {
+      logger.d(' del fav');
+      await delFav();
+      return;
+    }
+
+    // 1) Rule Favorites takes priority when enabled and active for tap.
+    if (_shouldRunRuleFavFor(FavRuleTrigger.tap)) {
+      await _ruleFav();
+      return;
+    }
+
+    // 2) Independent One-Step Favorite: quiet direct save to lastFavcat,
+    //    never popping rule-miss / "New Rule" / remember-category banners.
+    if (_oneStepEnabled && _ehSettingService.lastFavcat.isNotEmpty) {
+      await _saveOneStep();
+      return;
+    }
+
+    // 3) Manual folder picker (clean when Rule Favorites is off).
+    await _openManualPicker();
+  }
+
+  // 长按事件
+  Future<void> longTapFav() async {
+    if (isLoading || favoriteStates.isBusy(_pageState.gid)) {
+      return;
+    }
+    vibrateUtil.heavy();
+
+    if (_shouldRunRuleFavFor(FavRuleTrigger.longPress)) {
+      await _ruleFav();
+      return;
+    }
+
+    await _openManualPicker();
   }
 
   /// Executes tag-rule evaluation, handles existing favorites, fallbacks,

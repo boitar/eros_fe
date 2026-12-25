@@ -35,31 +35,37 @@ import 'package:oktoast/oktoast.dart';
 
 void main() {
   group('FavRuleService migration & persistence', () {
-    test('migrates legacy one-step favorite user cleanly once', () async {
+    test('preserves legacy one-step favorite flag cleanly without enabling rule favorites',
+        () async {
       String? stored;
       var legacyOneStepFlag = true;
+      var syncCalls = 0;
       final service = FavRuleService(
         readJson: () => stored,
         writeJson: (json) async => stored = json,
         readLegacyOneStep: () => legacyOneStepFlag,
-        syncLegacyOneStep: (val) => legacyOneStepFlag = val,
+        syncLegacyOneStep: (val) {
+          syncCalls++;
+          legacyOneStepFlag = val;
+        },
         readLegacyFavPicker: () => true,
       );
 
       service.loadAndMigrate();
-      expect(service.config.enabled, isTrue);
+      expect(service.config.version, FavRuleConfig.currentVersion);
+      expect(service.config.enabled, isFalse);
       expect(service.config.trigger, FavRuleTrigger.tap);
-      expect(service.config.fallback, FavRuleFallback.last);
+      expect(service.config.fallback, FavRuleFallback.picker);
       expect(service.config.pickerStyle, FavPickerStyle.wheel);
       expect(service.config.migratedFromOneStep, isTrue);
-      expect(service.config.showMigrationBanner, isTrue);
-      // Legacy one-step flag is consumed so disabling Rule Favorites later
-      // cannot silently auto-save via `isFavLongTap`.
-      expect(legacyOneStepFlag, isFalse);
+      expect(service.config.showMigrationBanner, isFalse);
+      // Independent One-Step Favorite flag is preserved untouched.
+      expect(legacyOneStepFlag, isTrue);
+      expect(syncCalls, 0);
 
-      // User changes trigger and dismisses banner.
+      // User changes trigger and enables Rule Favorites manually.
+      await service.setEnabled(true);
       await service.setTrigger(FavRuleTrigger.longPress);
-      await service.dismissMigrationBanner();
 
       // Reloading should NOT re-run migration or overwrite user choices.
       final reloaded = FavRuleService(
@@ -69,8 +75,173 @@ void main() {
         readLegacyFavPicker: () => true,
       );
       reloaded.loadAndMigrate();
+      expect(reloaded.config.enabled, isTrue);
       expect(reloaded.config.trigger, FavRuleTrigger.longPress);
       expect(reloaded.config.showMigrationBanner, isFalse);
+    });
+
+    test(
+        'v3 decouples previously auto-migrated zero-rule user back to independent One-Step Favorite once',
+        () async {
+      var stored = jsonEncode(<String, dynamic>{
+        'version': 2,
+        'enabled': true,
+        'trigger': 'tap',
+        'fallback': 'last',
+        'fallbackFavcat': '0',
+        'existing': 'move',
+        'listMenuStyle': 'contextMenu',
+        'pickerStyle': 'grid',
+        'migratedFromOneStep': true,
+        'showMigrationBanner': true,
+        'rules': <Map<String, dynamic>>[],
+      });
+      var oneStepFlag = false;
+      final service = FavRuleService(
+        readJson: () => stored,
+        writeJson: (json) async => stored = json,
+        readLegacyOneStep: () => oneStepFlag,
+        syncLegacyOneStep: (val) => oneStepFlag = val,
+        readLegacyFavPicker: () => false,
+      );
+
+      service.loadAndMigrate();
+      expect(service.config.version, FavRuleConfig.currentVersion);
+      expect(oneStepFlag, isTrue);
+      expect(service.config.enabled, isFalse);
+      expect(service.config.showMigrationBanner, isFalse);
+      expect(service.config.rules, isEmpty);
+
+      // Subsequent manual changes must NOT be overwritten on next restart.
+      oneStepFlag = false;
+      await service.setEnabled(true);
+      final reloaded = FavRuleService(
+        readJson: () => stored,
+        writeJson: (json) async => stored = json,
+        readLegacyOneStep: () => oneStepFlag,
+        syncLegacyOneStep: (val) => oneStepFlag = val,
+        readLegacyFavPicker: () => false,
+      );
+      reloaded.loadAndMigrate();
+      expect(oneStepFlag, isFalse);
+      expect(reloaded.config.enabled, isTrue);
+      expect(reloaded.config.version, FavRuleConfig.currentVersion);
+    });
+
+    test('v3 preserves rules and settings for migrated users who created rules',
+        () {
+      var stored = jsonEncode(<String, dynamic>{
+        'version': 2,
+        'enabled': true,
+        'trigger': 'longPress',
+        'fallback': 'last',
+        'fallbackFavcat': '0',
+        'existing': 'keep',
+        'listMenuStyle': 'contextMenu',
+        'pickerStyle': 'grid',
+        'migratedFromOneStep': true,
+        'showMigrationBanner': true,
+        'rules': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'r_existing',
+            'name': 'Artist Rule',
+            'enabled': true,
+            'match': 'any',
+            'favcat': '2',
+            'hitCount': 3,
+            'conditions': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'namespace': 'artist',
+                'op': 'equals',
+                'value': 'mitsuki',
+                'matchTranslation': false,
+              },
+            ],
+          },
+        ],
+      });
+      var oneStepFlag = false;
+      var syncCalls = 0;
+      final service = FavRuleService(
+        readJson: () => stored,
+        writeJson: (json) async => stored = json,
+        readLegacyOneStep: () => oneStepFlag,
+        syncLegacyOneStep: (val) {
+          syncCalls++;
+          oneStepFlag = val;
+        },
+        readLegacyFavPicker: () => false,
+      );
+
+      service.loadAndMigrate();
+      expect(service.config.version, FavRuleConfig.currentVersion);
+      expect(service.config.enabled, isTrue);
+      expect(service.config.trigger, FavRuleTrigger.longPress);
+      expect(service.config.fallback, FavRuleFallback.last);
+      expect(service.config.existing, FavRuleExisting.keep);
+      expect(service.config.rules, hasLength(1));
+      expect(service.config.rules.single.id, 'r_existing');
+      expect(service.config.showMigrationBanner, isFalse);
+      expect(oneStepFlag, isFalse);
+      expect(syncCalls, 0);
+    });
+
+    test(
+        'v3 preserves explicit v2 longPress zero-rule config with fallback last and stays idempotent on reload',
+        () {
+      var stored = jsonEncode(<String, dynamic>{
+        'version': 2,
+        'enabled': true,
+        'trigger': 'longPress',
+        'fallback': 'last',
+        'fallbackFavcat': '0',
+        'existing': 'move',
+        'listMenuStyle': 'contextMenu',
+        'pickerStyle': 'grid',
+        'migratedFromOneStep': true,
+        'showMigrationBanner': false,
+        'rules': <Map<String, dynamic>>[],
+      });
+      var oneStepFlag = false;
+      var syncCalls = 0;
+      final service = FavRuleService(
+        readJson: () => stored,
+        writeJson: (json) async => stored = json,
+        readLegacyOneStep: () => oneStepFlag,
+        syncLegacyOneStep: (val) {
+          syncCalls++;
+          oneStepFlag = val;
+        },
+        readLegacyFavPicker: () => false,
+      );
+
+      service.loadAndMigrate();
+      expect(service.config.version, FavRuleConfig.currentVersion);
+      expect(service.config.enabled, isTrue);
+      expect(service.config.trigger, FavRuleTrigger.longPress);
+      expect(service.config.fallback, FavRuleFallback.last);
+      expect(service.config.rules, isEmpty);
+      expect(oneStepFlag, isFalse);
+      expect(syncCalls, 0);
+
+      // Reloading stays idempotent and keeps every user choice intact.
+      final reloaded = FavRuleService(
+        readJson: () => stored,
+        writeJson: (json) async => stored = json,
+        readLegacyOneStep: () => oneStepFlag,
+        syncLegacyOneStep: (val) {
+          syncCalls++;
+          oneStepFlag = val;
+        },
+        readLegacyFavPicker: () => false,
+      );
+      reloaded.loadAndMigrate();
+      expect(reloaded.config.version, FavRuleConfig.currentVersion);
+      expect(reloaded.config.enabled, isTrue);
+      expect(reloaded.config.trigger, FavRuleTrigger.longPress);
+      expect(reloaded.config.fallback, FavRuleFallback.last);
+      expect(oneStepFlag, isFalse);
+      expect(syncCalls, 0);
     });
 
     test('upgrades v1 stored config to v2 tap trigger even when unmigrated', () {
@@ -290,17 +461,17 @@ void main() {
       );
 
       service.loadAndMigrate();
-      expect(service.config.version, 2);
+      expect(service.config.version, FavRuleConfig.currentVersion);
       expect(service.config.trigger, FavRuleTrigger.tap);
       expect(service.config.enabled, isTrue);
       expect(service.config.rules.length, 1);
       expect(service.config.rules.first.id, 'r_v1');
 
       final persistedJson = jsonDecode(stored) as Map<String, dynamic>;
-      expect(persistedJson['version'], 2);
+      expect(persistedJson['version'], FavRuleConfig.currentVersion);
       expect(persistedJson['trigger'], 'tap');
 
-      // If the user explicitly chooses longPress AFTER v2 upgrade, reloading
+      // If the user explicitly chooses longPress AFTER upgrade, reloading
       // keeps their explicit choice without re-running the v2 migration.
       await service.setTrigger(FavRuleTrigger.longPress);
       final reloaded = FavRuleService(
@@ -310,7 +481,7 @@ void main() {
         readLegacyFavPicker: () => false,
       );
       reloaded.loadAndMigrate();
-      expect(reloaded.config.version, 2);
+      expect(reloaded.config.version, FavRuleConfig.currentVersion);
       expect(reloaded.config.trigger, FavRuleTrigger.longPress);
     });
 
@@ -793,7 +964,8 @@ void main() {
         readLegacyFavPicker: () => false,
       );
       ruleService.loadAndMigrate();
-      expect(ruleService.enabled, isFalse);
+      await ruleService.setEnabled(true);
+      expect(ruleService.enabled, isTrue);
       expect(ruleService.rules, isEmpty);
       Get.put<FavRuleService>(ruleService);
 
@@ -1321,10 +1493,17 @@ void main() {
         tag: secondTag,
       );
 
-      fakeFav.nextPickerSelection = const Favcat(favId: '0', favTitle: '全年龄');
-      await firstFavCtrl.tapFav();
+      // Directly invoking the Remember banner when disabled auto-enables on
+      // tap and Undo restores prior `enabled: false` state.
+      final shown = maybeShowRememberCategoryBanner(
+        context: Get.overlayContext ?? Get.context,
+        ruleService: ruleService,
+        rawCategory: 'Non-H',
+        chosenFavcat: '0',
+        chosenFavTitle: '全年龄',
+      );
+      expect(shown, isTrue);
       await tester.pumpAndSettle();
-      expect(fakeFav.selectCalls, 1);
       expect(find.text('记住'), findsOneWidget);
 
       await tester.tap(find.text('记住'));
@@ -1337,13 +1516,328 @@ void main() {
       expect(ruleService.rules, isEmpty);
       expect(ruleService.enabled, isFalse);
 
-      // Next heart tap on an unfavorited Manga gallery must open manual picker,
-      // NOT auto-save to lastFavcat ('4') via FavRuleFallback.last!
+      // Next heart tap on an unfavorited Manga gallery must open clean manual
+      // picker (no missContext), NOT auto-save to lastFavcat ('4')!
       fakeFav.nextPickerSelection = null;
       await secondFavCtrl.tapFav();
       await tester.pumpAndSettle();
-      expect(fakeFav.selectCalls, 2);
+      expect(fakeFav.selectCalls, 1);
+      expect(fakeFav.lastMissContext, isNull);
       expect(fakeFav.savedFavcats, isEmpty);
+      expect(firstFavCtrl.isFav, isFalse);
+
+      dismissAllToast(showAnim: false);
+      dismissFavRuleFeedbackBanner();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets(
+        'Issue #47 Option B: One-Step Favorite only saves quietly with zero New Rule or Remember banners',
+        (tester) async {
+      final settings = _HeartTestSettings()
+        ..isFavLongTap.value = true
+        ..lastFavcat = '3';
+      Get.put<EhSettingService>(settings);
+      Get.put<ThemeService>(_HeartTestTheme());
+      Get.put<CacheController>(_NoopCacheController());
+      Get.put<UserController>(_HeartLoggedInUser());
+      Get.put<FavoriteSelectorController>(_FakeFavoriteSelectorController());
+      final fakeFav = _HeartRecordingFavController();
+      Get.put<FavController>(fakeFav);
+
+      String? stored;
+      final ruleService = FavRuleService(
+        readJson: () => stored,
+        writeJson: (json) async => stored = json,
+        readLegacyOneStep: () => true,
+        readLegacyFavPicker: () => false,
+      );
+      ruleService.loadAndMigrate();
+      expect(ruleService.enabled, isFalse);
+      Get.put<FavRuleService>(ruleService);
+
+      const tag = 'one_step_only_test';
+      final pageState = GalleryPageState()
+        ..galleryProvider = const GalleryProvider(
+          gid: '9501',
+          token: 'tok9501',
+          englishTitle: 'One-Step Non-H Gallery',
+          category: 'Non-H',
+          tagGroup: <TagGroup>[
+            TagGroup(
+              tagType: 'artist',
+              galleryTags: <GalleryTag>[
+                GalleryTag(title: 'hanako', type: 'artist', tagTranslat: '花子'),
+              ],
+            ),
+          ],
+        );
+      Get.put<GalleryPageController>(
+        _FakeGalleryPageController(pageState),
+        tag: tag,
+      );
+
+      await tester.pumpWidget(_wrapHeartApp());
+      await tester.pumpAndSettle();
+
+      final favCtrl = Get.put<GalleryFavController>(
+        GalleryFavController(galleryTag: tag),
+        tag: tag,
+      );
+
+      // 1) Tap ♡ with lastFavcat='3': saves directly to '3', zero banners!
+      await favCtrl.tapFav();
+      await tester.pumpAndSettle();
+      expect(fakeFav.savedFavcats, <String>['3']);
+      expect(fakeFav.selectCalls, 0);
+      expect(favCtrl.favcat, '3');
+      expect(find.text('新建规则'), findsNothing);
+      expect(find.text('记住'), findsNothing);
+      expect(find.text('撤销'), findsNothing);
+
+      // 2) Long-press ♡ while favorited: opens clean folder picker (no missContext).
+      fakeFav.nextPickerSelection =
+          const Favcat(favId: '5', favTitle: '收藏夹 5');
+      await favCtrl.longTapFav();
+      await tester.pumpAndSettle();
+      expect(fakeFav.selectCalls, 1);
+      expect(fakeFav.lastMissContext, isNull);
+      expect(favCtrl.favcat, '5');
+      expect(find.text('记住'), findsNothing);
+
+      // 3) Tap ♡ again to unfavorite.
+      await favCtrl.tapFav();
+      await tester.pumpAndSettle();
+      expect(favCtrl.isFav, isFalse);
+
+      // 4) Long-press ♡ while unfavorited: opens clean picker, zero Remember banner.
+      fakeFav.nextPickerSelection =
+          const Favcat(favId: '2', favTitle: '收藏夹 2');
+      await favCtrl.longTapFav();
+      await tester.pumpAndSettle();
+      expect(fakeFav.selectCalls, 2);
+      expect(fakeFav.lastMissContext, isNull);
+      expect(find.text('记住'), findsNothing);
+      expect(find.text('新建规则'), findsNothing);
+
+      // 5) Tap ♡ when lastFavcat is empty: opens clean picker, zero Remember banner.
+      await favCtrl.tapFav(); // unfavorite
+      settings.lastFavcat = '';
+      fakeFav.nextPickerSelection =
+          const Favcat(favId: '1', favTitle: '收藏夹 1');
+      await favCtrl.tapFav();
+      await tester.pumpAndSettle();
+      expect(fakeFav.selectCalls, 3);
+      expect(fakeFav.lastMissContext, isNull);
+      expect(find.text('记住'), findsNothing);
+
+      // 6) List item addFavorite when Rule Favorites is off: clean picker & no Remember banner.
+      final listItem = GalleryItemController(
+        galleryProvider: const GalleryProvider(
+          gid: '9502',
+          token: 'tok9502',
+          englishTitle: 'List One-Step Gallery',
+          category: 'Non-H',
+        ),
+      );
+      fakeFav.nextPickerSelection =
+          const Favcat(favId: '0', favTitle: '全年龄');
+      await listItem.addFavorite();
+      await tester.pumpAndSettle();
+      expect(fakeFav.selectCalls, 4);
+      expect(fakeFav.lastMissContext, isNull);
+      expect(find.text('记住'), findsNothing);
+
+      dismissAllToast(showAnim: false);
+      dismissFavRuleFeedbackBanner();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets(
+        'Issue #47 Option B: Both disabled opens clean picker with zero rule suggestions or Remember banners',
+        (tester) async {
+      final settings = _HeartTestSettings()
+        ..isFavLongTap.value = false
+        ..lastFavcat = '3';
+      Get.put<EhSettingService>(settings);
+      Get.put<ThemeService>(_HeartTestTheme());
+      Get.put<CacheController>(_NoopCacheController());
+      Get.put<UserController>(_HeartLoggedInUser());
+      Get.put<FavoriteSelectorController>(_FakeFavoriteSelectorController());
+      final fakeFav = _HeartRecordingFavController();
+      Get.put<FavController>(fakeFav);
+
+      String? stored;
+      final ruleService = FavRuleService(
+        readJson: () => stored,
+        writeJson: (json) async => stored = json,
+        readLegacyOneStep: () => false,
+        readLegacyFavPicker: () => false,
+      );
+      ruleService.loadAndMigrate();
+      expect(ruleService.enabled, isFalse);
+      Get.put<FavRuleService>(ruleService);
+
+      const tag = 'both_off_test';
+      final pageState = GalleryPageState()
+        ..galleryProvider = const GalleryProvider(
+          gid: '9510',
+          token: 'tok9510',
+          englishTitle: 'Both Off Non-H Gallery',
+          category: 'Non-H',
+        );
+      Get.put<GalleryPageController>(
+        _FakeGalleryPageController(pageState),
+        tag: tag,
+      );
+
+      await tester.pumpWidget(_wrapHeartApp());
+      await tester.pumpAndSettle();
+
+      final favCtrl = Get.put<GalleryFavController>(
+        GalleryFavController(galleryTag: tag),
+        tag: tag,
+      );
+
+      fakeFav.nextPickerSelection =
+          const Favcat(favId: '0', favTitle: '全年龄');
+      await favCtrl.tapFav();
+      await tester.pumpAndSettle();
+      expect(fakeFav.selectCalls, 1);
+      expect(fakeFav.savedFavcats, isEmpty);
+      expect(fakeFav.lastMissContext, isNull);
+      expect(find.text('记住'), findsNothing);
+      expect(find.text('新建规则'), findsNothing);
+
+      await favCtrl.tapFav(); // unfavorite
+      await favCtrl.longTapFav();
+      await tester.pumpAndSettle();
+      expect(fakeFav.selectCalls, 2);
+      expect(fakeFav.lastMissContext, isNull);
+      expect(find.text('记住'), findsNothing);
+
+      dismissAllToast(showAnim: false);
+      dismissFavRuleFeedbackBanner();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets(
+        'Issue #47 Option B: Both enabled cooperates cleanly for longPress (complementary) and tap (rules first, quiet one-step when 0 rules)',
+        (tester) async {
+      final settings = _HeartTestSettings()
+        ..isFavLongTap.value = true
+        ..lastFavcat = '3';
+      Get.put<EhSettingService>(settings);
+      Get.put<ThemeService>(_HeartTestTheme());
+      Get.put<CacheController>(_NoopCacheController());
+      Get.put<UserController>(_HeartLoggedInUser());
+      Get.put<FavoriteSelectorController>(_FakeFavoriteSelectorController());
+      final fakeFav = _HeartRecordingFavController();
+      Get.put<FavController>(fakeFav);
+
+      String? stored;
+      final ruleService = FavRuleService(
+        readJson: () => stored,
+        writeJson: (json) async => stored = json,
+        readLegacyOneStep: () => true,
+        readLegacyFavPicker: () => false,
+      );
+      ruleService.loadAndMigrate();
+      await ruleService.addRule(
+        const FavRule(
+          id: 'r_artist_coexist',
+          name: '画师规则',
+          favcat: '2',
+          conditions: <FavRuleCondition>[
+            FavRuleCondition(namespace: 'artist', value: 'mitsuki'),
+          ],
+        ),
+      );
+      await ruleService.setTrigger(FavRuleTrigger.longPress);
+      Get.put<FavRuleService>(ruleService);
+
+      const tag = 'both_on_test';
+      final pageState = GalleryPageState()
+        ..galleryProvider = const GalleryProvider(
+          gid: '9520',
+          token: 'tok9520',
+          englishTitle: 'Coexist Gallery',
+          category: 'Non-H',
+          tagGroup: <TagGroup>[
+            TagGroup(
+              tagType: 'artist',
+              galleryTags: <GalleryTag>[
+                GalleryTag(title: 'mitsuki', type: 'artist', tagTranslat: '三月'),
+              ],
+            ),
+          ],
+        );
+      Get.put<GalleryPageController>(
+        _FakeGalleryPageController(pageState),
+        tag: tag,
+      );
+
+      await tester.pumpWidget(_wrapHeartApp());
+      await tester.pumpAndSettle();
+
+      final favCtrl = Get.put<GalleryFavController>(
+        GalleryFavController(galleryTag: tag),
+        tag: tag,
+      );
+
+      // A) trigger == longPress: tap uses One-Step ('3') quietly; long-press triggers Rule ('2')!
+      await favCtrl.tapFav();
+      await tester.pumpAndSettle();
+      expect(fakeFav.savedFavcats, <String>['3']);
+      expect(favCtrl.favcat, '3');
+      expect(find.text('撤销'), findsNothing);
+
+      // Unfavorite, then long-press -> hits artist rule -> saves to '2' with Undo banner!
+      await favCtrl.tapFav();
+      await favCtrl.longTapFav();
+      await tester.pumpAndSettle();
+      expect(fakeFav.savedFavcats, <String>['3', '2']);
+      expect(favCtrl.favcat, '2');
+      expect(find.text('撤销'), findsOneWidget);
+      dismissFavRuleFeedbackBanner();
+      await tester.pumpAndSettle();
+
+      // B) trigger == tap with enabled rule: tap prioritizes Rule ('2')!
+      await favCtrl.tapFav(); // unfavorite
+      settings.lastFavcat = '3';
+      await ruleService.setTrigger(FavRuleTrigger.tap);
+      await favCtrl.tapFav();
+      await tester.pumpAndSettle();
+      expect(fakeFav.savedFavcats, <String>['3', '2', '2']);
+      expect(favCtrl.favcat, '2');
+      expect(find.text('撤销'), findsOneWidget);
+      dismissFavRuleFeedbackBanner();
+      await tester.pumpAndSettle();
+
+      // C) trigger == tap with 0 enabled rules (fallback == last or picker):
+      //    quietly uses One-Step ('3') with ZERO "New Rule" banner!
+      await favCtrl.tapFav(); // unfavorite
+      settings.lastFavcat = '3';
+      await ruleService.toggleRule('r_artist_coexist', false);
+      await ruleService.setFallback(FavRuleFallback.last);
+      await favCtrl.tapFav();
+      await tester.pumpAndSettle();
+      expect(fakeFav.savedFavcats, <String>['3', '2', '2', '3']);
+      expect(favCtrl.favcat, '3');
+      expect(find.text('新建规则'), findsNothing);
+      expect(find.text('撤销'), findsNothing);
+
+      // D) trigger == tap with 0 enabled rules + fallback == fixed: honors fixed ('6')
+      await favCtrl.tapFav(); // unfavorite
+      await ruleService.setFallback(FavRuleFallback.fixed);
+      await ruleService.setFallbackFavcat('6');
+      await favCtrl.tapFav();
+      await tester.pumpAndSettle();
+      expect(fakeFav.savedFavcats, <String>['3', '2', '2', '3', '6']);
+      expect(favCtrl.favcat, '6');
 
       dismissAllToast(showAnim: false);
       dismissFavRuleFeedbackBanner();

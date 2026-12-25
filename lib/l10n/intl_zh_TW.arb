@@ -867,6 +867,8 @@
   "fav_rule_status_disabled": "未開啟",
   "fav_rule_enable": "啟用規則收藏",
   "fav_rule_enable_desc": "命中規則時一步收進對應收藏夾",
+  "fav_rule_coexist_tap_hint": "與單點收藏同時開啟時，單擊優先比對已啟用規則；無啟用規則時（未設固定收藏夾備援）沿用單點收藏",
+  "fav_rule_coexist_long_press_hint": "與單點收藏同時開啟時，單擊直接單點收藏，長按觸發規則收藏",
   "fav_rule_section_trigger": "觸發與備援",
   "fav_rule_trigger": "觸發方式",
   "fav_rule_trigger_long_press": "長按收藏按鈕",

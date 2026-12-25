@@ -72,6 +72,9 @@ class _StubSettings extends GetxService implements EhSettingService {
   RxBool get isClipboardLink => _isClipboardLink;
 
   @override
+  RxBool isFavLongTap = false.obs;
+
+  @override
   Rx<ListModeEnum> get listMode => _listMode;
 
   @override

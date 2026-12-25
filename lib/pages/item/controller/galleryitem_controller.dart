@@ -200,8 +200,7 @@ class GalleryItemController extends GetxController {
     return galleryProvider.englishTitle ?? '';
   }
 
-  /// Adds the gallery to a favorites folder the user picks (or the last one,
-  /// when that setting is on).
+  /// Adds the gallery to a favorites folder the user picks.
   Future<void> addFavorite() async {
     if (galleryProvider.gid == null || galleryProvider.token == null) {
       return;
@@ -209,16 +208,17 @@ class GalleryItemController extends GetxController {
     final wasFav = isFav;
     final ruleService =
         Get.isRegistered<FavRuleService>() ? Get.find<FavRuleService>() : null;
-    final alreadyMatched = ruleService != null &&
-        ruleService.enabled &&
-        ruleService.config.enabledRuleCount > 0 &&
+    final ruleEnabled = ruleService?.enabled ?? false;
+    final alreadyMatched = ruleEnabled &&
+        ruleService!.config.enabledRuleCount > 0 &&
         ruleService.evaluateGallerySync(galleryProvider).isHit;
-    final missContext = (!wasFav && ruleService != null && !alreadyMatched)
-        ? FavRuleMissContext(
-            galleryTitle: _displayTitle,
-            keyTags: ruleService.extractSuggestionTags(galleryProvider),
-          )
-        : null;
+    final missContext =
+        (!wasFav && ruleEnabled && ruleService != null && !alreadyMatched)
+            ? FavRuleMissContext(
+                galleryTitle: _displayTitle,
+                keyTags: ruleService.extractSuggestionTags(galleryProvider),
+              )
+            : null;
     try {
       final value = await _favDialogController.addFav(
         galleryProvider.gid!,
@@ -235,6 +235,7 @@ class GalleryItemController extends GetxController {
       await vibrateUtil.success();
       final bannerShown = !wasFav &&
           !alreadyMatched &&
+          ruleEnabled &&
           ruleService != null &&
           maybeShowRememberCategoryBanner(
             context: Get.overlayContext ?? Get.context,
@@ -777,6 +778,33 @@ class GalleryItemController extends GetxController {
         galleryProvider.copyWith(url: _resolveGalleryUrl().oN),
       );
 
+  Future<void> _saveOneStepFavorite() async {
+    final gid = galleryProvider.gid;
+    final token = galleryProvider.token;
+    if (gid == null || token == null) {
+      return;
+    }
+    final isLoggedIn =
+        Get.isRegistered<UserController>() && Get.find<UserController>().isLogin;
+    final targetFavcat = isLoggedIn ? _ehSettingService.lastFavcat : 'l';
+    try {
+      final result = await _favDialogController.saveToFavcat(
+        gid,
+        token,
+        targetFavcat,
+        oriFavcat: favCat,
+        galleryProvider: galleryProvider,
+      );
+      dismissFavRuleFeedbackBanner();
+      setFavTitleAndFavcat(favTitle: result.favTitle, favcat: result.favId);
+      await vibrateUtil.success();
+      showToast('successfully add');
+    } catch (e) {
+      showToast(favoriteMutationMessage(e));
+      await vibrateUtil.error();
+    }
+  }
+
   Future<void> _handleContextQuickFavorite(RuleMenuEvalSnapshot snap) async {
     if (galleryProvider.gid == null || galleryProvider.token == null) {
       return;
@@ -787,11 +815,17 @@ class GalleryItemController extends GetxController {
     }
     final ruleService =
         Get.isRegistered<FavRuleService>() ? Get.find<FavRuleService>() : null;
+    final oneStepEnabled = _ehSettingService.isFavLongTap.value;
     final rulesActive = ruleService != null &&
-        ruleService.enabled &&
-        (ruleService.config.enabledRuleCount > 0 ||
-            ruleService.config.fallback != FavRuleFallback.picker);
+        ruleService.shouldRunRulesForGesture(
+          FavRuleTrigger.tap,
+          oneStepEnabled: oneStepEnabled,
+        );
     if (!rulesActive) {
+      if (oneStepEnabled && _ehSettingService.lastFavcat.isNotEmpty) {
+        await _saveOneStepFavorite();
+        return;
+      }
       await addFavorite();
       return;
     }
@@ -846,6 +880,8 @@ class GalleryItemController extends GetxController {
     logger.d('isHistoryItem $isHistoryItem');
 
     final evalNotifier = createRuleEvalNotifier(galleryProvider);
+    final ruleEnabled = Get.isRegistered<FavRuleService>() &&
+        Get.find<FavRuleService>().enabled;
     final useContextMenu = cardContext != null &&
         Get.isRegistered<FavRuleService>() &&
         Get.find<FavRuleService>().config.listMenuStyle ==
@@ -954,7 +990,8 @@ class GalleryItemController extends GetxController {
           currentFavcat: favCat,
           evalNotifier: evalNotifier,
           onApplyRule: (eval) => unawaited(applyRuleFavorite(eval)),
-          onCreateRuleFromGallery: _openCreateRuleFromGallery,
+          onCreateRuleFromGallery:
+              ruleEnabled ? _openCreateRuleFromGallery : null,
           quickActions: quickActions,
           entries: entries,
         );
@@ -1075,7 +1112,8 @@ class GalleryItemController extends GetxController {
                         },
                         child: Text(L10n.of(ctx).filter_by_uploader),
                       ),
-                    if (snap.state != RuleMenuEvalState.hit &&
+                    if (ruleEnabled &&
+                        snap.state != RuleMenuEvalState.hit &&
                         snap.state != RuleMenuEvalState.loading)
                       EhActionSheetAction(
                         icon: CupertinoIcons.plus_circle,
