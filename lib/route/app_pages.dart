@@ -68,6 +68,7 @@ import 'package:eros_fe/pages/tab/view/toplist_page.dart';
 import 'package:eros_fe/pages/tab/view/unlock_page.dart';
 import 'package:eros_fe/route/full_screen_back_gesture.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 const Duration kUnLockPageTransitionDuration = Duration(milliseconds: 200);
@@ -156,6 +157,55 @@ bool isGallerySubPageFullScreenBackEnabled(
   return isSlideOutPageEnabled();
 }
 
+/// Safety predicate shared by both edge and interior back gestures on
+/// [GallerySearchPage] (`EHRoutes.search`). Disables back swipe during
+/// favorite batch multi-selection and prevents popping root routes or
+/// exposing [EHRoutes.empty] in split-pane layouts.
+bool isSearchBackSafe(
+  BuildContext context,
+  PageRoute<dynamic> route,
+) {
+  if (GallerySearchPage.isRouteSelecting(route)) {
+    return false;
+  }
+  final TabNavigationStack? stack =
+      context.getInheritedWidgetOfExactType<TabNavigationScope>()?.stack;
+  if (stack != null) {
+    final List<Route<dynamic>> primaryHistory = stack.primaryObserver.history;
+    final int primaryIndex = primaryHistory.indexOf(route);
+    if (primaryIndex >= 0) {
+      if (primaryIndex == 0 ||
+          primaryHistory[primaryIndex - 1].settings.name == EHRoutes.empty) {
+        return false;
+      }
+    } else {
+      final List<Route<dynamic>> detailHistory = stack.detailObserver.history;
+      final int detailIndex = detailHistory.indexOf(route);
+      if (detailIndex >= 0) {
+        final bool split =
+            context.getInheritedWidgetOfExactType<BrowsePaneScope>()?.split ??
+                false;
+        if (detailIndex == 0 ||
+            (split &&
+                detailHistory[detailIndex - 1].settings.name ==
+                    EHRoutes.empty)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+/// Dynamic full-screen back predicate for [GallerySearchPage] (`EHRoutes.search`).
+/// Follows `enableSlideOutPage` and shares [isSearchBackSafe] guards.
+bool isSearchFullScreenBackEnabled(
+  BuildContext context,
+  PageRoute<dynamic> route,
+) {
+  return isSlideOutPageEnabled() && isSearchBackSafe(context, route);
+}
+
 class AppPages {
   static final FullScreenBackCupertinoTransition
       readerFullScreenBackTransition = FullScreenBackCupertinoTransition(
@@ -172,6 +222,16 @@ class AppPages {
       gallerySubPageFullScreenBackTransition =
       FullScreenBackCupertinoTransition(
     fullScreenEnabled: isGallerySubPageFullScreenBackEnabled,
+  );
+
+  static final FullScreenBackCupertinoTransition
+      searchFullScreenBackTransition = FullScreenBackCupertinoTransition(
+    edgeEnabled: isSearchBackSafe,
+    fullScreenEnabled: isSearchFullScreenBackEnabled,
+    onGestureStart: (BuildContext context, PageRoute<dynamic> route) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    },
   );
   // A macOS host can create AppKit views later after negotiation or recovery.
   // Keep reader opacity stable for its whole lifetime, even with glass off.
@@ -364,6 +424,9 @@ class AppPages {
       // page: () => const SearchPage(),
       // page: () => const EmptyPage(),
       preventDuplicates: false,
+      customTransition: searchFullScreenBackTransition,
+      transitionDuration: CupertinoRouteTransitionMixin.kTransitionDuration,
+      popGesture: false,
     ),
     GetPage(
       name: EHRoutes.quickSearch,
@@ -677,6 +740,15 @@ class AppPages {
               settings: settings,
               page: () => const GalleryInfoPage(),
               customTransition: gallerySubPageFullScreenBackTransition,
+              transitionDuration:
+                  CupertinoRouteTransitionMixin.kTransitionDuration,
+              popGesture: false,
+            );
+          case EHRoutes.search:
+            return GetPageRoute(
+              settings: settings,
+              page: () => const ControllerTagRoute(child: GallerySearchPage()),
+              customTransition: searchFullScreenBackTransition,
               transitionDuration:
                   CupertinoRouteTransitionMixin.kTransitionDuration,
               popGesture: false,

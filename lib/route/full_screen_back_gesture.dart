@@ -43,6 +43,11 @@ typedef FullScreenBackPredicate = bool Function(
   PageRoute<dynamic> route,
 );
 
+typedef FullScreenBackGestureCallback = void Function(
+  BuildContext context,
+  PageRoute<dynamic> route,
+);
+
 AnimationController? _routeControllerOf(PageRoute<dynamic> route) {
   // ignore: invalid_use_of_protected_member
   return route.controller;
@@ -281,12 +286,14 @@ class FullScreenBackCupertinoTransition extends CustomTransition {
     required this.fullScreenEnabled,
     this.edgeEnabled,
     this.shortenedThresholdEnabled,
+    this.onGestureStart,
     this.edgeGestureWidth = kFullScreenBackEdgeWidth,
   });
 
   final FullScreenBackPredicate fullScreenEnabled;
   final FullScreenBackPredicate? edgeEnabled;
   final FullScreenBackPredicate? shortenedThresholdEnabled;
+  final FullScreenBackGestureCallback? onGestureStart;
   final double edgeGestureWidth;
 
   @override
@@ -322,6 +329,7 @@ class FullScreenBackCupertinoTransition extends CustomTransition {
             fullScreenEnabled: fullScreenEnabled,
             shortenedThresholdEnabled:
                 shortenedThresholdEnabled ?? fullScreenEnabled,
+            onGestureStart: onGestureStart,
             child: child,
           );
 
@@ -485,6 +493,7 @@ class FullScreenBackGestureDetector<T> extends StatefulWidget {
     required this.shortenedThresholdEnabled,
     required this.child,
     this.edgeEnabled,
+    this.onGestureStart,
     this.edgeGestureWidth = kFullScreenBackEdgeWidth,
   });
 
@@ -492,6 +501,7 @@ class FullScreenBackGestureDetector<T> extends StatefulWidget {
   final FullScreenBackPredicate? edgeEnabled;
   final FullScreenBackPredicate fullScreenEnabled;
   final FullScreenBackPredicate shortenedThresholdEnabled;
+  final FullScreenBackGestureCallback? onGestureStart;
   final double edgeGestureWidth;
   final Widget child;
 
@@ -699,6 +709,7 @@ class _FullScreenBackGestureDetectorState<T>
     _backGestureController = gestureController;
     _settlingGestureController = gestureController;
     _attachGlobalPointerRoute();
+    widget.onGestureStart?.call(context, widget.route);
   }
 
   @override

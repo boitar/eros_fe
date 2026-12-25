@@ -357,15 +357,10 @@ extension ExtString on String {
 
 extension ExtensionWidget on Widget {
   Widget autoCompressKeyboard(BuildContext context) {
-    return GestureDetector(
+    return Listener(
       behavior: HitTestBehavior.opaque,
-      onTap: () {
-        // 触摸收起键盘
-        FocusScope.of(context).requestFocus(FocusNode());
-      },
-      onPanDown: (DragDownDetails details) {
-        // 滑动收起键盘
-        FocusScope.of(context).requestFocus(FocusNode());
+      onPointerDown: (_) {
+        FocusManager.instance.primaryFocus?.unfocus();
       },
       child: this,
     );

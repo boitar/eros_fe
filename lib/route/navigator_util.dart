@@ -14,11 +14,18 @@ import 'package:eros_fe/pages/tab/view/list/tab_base.dart';
 import 'package:eros_fe/route/first_observer.dart';
 import 'package:eros_fe/route/second_observer.dart';
 import 'package:eros_fe/utils/tag_search.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
 import '../pages/image_view/controller/view_controller.dart';
 
 class NavigatorUtil {
+  static void _dismissActiveKeyboard() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+  }
+
   // 带搜索条件打开搜索
   static Future<void> goSearchPageWithParam({
     required String simpleSearch,
@@ -26,6 +33,7 @@ class NavigatorUtil {
     AdvanceSearch? advanceSearch,
     String? fallbackKeyword,
   }) async {
+    _dismissActiveKeyboard();
     final String _search = formatSimpleSearch(simpleSearch);
 
     final tags = Get.find<ControllerTagService>();
@@ -75,6 +83,7 @@ class NavigatorUtil {
     SearchType searchType = SearchType.normal,
     bool fromTabItem = true,
   }) async {
+    _dismissActiveKeyboard();
     logger.d('fromTabItem $fromTabItem');
     final tags = Get.find<ControllerTagService>();
     final tag = tags.pushSearchPageCtrl();
@@ -112,6 +121,7 @@ class NavigatorUtil {
     bool replace = false,
     bool forceReplace = false,
   }) async {
+    _dismissActiveKeyboard();
     final tags = Get.find<ControllerTagService>();
     final owner = tags.currentOwner;
     final navigatorId = detailNavigatorId;
@@ -202,6 +212,7 @@ class NavigatorUtil {
     String gid, {
     String? galleryTag,
   }) async {
+    _dismissActiveKeyboard();
     // 命名路由方式
     await Get.toNamed(
       EHRoutes.galleryViewExt,
@@ -237,6 +248,7 @@ class NavigatorUtil {
     List<String> pics,
     String gid,
   ) async {
+    _dismissActiveKeyboard();
     // 命名路由方式
     await Get.toNamed(
       EHRoutes.galleryViewExt,
@@ -256,6 +268,7 @@ class NavigatorUtil {
     String gid, {
     String? sourcePath,
   }) async {
+    _dismissActiveKeyboard();
     // 命名路由方式
     await Get.toNamed(
       EHRoutes.galleryViewExt,
