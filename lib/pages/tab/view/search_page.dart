@@ -45,6 +45,15 @@ enum SearchMenuEnum { filter, quickSearchList, addToQuickSearch }
 class GallerySearchPage extends StatefulWidget {
   const GallerySearchPage({super.key});
 
+  static final Set<ModalRoute<dynamic>> _selectingRoutes =
+      <ModalRoute<dynamic>>{};
+
+  /// Whether [route]'s [GallerySearchPage] is currently in favorite batch
+  /// multi-selection mode (used to disable full-screen back swipe while
+  /// [FavoriteSwipeSelectRegion] owns horizontal drag gestures).
+  static bool isRouteSelecting(ModalRoute<dynamic> route) =>
+      _selectingRoutes.contains(route);
+
   @override
   State<GallerySearchPage> createState() => _GallerySearchPageState();
 }
@@ -153,12 +162,25 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
     controller.searchTextController.addListener(_onNativeSearchTextChanged);
     _hasText = controller.searchTextController.text.trim().isNotEmpty;
     _selectionKeyboardWorker = ever<bool>(_selection.selecting, (selecting) {
+      _syncRouteSelectionState();
       if (selecting) {
         controller.dismissKeyboard(hidePlatformKeyboard: true);
       }
     });
 
     // controller.initStateAddPostFrameCallback(context);
+  }
+
+  void _syncRouteSelectionState() {
+    final route = _observedRoute;
+    if (route == null) {
+      return;
+    }
+    if (mounted && controller.isFavoriteSearch && _selection.selecting.value) {
+      GallerySearchPage._selectingRoutes.add(route);
+    } else {
+      GallerySearchPage._selectingRoutes.remove(route);
+    }
   }
 
   void _onRouteAnimationStatusChanged(AnimationStatus status) {
@@ -195,6 +217,9 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
     _isSplitPane = BrowsePaneScope.isSplit(context);
     final route = ModalRoute.of(context);
     if (!identical(route, _observedRoute)) {
+      if (_observedRoute != null) {
+        GallerySearchPage._selectingRoutes.remove(_observedRoute);
+      }
       _observedRoute?.animation?.removeStatusListener(
         _onRouteAnimationStatusChanged,
       );
@@ -203,6 +228,7 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
         _onRouteAnimationStatusChanged,
       );
     }
+    _syncRouteSelectionState();
     final isCurrent = route?.isCurrent ?? true;
     final becameNonCurrent = _wasRouteCurrent && !isCurrent;
     _wasRouteCurrent = isCurrent;
@@ -233,6 +259,9 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
 
   @override
   void dispose() {
+    if (_observedRoute != null) {
+      GallerySearchPage._selectingRoutes.remove(_observedRoute);
+    }
     _observedRoute?.animation?.removeStatusListener(
       _onRouteAnimationStatusChanged,
     );
