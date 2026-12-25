@@ -16,10 +16,14 @@ import 'entity/gallery_image_task.dart';
 import 'entity/tag_translat.dart';
 
 class IsarHelper {
-  late final Isar isar;
+  Isar? _isar;
+
+  Isar get isar => _isar!;
+  set isar(Isar value) => _isar = value;
+  bool get isInitialized => _isar != null;
 
   Future<void> initIsar() async {
-    isar = await openIsar();
+    _isar = await openIsar();
   }
 
   Future<List<GalleryProvider>> getAllHistory() async {
@@ -40,6 +44,93 @@ class IsarHelper {
     }
     return GalleryProvider.fromJson(
         jsonDecode(viewHistory.galleryProviderText) as Map<String, dynamic>);
+  }
+
+  /// 按 `ViewHistory.lastViewTime` 索引查询闭开区间 `[startMs, endMs)` 的浏览历史。
+  Future<List<GalleryProvider>> getHistoryInRange(
+    int startMs,
+    int endMs,
+  ) async {
+    if (startMs >= endMs) {
+      return const <GalleryProvider>[];
+    }
+    final viewHistories = await isar.viewHistorys
+        .where()
+        .lastViewTimeBetween(
+          startMs,
+          endMs,
+          includeLower: true,
+          includeUpper: false,
+        )
+        .sortByLastViewTimeDesc()
+        .findAll();
+    final histories = <GalleryProvider>[];
+    for (final entry in viewHistories) {
+      try {
+        final decoded = jsonDecode(entry.galleryProviderText);
+        if (decoded is Map<String, dynamic>) {
+          histories.add(GalleryProvider.fromJson(decoded));
+        }
+      } catch (e) {
+        logger.w('skip corrupted history entry ${entry.gid}: $e');
+      }
+    }
+    return histories;
+  }
+
+  /// 返回有效浏览历史的最早与最晚 `lastViewTime`（毫秒时间戳）。
+  Future<(int?, int?)> getHistoryTimeBounds() async {
+    final earliest = await isar.viewHistorys
+        .where(sort: Sort.asc)
+        .lastViewTimeGreaterThan(0)
+        .lastViewTimeProperty()
+        .findFirst();
+    if (earliest == null) {
+      return (null, null);
+    }
+    final latest = await isar.viewHistorys
+        .where(sort: Sort.desc)
+        .lastViewTimeGreaterThan(0)
+        .lastViewTimeProperty()
+        .findFirst();
+    return (earliest, latest);
+  }
+
+  /// 批量查询本地 `TagTranslat` 中文名，键格式为 `'$namespace:$key'`（小写标准化）。
+  Future<Map<String, String>> findTagTranslationsBatch(
+    Iterable<(String namespace, String key)> pairs,
+  ) async {
+    final uniquePairs = <String, (String namespace, String key)>{};
+    for (final pair in pairs) {
+      final ns = pair.$1.trim().toLowerCase();
+      final key = pair.$2.trim().toLowerCase();
+      if (ns.isEmpty || key.isEmpty) {
+        continue;
+      }
+      uniquePairs.putIfAbsent('$ns:$key', () => (ns, key));
+    }
+    if (uniquePairs.isEmpty) {
+      return const <String, String>{};
+    }
+
+    final ordered = uniquePairs.entries.toList(growable: false);
+    final keys = ordered.map((e) => e.value.$2).toList(growable: false);
+    final namespaces = ordered.map((e) => e.value.$1).toList(growable: false);
+    final rows = await isar.tagTranslats.getAllByKeyNamespace(keys, namespaces);
+
+    final result = <String, String>{};
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      final rawName = row?.name;
+      if (rawName == null || rawName.isEmpty) {
+        continue;
+      }
+      final cleaned = FavRuleMatcher.cleanTranslation(rawName).trim();
+      if (cleaned.isNotEmpty) {
+        result[ordered[i].key] = cleaned;
+      }
+    }
+    return result;
   }
 
   Future<void> addHistoryAsync(GalleryProvider galleryProvider) async {
@@ -626,6 +717,28 @@ class IsarHelper {
   /// GalleryTasks
   Future<List<GalleryTask>> findAllGalleryTasks() async {
     return await isar.galleryTasks.where().sortByAddTimeDesc().findAll();
+  }
+
+  /// 按 `addTime` 查询闭开区间 `[startMs, endMs)` 内的下载任务。
+  Future<List<GalleryTask>> getGalleryTasksInRange(
+    int startMs,
+    int endMs,
+  ) async {
+    if (startMs >= endMs) {
+      return const <GalleryTask>[];
+    }
+    return await isar.galleryTasks
+        .filter()
+        .addTimeIsNotNull()
+        .and()
+        .addTimeBetween(
+          startMs,
+          endMs,
+          includeLower: true,
+          includeUpper: false,
+        )
+        .sortByAddTimeDesc()
+        .findAll();
   }
 
   Future<List<GalleryTask>> findAllGalleryTasksIsolate() async {

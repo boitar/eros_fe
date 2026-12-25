@@ -339,6 +339,35 @@ class HiveHelper {
     return GalleryCache.fromJson(jsonDecode(value) as Map<String, dynamic>);
   }
 
+  /// 一次性读取 `gallery_cache_box` 全部阅读进度，跳过损坏条目不抛异常。
+  Map<String, GalleryCache> getAllCaches() {
+    final caches = <String, GalleryCache>{};
+    if (!Hive.isBoxOpen(galleryCacheBox)) {
+      return caches;
+    }
+    final box = Hive.box<String>(galleryCacheBox);
+    for (final entry in box.toMap().entries) {
+      final rawKey = entry.key?.toString();
+      final rawValue = entry.value;
+      if (rawKey == null || rawKey.isEmpty || rawValue.isEmpty) {
+        continue;
+      }
+      try {
+        final decoded = jsonDecode(rawValue);
+        if (decoded is! Map<String, dynamic>) {
+          continue;
+        }
+        final cache = GalleryCache.fromJson(decoded);
+        final key =
+            (cache.gid != null && cache.gid!.isNotEmpty) ? cache.gid! : rawKey;
+        caches[key] = cache;
+      } catch (e) {
+        logger.w('skip corrupted gallery cache entry for $rawKey: $e');
+      }
+    }
+    return caches;
+  }
+
   void saveCache(GalleryCache cache) {
     if (cache.gid != null) {
       _galleryCacheBox.put(cache.gid!, jsonEncode(cache));

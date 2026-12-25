@@ -55,6 +55,8 @@ class GalleryProvider {
     this.lastViewTime,
     this.pageOfList,
     this.favNote,
+    this.favTime,
+    this.localFavTime,
     this.expunged,
   });
 
@@ -106,6 +108,8 @@ class GalleryProvider {
   final int? lastViewTime;
   final int? pageOfList;
   final String? favNote;
+  final int? favTime;
+  final int? localFavTime;
   final bool? expunged;
 
   factory GalleryProvider.fromJson(Map<String,dynamic> json) => GalleryProvider(
@@ -157,6 +161,8 @@ class GalleryProvider {
     lastViewTime: json['lastViewTime'] != null ? int.tryParse('${json['lastViewTime']}') ?? 0 : null,
     pageOfList: json['pageOfList'] != null ? int.tryParse('${json['pageOfList']}') ?? 0 : null,
     favNote: json['favNote']?.toString(),
+    favTime: json['favTime'] != null ? int.tryParse('${json['favTime']}') : null,
+    localFavTime: json['localFavTime'] != null ? int.tryParse('${json['localFavTime']}') : null,
     expunged: json['expunged'] != null ? bool.tryParse('${json['expunged']}', caseSensitive: false) ?? false : null
   );
   
@@ -209,6 +215,8 @@ class GalleryProvider {
     'lastViewTime': lastViewTime,
     'pageOfList': pageOfList,
     'favNote': favNote,
+    if (favTime != null) 'favTime': favTime,
+    if (localFavTime != null) 'localFavTime': localFavTime,
     'expunged': expunged
   };
 
@@ -261,6 +269,8 @@ class GalleryProvider {
     lastViewTime: lastViewTime,
     pageOfList: pageOfList,
     favNote: favNote,
+    favTime: favTime,
+    localFavTime: localFavTime,
     expunged: expunged
   );
 
@@ -314,6 +324,8 @@ class GalleryProvider {
     Optional<int?>? lastViewTime,
     Optional<int?>? pageOfList,
     Optional<String?>? favNote,
+    Optional<int?>? favTime,
+    Optional<int?>? localFavTime,
     Optional<bool?>? expunged
   }) => GalleryProvider(
     gid: checkOptional(gid, () => this.gid),
@@ -364,13 +376,15 @@ class GalleryProvider {
     lastViewTime: checkOptional(lastViewTime, () => this.lastViewTime),
     pageOfList: checkOptional(pageOfList, () => this.pageOfList),
     favNote: checkOptional(favNote, () => this.favNote),
+    favTime: checkOptional(favTime, () => this.favTime),
+    localFavTime: checkOptional(localFavTime, () => this.localFavTime),
     expunged: checkOptional(expunged, () => this.expunged),
   );
 
   @override
   bool operator ==(Object other) => identical(this, other)
-    || other is GalleryProvider && gid == other.gid && token == other.token && showKey == other.showKey && url == other.url && imgUrl == other.imgUrl && imgUrlL == other.imgUrlL && imgHeight == other.imgHeight && imgWidth == other.imgWidth && japaneseTitle == other.japaneseTitle && englishTitle == other.englishTitle && category == other.category && uploader == other.uploader && posted == other.posted && language == other.language && filecount == other.filecount && rating == other.rating && ratingCount == other.ratingCount && torrentcount == other.torrentcount && torrents == other.torrents && filesize == other.filesize && filesizeText == other.filesizeText && visible == other.visible && parent == other.parent && parentHref == other.parentHref && listEquals(newerVersions, other.newerVersions) && ratingFallBack == other.ratingFallBack && numberOfReviews == other.numberOfReviews && postTime == other.postTime && favoritedCount == other.favoritedCount && favTitle == other.favTitle && favcat == other.favcat && localFav == other.localFav && simpleTags == other.simpleTags && tagsFromApi == other.tagsFromApi && translated == other.translated && tagGroup == other.tagGroup && galleryComment == other.galleryComment && galleryImages == other.galleryImages && chapter == other.chapter && apikey == other.apikey && apiuid == other.apiuid && isRatinged == other.isRatinged && colorRating == other.colorRating && archiverLink == other.archiverLink && torrentLink == other.torrentLink && lastViewTime == other.lastViewTime && pageOfList == other.pageOfList && favNote == other.favNote && expunged == other.expunged;
+    || other is GalleryProvider && gid == other.gid && token == other.token && showKey == other.showKey && url == other.url && imgUrl == other.imgUrl && imgUrlL == other.imgUrlL && imgHeight == other.imgHeight && imgWidth == other.imgWidth && japaneseTitle == other.japaneseTitle && englishTitle == other.englishTitle && category == other.category && uploader == other.uploader && posted == other.posted && language == other.language && filecount == other.filecount && rating == other.rating && ratingCount == other.ratingCount && torrentcount == other.torrentcount && torrents == other.torrents && filesize == other.filesize && filesizeText == other.filesizeText && visible == other.visible && parent == other.parent && parentHref == other.parentHref && listEquals(newerVersions, other.newerVersions) && ratingFallBack == other.ratingFallBack && numberOfReviews == other.numberOfReviews && postTime == other.postTime && favoritedCount == other.favoritedCount && favTitle == other.favTitle && favcat == other.favcat && localFav == other.localFav && simpleTags == other.simpleTags && tagsFromApi == other.tagsFromApi && translated == other.translated && tagGroup == other.tagGroup && galleryComment == other.galleryComment && galleryImages == other.galleryImages && chapter == other.chapter && apikey == other.apikey && apiuid == other.apiuid && isRatinged == other.isRatinged && colorRating == other.colorRating && archiverLink == other.archiverLink && torrentLink == other.torrentLink && lastViewTime == other.lastViewTime && pageOfList == other.pageOfList && favNote == other.favNote && favTime == other.favTime && localFavTime == other.localFavTime && expunged == other.expunged;
 
   @override
-  int get hashCode => gid.hashCode ^ token.hashCode ^ showKey.hashCode ^ url.hashCode ^ imgUrl.hashCode ^ imgUrlL.hashCode ^ imgHeight.hashCode ^ imgWidth.hashCode ^ japaneseTitle.hashCode ^ englishTitle.hashCode ^ category.hashCode ^ uploader.hashCode ^ posted.hashCode ^ language.hashCode ^ filecount.hashCode ^ rating.hashCode ^ ratingCount.hashCode ^ torrentcount.hashCode ^ torrents.hashCode ^ filesize.hashCode ^ filesizeText.hashCode ^ visible.hashCode ^ parent.hashCode ^ parentHref.hashCode ^ Object.hashAll(newerVersions ?? const <GalleryNewerVersion>[]) ^ ratingFallBack.hashCode ^ numberOfReviews.hashCode ^ postTime.hashCode ^ favoritedCount.hashCode ^ favTitle.hashCode ^ favcat.hashCode ^ localFav.hashCode ^ simpleTags.hashCode ^ tagsFromApi.hashCode ^ translated.hashCode ^ tagGroup.hashCode ^ galleryComment.hashCode ^ galleryImages.hashCode ^ chapter.hashCode ^ apikey.hashCode ^ apiuid.hashCode ^ isRatinged.hashCode ^ colorRating.hashCode ^ archiverLink.hashCode ^ torrentLink.hashCode ^ lastViewTime.hashCode ^ pageOfList.hashCode ^ favNote.hashCode ^ expunged.hashCode;
+  int get hashCode => gid.hashCode ^ token.hashCode ^ showKey.hashCode ^ url.hashCode ^ imgUrl.hashCode ^ imgUrlL.hashCode ^ imgHeight.hashCode ^ imgWidth.hashCode ^ japaneseTitle.hashCode ^ englishTitle.hashCode ^ category.hashCode ^ uploader.hashCode ^ posted.hashCode ^ language.hashCode ^ filecount.hashCode ^ rating.hashCode ^ ratingCount.hashCode ^ torrentcount.hashCode ^ torrents.hashCode ^ filesize.hashCode ^ filesizeText.hashCode ^ visible.hashCode ^ parent.hashCode ^ parentHref.hashCode ^ Object.hashAll(newerVersions ?? const <GalleryNewerVersion>[]) ^ ratingFallBack.hashCode ^ numberOfReviews.hashCode ^ postTime.hashCode ^ favoritedCount.hashCode ^ favTitle.hashCode ^ favcat.hashCode ^ localFav.hashCode ^ simpleTags.hashCode ^ tagsFromApi.hashCode ^ translated.hashCode ^ tagGroup.hashCode ^ galleryComment.hashCode ^ galleryImages.hashCode ^ chapter.hashCode ^ apikey.hashCode ^ apiuid.hashCode ^ isRatinged.hashCode ^ colorRating.hashCode ^ archiverLink.hashCode ^ torrentLink.hashCode ^ lastViewTime.hashCode ^ pageOfList.hashCode ^ favNote.hashCode ^ favTime.hashCode ^ localFavTime.hashCode ^ expunged.hashCode;
 }

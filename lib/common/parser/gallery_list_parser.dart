@@ -226,6 +226,114 @@ bool? isFavoriteOrder(String response) {
   }
 }
 
+/// 从 `favorites.php` 列表行中鲁棒解析收藏时间（UTC `YYYY-MM-DD HH:mm`），返回毫秒时间戳。
+///
+/// E-Hentai Compact 视图 (`dm_l`) 通常在末列渲染：
+/// `<td><div>Favorited:</div><div>2026-08-15 14:32</div></td>`
+/// 也兼容合并在单节点内的 `Favorited: 2026-08-15 14:32` 等变体。
+/// 解析失败时返回 `null`，不阻断列表解析。
+int? parseFavoriteTimeMs(dom.Element row) {
+  final inlinePattern = RegExp(
+    r'Favorited\s*:[\s\S]{0,64}?(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})',
+    caseSensitive: false,
+  );
+  final datePattern = RegExp(r'(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})');
+
+  int? parseStrictUtc(String raw) {
+    final normalized = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final parts = RegExp(
+      r'^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$',
+    ).firstMatch(normalized);
+    if (parts == null) {
+      return null;
+    }
+    final year = int.parse(parts.group(1)!);
+    final month = int.parse(parts.group(2)!);
+    final day = int.parse(parts.group(3)!);
+    final hour = int.parse(parts.group(4)!);
+    final minute = int.parse(parts.group(5)!);
+    if (month < 1 ||
+        month > 12 ||
+        day < 1 ||
+        day > 31 ||
+        hour > 23 ||
+        minute > 59) {
+      return null;
+    }
+    final dt = DateTime.utc(year, month, day, hour, minute);
+    if (dt.year != year ||
+        dt.month != month ||
+        dt.day != day ||
+        dt.hour != hour ||
+        dt.minute != minute) {
+      return null;
+    }
+    return dt.millisecondsSinceEpoch;
+  }
+
+  final nodesWithLabel = <dom.Element>[];
+  for (final element in row.querySelectorAll('*')) {
+    if (element.text.toLowerCase().contains('favorited:')) {
+      nodesWithLabel.add(element);
+    }
+  }
+  // 从最深层叶子节点开始匹配，避免误捕获行内其他日期（如 posted 时间）。
+  for (final node in nodesWithLabel.reversed) {
+    final selfMatch = inlinePattern.firstMatch(node.text);
+    if (selfMatch != null) {
+      final ms = parseStrictUtc(selfMatch.group(1)!);
+      if (ms != null) {
+        return ms;
+      }
+    }
+    final siblingText = node.nextElementSibling?.text ?? '';
+    final siblingMatch = datePattern.firstMatch(siblingText);
+    if (siblingMatch != null) {
+      final ms = parseStrictUtc(siblingMatch.group(1)!);
+      if (ms != null) {
+        return ms;
+      }
+    }
+    dom.Element? container = node.parent;
+    while (container != null &&
+        container != row &&
+        container.localName != 'td') {
+      container = container.parent;
+    }
+    if (container != null && container != row) {
+      final containerMatch = inlinePattern.firstMatch(container.text);
+      if (containerMatch != null) {
+        final ms = parseStrictUtc(containerMatch.group(1)!);
+        if (ms != null) {
+          return ms;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+String _extractFavoriteFilecount(dom.Element tr) {
+  try {
+    final dom.Element elmGl2c = tr.children[1];
+    final legacyText =
+        elmGl2c.children[1].children[1].children[1].children[1].text;
+    final legacyMatch = RegExp(r'\d+').firstMatch(legacyText)?.group(0);
+    if (legacyMatch != null && legacyMatch.isNotEmpty) {
+      return legacyMatch;
+    }
+  } catch (_) {}
+
+  final pagesRegex = RegExp(r'^\s*(\d+)\s+pages?\s*$', caseSensitive: false);
+  for (final node in tr.querySelectorAll('td.gl2c div, td.gl4c div')) {
+    final match = pagesRegex.firstMatch(node.text);
+    if (match != null) {
+      return match.group(1)!;
+    }
+  }
+  return '';
+}
+
 GalleryList parseGalleryListOfFav(String response) {
   return parseGalleryList(response, isFavorite: true);
 }
@@ -425,13 +533,19 @@ GalleryList parseGalleryList(
       expunged = true;
     }
     final String postTime = elmPostTime?.text.trim() ?? '';
-    final DateTime time =
-        DateFormat('yyyy-MM-dd HH:mm').parseUtc(postTime).toLocal();
-    final String postTimeLocal = DateFormat('yyyy-MM-dd HH:mm').format(time);
+    String postTimeLocal = postTime;
+    if (postTime.isNotEmpty) {
+      try {
+        final DateTime time =
+            DateFormat('yyyy-MM-dd HH:mm').parseUtc(postTime).toLocal();
+        postTimeLocal = DateFormat('yyyy-MM-dd HH:mm').format(time);
+      } catch (_) {}
+    }
 
 // 收藏标志
     final favoriteMarker = parseFavoriteMarker(tr);
     final String favTitle = favoriteMarker.title;
+    final int? favTime = isFavorite ? parseFavoriteTimeMs(tr) : null;
 
 // 评分颜色
     final String _colorRating = ratingElement.attributes['class'] ?? 'ir';
@@ -456,11 +570,7 @@ GalleryList parseGalleryList(
             RegExp(r'\d+').firstMatch(elmGl4c.children[1].text)!.group(0) ?? '';
       }
     } else {
-      final dom.Element elmGl2c = tr.children[1];
-      _filecount = RegExp(r'\d+')
-          .firstMatch(
-              elmGl2c.children[1].children[1].children[1].children[1].text)!
-          .group(0)!;
+      _filecount = _extractFavoriteFilecount(tr);
     }
 
     void _addIiem() {
@@ -484,6 +594,7 @@ GalleryList parseGalleryList(
         filecount: _filecount,
         translated: _translated,
         favNote: favNote,
+        favTime: favTime,
         expunged: expunged,
       ));
     }
