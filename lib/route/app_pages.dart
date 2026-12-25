@@ -157,17 +157,14 @@ bool isGallerySubPageFullScreenBackEnabled(
   return isSlideOutPageEnabled();
 }
 
-/// Dynamic full-screen back predicate for [GallerySearchPage] (`EHRoutes.search`).
-/// Follows `enableSlideOutPage`, prevents popping root/empty panes in adaptive
-/// or split-pane layouts, and yields to [FavoriteSwipeSelectRegion] while
-/// favorite batch multi-selection is active.
-bool isSearchFullScreenBackEnabled(
+/// Safety predicate shared by both edge and interior back gestures on
+/// [GallerySearchPage] (`EHRoutes.search`). Disables back swipe during
+/// favorite batch multi-selection and prevents popping root routes or
+/// exposing [EHRoutes.empty] in split-pane layouts.
+bool isSearchBackSafe(
   BuildContext context,
   PageRoute<dynamic> route,
 ) {
-  if (!isSlideOutPageEnabled()) {
-    return false;
-  }
   if (GallerySearchPage.isRouteSelecting(route)) {
     return false;
   }
@@ -200,6 +197,15 @@ bool isSearchFullScreenBackEnabled(
   return true;
 }
 
+/// Dynamic full-screen back predicate for [GallerySearchPage] (`EHRoutes.search`).
+/// Follows `enableSlideOutPage` and shares [isSearchBackSafe] guards.
+bool isSearchFullScreenBackEnabled(
+  BuildContext context,
+  PageRoute<dynamic> route,
+) {
+  return isSlideOutPageEnabled() && isSearchBackSafe(context, route);
+}
+
 class AppPages {
   static final FullScreenBackCupertinoTransition
       readerFullScreenBackTransition = FullScreenBackCupertinoTransition(
@@ -220,6 +226,7 @@ class AppPages {
 
   static final FullScreenBackCupertinoTransition
       searchFullScreenBackTransition = FullScreenBackCupertinoTransition(
+    edgeEnabled: isSearchBackSafe,
     fullScreenEnabled: isSearchFullScreenBackEnabled,
     onGestureStart: (BuildContext context, PageRoute<dynamic> route) {
       FocusManager.instance.primaryFocus?.unfocus();

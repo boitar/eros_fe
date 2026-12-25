@@ -1,6 +1,8 @@
 // Offline test doubles skip network initialization.
 // ignore_for_file: must_call_super
 
+import 'dart:async';
+
 import 'package:eros_fe/adaptive/browse_layout.dart';
 import 'package:eros_fe/adaptive/native_navigation.dart';
 import 'package:eros_fe/adaptive/tab_navigation.dart';
@@ -40,9 +42,11 @@ class _TestSearchController extends SearchPageController {
     required String tag,
     super.repository,
     this.fakeResults = const <GalleryProvider>[],
+    this.fetchOverride,
   }) : super(controllerTag: tag);
 
   final List<GalleryProvider> fakeResults;
+  final Future<GalleryList?> Function(String query)? fetchOverride;
   final List<String> fetchedQueries = <String>[];
 
   @override
@@ -56,6 +60,9 @@ class _TestSearchController extends SearchPageController {
   @override
   Future<GalleryList?> fetchData({bool refresh = false}) async {
     fetchedQueries.add(searchText);
+    if (fetchOverride != null) {
+      return fetchOverride!(searchText);
+    }
     return GalleryList(
       gallerys: fakeResults,
       nextGid: '',
@@ -63,6 +70,11 @@ class _TestSearchController extends SearchPageController {
       maxPage: 1,
     );
   }
+}
+
+class _ZhLocaleService extends LocaleService {
+  @override
+  bool get isLanguageCodeZh => true;
 }
 
 class _FakeSettings extends EhSettingService {
@@ -150,7 +162,7 @@ void _registerCoreServices() {
   Logger.level = Level.off;
   Get.testMode = true;
   Global.profile = kDefProfile;
-  Get.put<LocaleService>(LocaleService());
+  Get.put<LocaleService>(_ZhLocaleService());
   Get.put<EhSettingService>(_FakeSettings());
   Get.put<ThemeService>(_FakeTheme());
   Get.put<LayoutServices>(_FakeLayout()).layoutMode = LayoutMode.small;
@@ -689,6 +701,229 @@ void main() {
         anyOf(isNull, isA<FocusScopeNode>()),
       );
       expect(Get.isRegistered<SearchPageController>(tag: 'seq-2'), isFalse);
+    },
+  );
+
+  testWidgets(
+    'clearText immediately returns to ListType.init across debounce and ignores late in-flight results',
+    (WidgetTester tester) async {
+      Completer<GalleryList?>? pendingFetch;
+      final controller = Get.put<SearchPageController>(
+        _TestSearchController(
+          tag: 'clear-init-test',
+          repository: SearchRepository(),
+          fetchOverride: (String query) {
+            final pending = pendingFetch;
+            if (pending != null) {
+              return pending.future;
+            }
+            return Future<GalleryList?>.value(
+              GalleryList(
+                gallerys: _sampleGalleries(2),
+                nextGid: '',
+                prevGid: '',
+                maxPage: 1,
+              ),
+            );
+          },
+        ),
+        tag: 'clear-init-test',
+      ) as _TestSearchController;
+
+      await tester.pumpWidget(
+        _app(
+          home: const ControllerTagScope(
+            snapshot: ControllerTagSnapshot(searchTag: 'clear-init-test'),
+            child: GallerySearchPage(),
+          ),
+        ),
+      );
+      controller.onReady();
+      await tester.pumpAndSettle();
+
+      final pageContext = tester.element(find.byType(GallerySearchPage));
+      final clearLabel = L10n.of(pageContext).sp_clear_text;
+      final clearBtnFinder = find.byWidgetPredicate(
+        (Widget w) => w is Semantics && w.properties.label == clearLabel,
+      );
+
+      // 1) Tag suggestion view -> tapping clear returns immediately to
+      //    ListType.init and stays there past the 500ms debounce window.
+      await tester.tap(find.byType(CupertinoTextField));
+      await tester.pump();
+      await tester.enterText(find.byType(CupertinoTextField), 'tagprefix');
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 550)),
+      );
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(controller.listType, ListType.tag);
+
+      await tester.tap(clearBtnFinder);
+      await tester.pump();
+      expect(controller.searchTextController.text, isEmpty);
+      expect(controller.listType, ListType.init);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 550)),
+      );
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(controller.listType, ListType.init);
+
+      // 2) Completed search -> tapping clear returns immediately to ListType.init
+      //    and stays there past the 500ms debounce window.
+      await tester.tap(find.byType(CupertinoTextField));
+      await tester.pump();
+      await tester.enterText(find.byType(CupertinoTextField), 'completed query');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(controller.listType, ListType.gallery);
+      expect(controller.state, hasLength(2));
+
+      await tester.tap(clearBtnFinder);
+      await tester.pump();
+      expect(controller.searchTextController.text, isEmpty);
+      expect(controller.listType, ListType.init);
+      expect(controller.qryTags, isEmpty);
+
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 550)),
+      );
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(controller.listType, ListType.init);
+
+      // 3) In-flight search -> clearText cancels & bumps generation so a late
+      //    response never overwrites the cleared ListType.init view.
+      pendingFetch = Completer<GalleryList?>();
+      await tester.tap(find.byType(CupertinoTextField));
+      await tester.pump();
+      await tester.enterText(find.byType(CupertinoTextField), 'slow query');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+      expect(controller.listType, ListType.gallery);
+      expect(controller.status.isLoading, isTrue);
+
+      controller.clearText();
+      await tester.pump();
+      expect(controller.listType, ListType.init);
+      expect(controller.searchTextController.text, isEmpty);
+
+      // Complete the stale request after clearText().
+      pendingFetch.complete(
+        GalleryList(
+          gallerys: _sampleGalleries(5),
+          nextGid: 'next-stale',
+          prevGid: '',
+          maxPage: 2,
+        ),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 550)),
+      );
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(controller.listType, ListType.init);
+      expect(controller.nextGid, isEmpty);
+      expect(controller.state?.length ?? 0, isNot(5));
+    },
+  );
+
+  testWidgets(
+    'gallery URL detection clears immediately on edit and discards stale async canLaunch results',
+    (WidgetTester tester) async {
+      const urlLauncherChannel = MethodChannel(
+        'plugins.flutter.io/url_launcher',
+      );
+      Completer<bool>? pendingCanLaunch;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        urlLauncherChannel,
+        (MethodCall call) async {
+          if (call.method == 'canLaunch') {
+            final pending = pendingCanLaunch;
+            if (pending != null) {
+              return pending.future;
+            }
+            return true;
+          }
+          return null;
+        },
+      );
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          urlLauncherChannel,
+          null,
+        );
+      });
+
+      final controller = Get.put<SearchPageController>(
+        _TestSearchController(
+          tag: 'url-stale-test',
+          repository: SearchRepository(),
+        ),
+        tag: 'url-stale-test',
+      );
+
+      await tester.pumpWidget(
+        _app(
+          home: const ControllerTagScope(
+            snapshot: ControllerTagSnapshot(searchTag: 'url-stale-test'),
+            child: GallerySearchPage(),
+          ),
+        ),
+      );
+      controller.onReady();
+      await tester.pumpAndSettle();
+
+      final pageContext = tester.element(find.byType(GallerySearchPage));
+      final openLinkLabel = L10n.of(pageContext).sp_open_link;
+      final openLinkBtnFinder = find.byWidgetPredicate(
+        (Widget w) => w is Semantics && w.properties.label == openLinkLabel,
+      );
+
+      // Part A: Detect gallery URL after debounce, then edit immediately ->
+      // textIsGalleryUrl and jump button clear right away (no 500ms stale window).
+      controller.searchTextController.text =
+          'https://e-hentai.org/g/123456/abcdef1234/';
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 550)),
+      );
+      await tester.pump(const Duration(milliseconds: 550));
+      await tester.pumpAndSettle();
+      expect(controller.textIsGalleryUrl, isTrue);
+      expect(openLinkBtnFinder, findsOneWidget);
+
+      controller.searchTextController.text = 'plain keyword';
+      await tester.pump();
+      expect(controller.textIsGalleryUrl, isFalse);
+      expect(openLinkBtnFinder, findsNothing);
+
+      // Flush pending debounce timer from 'plain keyword'.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 550)),
+      );
+      await tester.pump(const Duration(milliseconds: 550));
+
+      // Part B: In-flight canLaunch resolves AFTER text changed -> must not
+      // flip textIsGalleryUrl back to true for the newer non-URL query.
+      pendingCanLaunch = Completer<bool>();
+      controller.searchTextController.text =
+          'https://e-hentai.org/g/999999/deadbeef00/';
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 550)),
+      );
+      await tester.pump(const Duration(milliseconds: 550));
+
+      controller.searchTextController.text = 'not a url';
+      await tester.pump();
+      pendingCanLaunch.complete(true);
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 550)),
+      );
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(controller.textIsGalleryUrl, isFalse);
+      expect(openLinkBtnFinder, findsNothing);
     },
   );
 }

@@ -71,6 +71,8 @@ class SearchPageController extends DefaultTabViewController {
   set textIsGalleryUrl(bool val) => _textIsGalleryUrl.value = val;
   bool? _lastClearBtnHasText;
   String? _jumpToUrl;
+  String? _galleryUrlSourceText;
+  int _searchRequestSeq = 0;
   String? _initialFallbackKeyword;
   String? _initialFallbackForQuery;
 
@@ -136,6 +138,8 @@ class SearchPageController extends DefaultTabViewController {
     _autoComplete = false;
     _initialFallbackKeyword = null;
     _initialFallbackForQuery = null;
+    _jumpToUrl = null;
+    _galleryUrlSourceText = null;
     textIsGalleryUrl = false;
     // Synchronize lastSearchText BEFORE updating searchTextController so the
     // 500ms `_delayedSearch` listener sees no uncommitted text delta and never
@@ -337,6 +341,7 @@ class SearchPageController extends DefaultTabViewController {
 
   /// 执行搜索
   Future<void> _startSearch({bool clear = true}) async {
+    final int seq = ++_searchRequestSeq;
     resetResultPage();
 
     searchText = searchTextController.text.trim();
@@ -350,6 +355,9 @@ class SearchPageController extends DefaultTabViewController {
 
       try {
         final rult = await fetchData(refresh: true);
+        if (isClosed || seq != _searchRequestSeq) {
+          return;
+        }
         if (rult == null) {
           change(null, status: RxStatus.loading());
           return;
@@ -371,6 +379,9 @@ class SearchPageController extends DefaultTabViewController {
         }
         change(results, status: RxStatus.success());
       } catch (err) {
+        if (isClosed || seq != _searchRequestSeq) {
+          return;
+        }
         change(null, status: RxStatus.error(err.toString()));
       }
     } else {
@@ -405,9 +416,13 @@ class SearchPageController extends DefaultTabViewController {
       _lastClearBtnHasText = hasText;
       clearBtnChanged = true;
     }
-    if (trimmed.isEmpty && textIsGalleryUrl) {
-      textIsGalleryUrl = false;
-      clearBtnChanged = true;
+    if (trimmed != _galleryUrlSourceText) {
+      _jumpToUrl = null;
+      _galleryUrlSourceText = null;
+      if (textIsGalleryUrl) {
+        textIsGalleryUrl = false;
+        clearBtnChanged = true;
+      }
     }
     if (clearBtnChanged) {
       update([GetIds.SEARCH_CLEAR_BTN]);
@@ -423,11 +438,14 @@ class SearchPageController extends DefaultTabViewController {
     await Future<void>.delayed(_duration);
     if (isClosed) return;
 
-    if (lastSearchText.trim() != searchTextController.text.trim() &&
+    final querySnapshot = searchTextController.text.trim();
+    if (lastSearchText.trim() != querySnapshot &&
         DateTime.now().difference(_lastInputCompleteAt) >= _duration) {
-      if (searchTextController.text.trim().isEmpty) {
+      if (querySnapshot.isEmpty) {
         logger.t('ListType to ListType.init');
         listType = ListType.init;
+        _jumpToUrl = null;
+        _galleryUrlSourceText = null;
         if (textIsGalleryUrl) {
           textIsGalleryUrl = false;
           update([GetIds.SEARCH_CLEAR_BTN]);
@@ -435,7 +453,7 @@ class SearchPageController extends DefaultTabViewController {
         return;
       }
 
-      lastSearchText = searchTextController.text.trim();
+      lastSearchText = querySnapshot;
 
       if (_autoComplete) {
         listType = ListType.gallery;
@@ -447,15 +465,24 @@ class SearchPageController extends DefaultTabViewController {
 
       // url 直接打开
       var nextIsGalleryUrl = false;
-      if (searchText.isURL && await canLaunchUrlString(searchText)) {
-        if (regGalleryUrl.hasMatch(searchText) ||
-            regGalleryPageUrl.hasMatch(searchText)) {
-          _jumpToUrl = regGalleryUrl.firstMatch(searchText)?.group(0) ??
-              regGalleryPageUrl.firstMatch(searchText)?.group(0);
-          logger.d('_jumpToUrl $_jumpToUrl');
-          nextIsGalleryUrl = true;
+      String? nextJumpUrl;
+      if (querySnapshot.isURL && await canLaunchUrlString(querySnapshot)) {
+        if (isClosed || searchTextController.text.trim() != querySnapshot) {
+          return;
+        }
+        if (regGalleryUrl.hasMatch(querySnapshot) ||
+            regGalleryPageUrl.hasMatch(querySnapshot)) {
+          nextJumpUrl = regGalleryUrl.firstMatch(querySnapshot)?.group(0) ??
+              regGalleryPageUrl.firstMatch(querySnapshot)?.group(0);
+          logger.d('_jumpToUrl $nextJumpUrl');
+          nextIsGalleryUrl = nextJumpUrl != null;
         }
       }
+      if (isClosed || searchTextController.text.trim() != querySnapshot) {
+        return;
+      }
+      _jumpToUrl = nextIsGalleryUrl ? nextJumpUrl : null;
+      _galleryUrlSourceText = nextIsGalleryUrl ? querySnapshot : null;
       if (textIsGalleryUrl != nextIsGalleryUrl) {
         textIsGalleryUrl = nextIsGalleryUrl;
         update([GetIds.SEARCH_CLEAR_BTN]);
@@ -475,6 +502,9 @@ class SearchPageController extends DefaultTabViewController {
           logger.d('isLanguageCodeZh');
           List<TagTranslat> qryTagsTemp = await tagTransController
               .getTagTranslatesLike(text: currQryText, limit: 200);
+          if (isClosed || searchTextController.text.trim() != querySnapshot) {
+            return;
+          }
           if (qryTagsTemp.isNotEmpty) {
             qryTags.value = qryTagsTemp;
           }
@@ -484,10 +514,16 @@ class SearchPageController extends DefaultTabViewController {
           logger.d('tagSuggest $currQryText');
           List<TagTranslat> tagTranslateList =
               await Api.tagSuggest(text: currQryText);
+          if (isClosed || searchTextController.text.trim() != querySnapshot) {
+            return;
+          }
           qryTags.value = tagTranslateList;
         }
       } catch (_) {}
 
+      if (isClosed || searchTextController.text.trim() != querySnapshot) {
+        return;
+      }
       logger.d('_autoComplete $_autoComplete');
       if (_autoComplete) {
         listType = ListType.gallery;
@@ -664,16 +700,27 @@ class SearchPageController extends DefaultTabViewController {
 
   void clearText() {
     vibrateUtil.light();
+    _autoComplete = false;
+    ++_searchRequestSeq;
+    if (!(cancelToken?.isCancelled ?? false)) {
+      cancelToken?.cancel();
+    }
     searchTextController.clear();
     lastSearchText = '';
+    qryTags.clear();
+    listType = ListType.init;
     _syncClearBtnState();
     resetResultPage();
   }
 
   void jumpToGallery() {
+    final target = _jumpToUrl;
+    if (target == null || target.isEmpty || !textIsGalleryUrl) {
+      return;
+    }
     dismissKeyboard(hidePlatformKeyboard: true);
     NavigatorUtil.goGalleryPage(
-      url: _jumpToUrl,
+      url: target,
     );
   }
 }

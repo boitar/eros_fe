@@ -4,7 +4,6 @@
 import 'package:eros_fe/adaptive/adaptive_environment.dart';
 import 'package:eros_fe/adaptive/browse_layout.dart';
 import 'package:eros_fe/adaptive/native_navigation.dart';
-import 'package:eros_fe/adaptive/tab_navigation.dart';
 import 'package:eros_fe/common/controller/block_controller.dart';
 import 'package:eros_fe/common/controller/history_controller.dart';
 import 'package:eros_fe/common/controller/quicksearch_controller.dart';
@@ -602,7 +601,8 @@ void main() {
       expect(find.byType(GallerySearchPage), findsOneWidget);
       expect(favCtrl.favSearchScope.value, isNot(FavSearchScope.all));
 
-      // Enter favorite batch multi-selection mode -> full-screen back swipe is disabled.
+      // Enter favorite batch multi-selection mode -> both interior AND left-edge
+      // back swipes are disabled so FavoriteSwipeSelectRegion owns drags cleanly.
       final BuildContext listCtx = tester.element(
         find.byType(CustomScrollView),
       );
@@ -622,6 +622,19 @@ void main() {
         findsOneWidget,
         reason:
             'Full-screen back swipe must be disabled during favorite multi-select',
+      );
+
+      // Left-edge swipe (x=8) must ALSO be blocked during favorite multi-select.
+      await _swipeRightPastShortenedThreshold(
+        tester,
+        const Offset(8, 480),
+        dragDx: 340.0,
+      );
+      expect(
+        find.byType(GallerySearchPage),
+        findsOneWidget,
+        reason:
+            'Left-edge back swipe must also be disabled during favorite multi-select',
       );
 
       // Exit selection mode -> full-screen back swipe is re-enabled and pops!
@@ -705,23 +718,54 @@ void main() {
       expect(find.byType(GallerySearchPage), findsNothing);
       expect(find.text('Split Gallery List'), findsOneWidget);
 
-      // Verify predicate directly blocks detail-pane Search sitting right above EHRoutes.empty in split mode.
-      final TabNavigationStack stack =
-          Get.find<LayoutServices>().tabNavigation.selected!;
-      final PageRoute<void> detailSearchRoute = GetPageRoute<void>(
-        settings: const RouteSettings(name: EHRoutes.search),
-        page: () => const SizedBox.shrink(),
+      // Push a real EHRoutes.search onto the split detail Navigator directly
+      // above EHRoutes.empty and verify BOTH interior and left-edge drags are
+      // blocked from exposing the empty detail pane.
+      final ControllerTagService tags = Get.find<ControllerTagService>();
+      final String detailTag = tags.pushSearchPageCtrl();
+      Get.put<SearchPageController>(
+        _TestSearchController(
+          tag: detailTag,
+          initialListType: ListType.init,
+        ),
+        tag: detailTag,
       );
-      stack.detailObserver.history.add(detailSearchRoute);
-      addTearDown(() => stack.detailObserver.history.remove(detailSearchRoute));
+      Get.toNamed(
+        EHRoutes.search,
+        id: detailNavigatorId,
+        preventDuplicates: false,
+      );
+      await _settle(tester);
 
-      final BuildContext scopeCtx = tester.element(
-        find.byType(BrowsePaneScope).first,
-      );
+      final Finder detailSearchFinder = find.byType(GallerySearchPage);
+      expect(detailSearchFinder, findsOneWidget);
+      final Rect detailRect = tester.getRect(detailSearchFinder);
+      expect(detailRect.left, greaterThan(300));
+
+      final BuildContext detailSearchCtx = tester.element(detailSearchFinder);
+      final PageRoute<dynamic> detailSearchRoute =
+          ModalRoute.of(detailSearchCtx)! as PageRoute<dynamic>;
+      expect(isSearchBackSafe(detailSearchCtx, detailSearchRoute), isFalse);
       expect(
-        isSearchFullScreenBackEnabled(scopeCtx, detailSearchRoute),
+        isSearchFullScreenBackEnabled(detailSearchCtx, detailSearchRoute),
         isFalse,
       );
+
+      // Interior drag in split detail Search must NOT pop to EHRoutes.empty.
+      await _swipeRightPastShortenedThreshold(
+        tester,
+        detailRect.center,
+        dragDx: 260.0,
+      );
+      expect(detailSearchFinder, findsOneWidget);
+
+      // Left-edge drag at the detail pane's start edge must ALSO NOT pop to EHRoutes.empty.
+      await _swipeRightPastShortenedThreshold(
+        tester,
+        Offset(detailRect.left + 8, detailRect.center.dy),
+        dragDx: 320.0,
+      );
+      expect(detailSearchFinder, findsOneWidget);
     },
   );
 }
