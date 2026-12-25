@@ -31,6 +31,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     required this.scheduler,
     required this.deviceCondition,
     required this.shouldShowButton,
+    this.resolveAvailable,
     required this.modelExpectedBytes,
     this.requireModelsReadyOnDevice = true,
     ReadingPace? pace,
@@ -46,7 +47,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
     _snapshot = ValueNotifier(
       ReaderTranslateSnapshot(
-        available: shouldShowButton,
+        available: _resolvedAvailable,
         enabled: false,
         activeSourceId: defaultSourceId,
         currentSers: initialSers,
@@ -86,6 +87,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   final TranslateScheduler scheduler;
   final DeviceConditionProbe deviceCondition;
   final bool shouldShowButton;
+  final bool Function()? resolveAvailable;
   final int modelExpectedBytes;
   final bool requireModelsReadyOnDevice;
 
@@ -123,6 +125,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
   late HorizontalTextPolicy _lastHorizontal;
 
   ImageTranslateSettings get _settings => settingsListenable.value;
+
+  bool get _resolvedAvailable =>
+      resolveAvailable?.call() ?? (shouldShowButton && _settings.showButton);
 
   /// Normalized gallery language tag, or `''` when gallery metadata is absent
   /// or unrecognized (so [TranslateScheduler.ensureDetectedLayer] infers the
@@ -185,6 +190,16 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       _hasExplicitGallerySource = true;
     }
 
+    if (!_resolvedAvailable) {
+      _updateSnapshot(
+        available: false,
+        activeSourceId: activeId,
+        sources: _buildSourceEntries(providers, null),
+        clearNotice: true,
+      );
+      return;
+    }
+
     var shouldEnable = false;
     final activeProvider = registry.findById(activeId, _settings);
     switch (_settings.onOpen) {
@@ -195,9 +210,12 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       case OpenGalleryBehavior.alwaysOriginal:
         shouldEnable = false;
       case OpenGalleryBehavior.autoWhenNotChinese:
-        final notChinese = !_isChineseLanguage(session.galleryLanguage);
+        final notTargetLanguage = !matchesTranslateTargetLanguage(
+          session.galleryLanguage,
+          _settings.targetLang,
+        );
         shouldEnable =
-            notChinese && (activeProvider?.config.autoAllowed ?? false);
+            notTargetLanguage && (activeProvider?.config.autoAllowed ?? false);
     }
 
     _updateSnapshot(
@@ -271,6 +289,9 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     bool confirmed = false,
   }) async {
     if (_disposed) {
+      return;
+    }
+    if (on && !_resolvedAvailable) {
       return;
     }
     final old = _snapshot.value;
@@ -476,7 +497,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     String? sourceId,
     bool confirmed = false,
   }) async {
-    if (_disposed) {
+    if (_disposed || !_resolvedAvailable) {
       return;
     }
     final old = _snapshot.value;
@@ -589,7 +610,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
   @override
   Future<void> retranslateGallery({bool confirmed = false}) async {
-    if (_disposed) {
+    if (_disposed || !_resolvedAvailable) {
       return;
     }
     final snap = _snapshot.value;
@@ -646,7 +667,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     String? sourceId,
     bool confirmed = false,
   }) async {
-    if (_disposed) {
+    if (_disposed || !_resolvedAvailable) {
       return;
     }
     final old = _snapshot.value;
@@ -737,7 +758,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
     String? sourceId,
     bool confirmed = false,
   }) async {
-    if (_disposed) {
+    if (_disposed || !_resolvedAvailable) {
       return;
     }
     final old = _snapshot.value;
@@ -2483,7 +2504,39 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
       return;
     }
     final old = _snapshot.value;
+    final nextAvailable = _resolvedAvailable;
     final providers = registry.orderedProviders(_settings);
+
+    if (!nextAvailable) {
+      _lastTargetLang = _settings.targetLang;
+      _lastBiliModel = _settings.biliModel;
+      _lastFreeText = _settings.freeText;
+      _lastFontSize = _settings.fontSize;
+      _lastHorizontal = _settings.horizontal;
+      if (old.enabled) {
+        _enableGeneration++;
+        _cancelPreDispatchVisibleFlights();
+        _cancelQueuedAndWaitingPrefetches();
+        scheduler.lanes.cancelQueuedWhere(_isReaderTag);
+        _updateSnapshot(
+          available: false,
+          enabled: false,
+          sources: _buildSourceEntries(providers, null, enabledOverride: false),
+          clearNotice: true,
+        );
+        _notifyRevealWaiters();
+        _emit(const TranslateToggled(false));
+      } else if (old.available || old.notice != null) {
+        _updateSnapshot(
+          available: false,
+          sources: _buildSourceEntries(providers, null, enabledOverride: false),
+          clearNotice: true,
+        );
+      }
+      return;
+    }
+
+    final availableChanged = nextAvailable != old.available;
 
     if (providers.isEmpty) {
       _lastBiliModel = _settings.biliModel;
@@ -2494,6 +2547,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         _cancelQueuedAndWaitingPrefetches();
         scheduler.lanes.cancelQueuedWhere(_isReaderTag);
         _updateSnapshot(
+          available: nextAvailable,
           enabled: false,
           sources: const [],
           clearNotice: old.notice is ConfirmPaidTranslate,
@@ -2512,6 +2566,7 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
         _emit(const TranslateToggled(false));
       } else {
         _updateSnapshot(
+          available: nextAvailable,
           sources: const [],
           clearNotice: old.notice is ConfirmPaidTranslate,
         );
@@ -2596,9 +2651,10 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
     final activeSourceChanged =
         nextActiveSourceId != null && nextActiveSourceId != old.activeSourceId;
-    if (activeSourceChanged || clearConfirmNotice) {
+    if (availableChanged || activeSourceChanged || clearConfirmNotice) {
       final effectiveActiveId = nextActiveSourceId ?? old.activeSourceId;
       _updateSnapshot(
+        available: nextAvailable,
         activeSourceId: effectiveActiveId,
         sources: _buildSourceEntries(
           providers,
@@ -2722,11 +2778,6 @@ class ReaderTranslateControllerImpl extends ReaderTranslateController {
 
   bool _isPrefetchTag(String tag) =>
       tag.startsWith('reader:${session.gid}:prefetch:');
-
-  static bool _isChineseLanguage(String? lang) {
-    final normalized = normalizeTranslateLanguageTag(lang);
-    return normalized != null && normalized.startsWith('zh');
-  }
 }
 
 enum _PipelineStage { recognition, translation, render }

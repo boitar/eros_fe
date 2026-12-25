@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:dio/dio.dart' as dio;
 
 import '../contract/host.dart';
+import '../contract/language_utils.dart';
 import '../contract/models.dart';
 import '../contract/settings.dart';
 import '../contract/source.dart';
@@ -391,14 +392,50 @@ class OpenAiCompatibleProvider implements TranslateProvider {
     return base.replace(path: normalized);
   }
 
-  static String _buildSystemPrompt({
+  static const Map<String, String> _promptLanguageNames = <String, String>{
+    'zh-Hans': 'Simplified Chinese',
+    'zh-Hant': 'Traditional Chinese',
+    'en': 'English',
+    'ja': 'Japanese',
+    'ko': 'Korean',
+    'ru': 'Russian',
+    'fr': 'French',
+    'de': 'German',
+    'es': 'Spanish',
+    'pt': 'Portuguese',
+    'it': 'Italian',
+    'th': 'Thai',
+    'vi': 'Vietnamese',
+    'id': 'Indonesian',
+    'ar': 'Arabic',
+  };
+
+  /// Formats a language tag into an unambiguous human-readable label for LLM
+  /// prompts (e.g. `ko` -> `Korean (ko)`), never defaulting unknown codes to
+  /// Chinese or English.
+  static String describeLanguageForPrompt(String tag) {
+    final normalized = normalizeTranslateLanguageTag(tag);
+    if (normalized != null) {
+      final name = _promptLanguageNames[normalized];
+      if (name != null) {
+        return '$name ($normalized)';
+      }
+      return normalized;
+    }
+    final trimmed = tag.trim();
+    return trimmed.isEmpty ? tag : trimmed;
+  }
+
+  static String buildSystemPrompt({
     required String from,
     required String to,
     required List<String> context,
   }) {
+    final fromLabel = describeLanguageForPrompt(from);
+    final toLabel = describeLanguageForPrompt(to);
     final buffer = StringBuffer()
       ..write('You are a manga translator. Translate each JSON string value ')
-      ..write('from $from to $to concisely for speech bubbles. ')
+      ..write('from $fromLabel to $toLabel concisely for speech bubbles. ')
       ..write('Return ONLY a valid JSON object mapping the exact same keys ')
       ..write('to their translated strings.');
     if (context.isNotEmpty) {
@@ -408,6 +445,12 @@ class OpenAiCompatibleProvider implements TranslateProvider {
     }
     return buffer.toString();
   }
+
+  static String _buildSystemPrompt({
+    required String from,
+    required String to,
+    required List<String> context,
+  }) => buildSystemPrompt(from: from, to: to, context: context);
 
   static String _extractContent(Object? data) {
     if (data is! Map<Object?, Object?>) {

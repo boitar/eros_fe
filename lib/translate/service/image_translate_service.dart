@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../contract/engine_ports.dart';
 import '../contract/host.dart';
+import '../contract/language_utils.dart';
 import '../contract/models.dart';
 import '../contract/reader_translate_controller.dart';
 import '../contract/settings.dart';
@@ -89,22 +90,16 @@ class ImageTranslateService implements ImageTranslateHost {
       final next = update(_settings.value);
       await settingsStore.save(next);
       _settings.value = next;
+      if (!next.showButton) {
+        _activePrewarms.keys.toList().forEach(cancelPrewarm);
+      }
     });
     _settingsMutationQueue = run.catchError((Object _, StackTrace _) {});
     return run;
   }
 
   @override
-  bool shouldShowButton({String? galleryLanguage}) {
-    final current = _settings.value;
-    if (current.showButton) {
-      return true;
-    }
-    if (galleryLanguage == null || galleryLanguage.trim().isEmpty) {
-      return false;
-    }
-    return !_matchesTargetLanguage(galleryLanguage, current.targetLang);
-  }
+  bool shouldShowButton({String? galleryLanguage}) => _settings.value.showButton;
 
   @override
   ReaderTranslateController createReaderController(
@@ -122,6 +117,9 @@ class ImageTranslateService implements ImageTranslateHost {
     shouldShowButton: shouldShowButton(
       galleryLanguage: session.galleryLanguage,
     ),
+    resolveAvailable: () => shouldShowButton(
+      galleryLanguage: session.galleryLanguage,
+    ),
     modelExpectedBytes: modelAssets.totalExpectedBytes,
     requireModelsReadyOnDevice: requireModelsReadyOnDevice,
   );
@@ -129,6 +127,9 @@ class ImageTranslateService implements ImageTranslateHost {
   @override
   Future<void> prewarmGallery(GalleryPrewarmRequest request) async {
     final currentSettings = _settings.value;
+    if (!currentSettings.showButton) {
+      return;
+    }
     final pref = await repository.getGalleryPref(request.gid);
 
     final providers = registry.orderedProviders(currentSettings);
@@ -148,7 +149,7 @@ class ImageTranslateService implements ImageTranslateHost {
     final rememberedOn = pref?.enabled == true;
     final autoOn =
         currentSettings.onOpen == OpenGalleryBehavior.autoWhenNotChinese &&
-        !_matchesTargetLanguage(
+        !matchesTranslateTargetLanguage(
           request.galleryLanguage,
           currentSettings.targetLang,
         );
@@ -594,12 +595,25 @@ class ImageTranslateService implements ImageTranslateHost {
     0.39,
   );
 
+  static ({String dialogue, String narration}) _previewTextsForTargetLang(
+    String targetLang,
+  ) {
+    final normalized = normalizeTranslateLanguageTag(targetLang);
+    return switch (normalized) {
+      'zh-Hant' => (dialogue: '今天天氣真不錯呢！', narration: '放學後的教室裡'),
+      'en' => (dialogue: 'Nice weather today!', narration: 'After school'),
+      'ko' => (dialogue: '오늘 날씨 정말 좋네!', narration: '방과 후 교실에서'),
+      _ => (dialogue: '今天天气真不错呢！', narration: '放学后的教室里'),
+    };
+  }
+
   @override
   Future<PreviewRender> renderPreview({
     required String fontFamily,
     required String sourceId,
   }) async {
-    const sampleBubbles = [
+    final sampleText = _previewTextsForTargetLang(_settings.value.targetLang);
+    final sampleBubbles = [
       BubbleLayoutInput(
         bubbleId: 'preview-0',
         order: 0,
@@ -608,7 +622,7 @@ class ImageTranslateService implements ImageTranslateHost {
         bubbleBox: previewOvalBubbleRect,
         orientation: TextOrientation.vertical,
         sourceText: '今日もいい天気だね！',
-        translatedText: '今天天气真不错呢！',
+        translatedText: sampleText.dialogue,
       ),
       BubbleLayoutInput(
         bubbleId: 'preview-1',
@@ -618,7 +632,7 @@ class ImageTranslateService implements ImageTranslateHost {
         bubbleBox: previewNarrationInnerRect,
         orientation: TextOrientation.horizontal,
         sourceText: '放課後の教室にて',
-        translatedText: '放学后的教室里',
+        translatedText: sampleText.narration,
       ),
     ];
 
@@ -664,24 +678,5 @@ class ImageTranslateService implements ImageTranslateHost {
     scheduler.lanes.dispose();
     await modelAssets.dispose();
     _settings.dispose();
-  }
-
-  static bool _matchesTargetLanguage(String? galleryLanguage, String target) {
-    final g = (galleryLanguage ?? '').trim().toLowerCase();
-    final t = target.trim().toLowerCase();
-    if (g.isEmpty) {
-      return false;
-    }
-    if (t.startsWith('zh') && (g.startsWith('zh') || g.contains('chinese'))) {
-      return true;
-    }
-    if (t.startsWith('en') && (g.startsWith('en') || g.contains('english'))) {
-      return true;
-    }
-    if (t.startsWith('ja') &&
-        (g.startsWith('ja') || g == 'jp' || g.contains('japanese'))) {
-      return true;
-    }
-    return g == t;
   }
 }

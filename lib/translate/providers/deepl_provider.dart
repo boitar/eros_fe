@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:dio/dio.dart' as dio;
 
 import '../contract/host.dart';
+import '../contract/language_utils.dart';
 import '../contract/models.dart';
 import '../contract/settings.dart';
 import '../contract/source.dart';
@@ -213,7 +214,8 @@ class DeepLProvider implements TranslateProvider {
   }
 
   static String? _mapSourceLang(String tag) {
-    final lower = tag.trim().toLowerCase();
+    final normalized = normalizeTranslateLanguageTag(tag);
+    final lower = (normalized ?? tag).trim().toLowerCase();
     if (lower.isEmpty || lower == 'auto' || lower == 'und') {
       return null;
     }
@@ -233,7 +235,8 @@ class DeepLProvider implements TranslateProvider {
   }
 
   static String _mapTargetLang(String tag) {
-    final lower = tag.trim().toLowerCase();
+    final normalized = normalizeTranslateLanguageTag(tag);
+    final lower = (normalized ?? tag).trim().toLowerCase();
     if (lower == 'zh-hans' || lower == 'zh-cn' || lower == 'zh') {
       return 'ZH-HANS';
     }
@@ -242,6 +245,9 @@ class DeepLProvider implements TranslateProvider {
     }
     if (lower == 'en') {
       return 'EN-US';
+    }
+    if (lower == 'ko' || lower.startsWith('ko-')) {
+      return 'KO';
     }
     return lower.toUpperCase();
   }

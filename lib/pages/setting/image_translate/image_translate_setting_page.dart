@@ -593,6 +593,7 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                                   'zh-Hans': '简体中文',
                                   'zh-Hant': '繁體中文',
                                   'en': 'English',
+                                  'ko': '한국어',
                                 },
                                 initVal: settings.targetLang,
                                 onValueChanged: (v) => unawaited(
@@ -706,6 +707,7 @@ class _ImageTranslateSettingPageState extends State<ImageTranslateSettingPage> {
                                       l10n.img_tr_set_font_system,
                                   fontSizePolicy: settings.fontSize,
                                   horizontalPolicy: settings.horizontal,
+                                  targetLang: settings.targetLang,
                                 ),
                               ),
                               SelectorCupertinoListTile<String>(

@@ -131,6 +131,10 @@ class _ReaderTranslateButtonState extends State<ReaderTranslateButton>
   }
 
   void _onBridgeSnapshot() {
+    if (!_bridge.snapshot.available) {
+      _overlayMenu?.close();
+      _removeCoachOverlay();
+    }
     _syncLiquidTarget(immediate: false);
   }
 

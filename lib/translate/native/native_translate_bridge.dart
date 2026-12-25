@@ -276,7 +276,9 @@ class PlatformNativeTranslateBridge implements NativeTranslateBridge {
   }
 
   static mlkit.TranslateLanguage? _toMlKitLanguage(String tag) {
-    final lower = tag.trim().toLowerCase();
+    final lower = (normalizeTranslateLanguageTag(tag) ?? tag)
+        .trim()
+        .toLowerCase();
     if (lower.startsWith('zh')) {
       return mlkit.TranslateLanguage.chinese;
     }

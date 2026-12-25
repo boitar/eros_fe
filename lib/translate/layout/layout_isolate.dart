@@ -241,6 +241,7 @@ class LayoutIsolateRunner {
       final orientation = typesetter.resolveOrientation(
         effectiveSourceOrientation,
         input.horizontalPolicy,
+        translatedText: bubble.translatedText,
       );
       final layout = typesetter.typeset(
         text: bubble.translatedText,
