@@ -681,6 +681,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_category_used_count": m33,
     "fav_rule_change_folder": MessageLookupByLibrary.simpleMessage("변경"),
     "fav_rule_clear_selection": MessageLookupByLibrary.simpleMessage("지우기"),
+    "fav_rule_coexist_long_press_hint": MessageLookupByLibrary.simpleMessage(
+      "원스텝 즐겨찾기도 켜져 있으면 탭은 원스텝 즐겨찾기로, 길게 누르기는 규칙 즐겨찾기로 동작합니다.",
+    ),
+    "fav_rule_coexist_tap_hint": MessageLookupByLibrary.simpleMessage(
+      "원스텝 즐겨찾기도 켜져 있으면 탭할 때 활성 규칙을 먼저 확인하며, 활성 규칙이 없으면 원스텝 즐겨찾기로 저장합니다.",
+    ),
     "fav_rule_conditions": MessageLookupByLibrary.simpleMessage("조건"),
     "fav_rule_count_items": m34,
     "fav_rule_create_by_category": m35,
@@ -1641,11 +1647,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "off": MessageLookupByLibrary.simpleMessage("꺼짐"),
     "ok": MessageLookupByLibrary.simpleMessage("확인"),
     "on": MessageLookupByLibrary.simpleMessage("켜짐"),
-    "one_step_favorite": MessageLookupByLibrary.simpleMessage(
-      "One Step Favorite",
-    ),
+    "one_step_favorite": MessageLookupByLibrary.simpleMessage("원스텝 즐겨찾기"),
     "one_step_favorite_desc": MessageLookupByLibrary.simpleMessage(
-      "Quickly add gallery to favorite, short press to save to the last selected favorite, long press to display the favorite dialog.",
+      "짧게 누르면 마지막으로 선택한 즐겨찾기에 바로 저장하고, 길게 누르면 즐겨찾기 선택 창을 표시합니다.",
     ),
     "open_supported_links": MessageLookupByLibrary.simpleMessage(
       "Open supported links",

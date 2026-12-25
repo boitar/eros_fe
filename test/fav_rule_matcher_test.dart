@@ -287,9 +287,9 @@ void main() {
       );
     });
 
-    test('FavRuleConfig defaults to v2 tap trigger and JSON round-trip preserves fields', () {
+    test('FavRuleConfig defaults to current version tap trigger and JSON round-trip preserves fields', () {
       const defaults = FavRuleConfig();
-      expect(defaults.version, 2);
+      expect(defaults.version, FavRuleConfig.currentVersion);
       expect(defaults.trigger, FavRuleTrigger.tap);
       expect(defaults.fallback, FavRuleFallback.picker);
 

@@ -35,6 +35,9 @@ class FavRuleService extends GetxService {
     FavRuleWriteJson? writeJson,
     FavRuleFetchApiTags? fetchApiTags,
     FavRuleLookupTranslation? lookupTranslation,
+    // Kept for backwards compatibility with callers/tests that pass it;
+    // One-Step Favorite is now independent from Rule Favorites.
+    // ignore: avoid_unused_constructor_parameters
     bool Function()? readLegacyOneStep,
     void Function(bool value)? syncLegacyOneStep,
     bool Function()? readLegacyFavPicker,
@@ -43,7 +46,6 @@ class FavRuleService extends GetxService {
         _writeJson = writeJson ?? hiveHelper.setFavRuleConfigJson,
         _fetchApiTags = fetchApiTags ?? _defaultFetchApiTags,
         _lookupTranslation = lookupTranslation ?? _defaultLookupTranslation,
-        _readLegacyOneStepFn = readLegacyOneStep,
         _syncLegacyOneStepFn = syncLegacyOneStep,
         _readLegacyFavPickerFn = readLegacyFavPicker,
         _syncLegacyFavPickerFn = syncLegacyFavPicker;
@@ -56,7 +58,6 @@ class FavRuleService extends GetxService {
   final FavRuleWriteJson _writeJson;
   final FavRuleFetchApiTags _fetchApiTags;
   final FavRuleLookupTranslation _lookupTranslation;
-  final bool Function()? _readLegacyOneStepFn;
   final void Function(bool value)? _syncLegacyOneStepFn;
   final bool Function()? _readLegacyFavPickerFn;
   final void Function(bool value)? _syncLegacyFavPickerFn;
@@ -81,10 +82,11 @@ class FavRuleService extends GetxService {
     loadAndMigrate();
   }
 
-  /// Loads stored config from Hive and migrates legacy `favLongTap` /
-  /// `isFavPicker` settings and schema versions once if needed.
+  /// Loads stored config from Hive and migrates legacy `isFavPicker` settings
+  /// and schema versions once if needed.
   void loadAndMigrate() {
     FavRuleConfig loaded = const FavRuleConfig();
+    var hasStoredJson = false;
     var needsPersist = false;
     try {
       final raw = _readJson();
@@ -92,18 +94,18 @@ class FavRuleService extends GetxService {
         final decoded = jsonDecode(raw);
         if (decoded is Map) {
           loaded = FavRuleConfig.fromJson(Map<String, dynamic>.from(decoded));
+          hasStoredJson = true;
         }
       }
     } catch (e, s) {
       logger.w('Failed to decode fav rule config, resetting to defaults: $e\n$s');
     }
 
-    final originalVersion = loaded.version;
+    final originalVersion =
+        hasStoredJson ? loaded.version : FavRuleConfig.currentVersion;
+    final wasMigratedFromOneStep = loaded.migratedFromOneStep;
 
     if (!loaded.migratedFromOneStep) {
-      final legacyOneStep = _readLegacyOneStepFn?.call() ??
-          (Get.isRegistered<EhSettingService>() &&
-              Get.find<EhSettingService>().isFavLongTap.value);
       final legacyPicker = _readLegacyFavPickerFn?.call() ??
           (Get.isRegistered<EhSettingService>() &&
               Get.find<EhSettingService>().isFavPicker.value);
@@ -114,50 +116,67 @@ class FavRuleService extends GetxService {
       // via `loaded.pickerStyle`), while preserving explicit wheel opt-in
       // (`isFavPicker == true` -> `FavPickerStyle.wheel`) and any explicit
       // `pickerStyle` (e.g. `'list'`) already present in `loaded`.
+      //
+      // One-Step Favorite (`isFavLongTap`) is independent from Rule Favorites,
+      // so leave it untouched instead of folding it into Rule Favorites.
       final initialPickerStyle =
           legacyPicker ? FavPickerStyle.wheel : loaded.pickerStyle;
 
-      if (legacyOneStep) {
-        loaded = loaded.copyWith(
-          version: FavRuleConfig.currentVersion,
-          enabled: true,
-          trigger: FavRuleTrigger.tap,
-          fallback: FavRuleFallback.last,
-          pickerStyle: initialPickerStyle,
-          migratedFromOneStep: true,
-          showMigrationBanner: true,
-        );
-        // Consume legacy one-step flag so disabling Rule Favorites later will
-        // not unexpectedly auto-save via the retired `isFavLongTap` flag.
-        final syncOneStep = _syncLegacyOneStepFn;
-        if (syncOneStep != null) {
-          syncOneStep(false);
-        } else if (Get.isRegistered<EhSettingService>()) {
-          Get.find<EhSettingService>().isFavLongTap.value = false;
-        }
-      } else {
-        loaded = loaded.copyWith(
-          version: FavRuleConfig.currentVersion,
-          pickerStyle: initialPickerStyle,
-          migratedFromOneStep: true,
-        );
-      }
+      loaded = loaded.copyWith(
+        version: FavRuleConfig.currentVersion,
+        pickerStyle: initialPickerStyle,
+        migratedFromOneStep: true,
+        showMigrationBanner: false,
+      );
       needsPersist = true;
     }
 
     // One-time v2 schema upgrade (build 216/218 -> v2): promote heart-tap to
     // rule evaluation and reserve long-press for manual folder selection.
-    if (originalVersion < FavRuleConfig.currentVersion) {
+    if (originalVersion < 2) {
       loaded = loaded.copyWith(
-        version: FavRuleConfig.currentVersion,
         trigger: FavRuleTrigger.tap,
       );
+      needsPersist = true;
+    }
+
+    // One-time v3 schema upgrade (Issue #47 Option B): decouple One-Step
+    // Favorite from Rule Favorites.
+    // Users who were auto-migrated from legacy One-Step Favorite and never
+    // created any rules (`enabled == true && rules.isEmpty && fallback == last`)
+    // are smoothly restored to independent One-Step Favorite (`isFavLongTap = true`)
+    // with empty Rule Favorites disabled (`enabled = false`).
+    // Users who already created rules keep their Rule Favorites config untouched.
+    if (originalVersion < FavRuleConfig.currentVersion) {
+      final shouldRestoreOneStep = wasMigratedFromOneStep &&
+          loaded.enabled &&
+          loaded.rules.isEmpty &&
+          loaded.fallback == FavRuleFallback.last;
+      if (shouldRestoreOneStep) {
+        _syncOneStepFlag(true);
+        loaded = loaded.copyWith(
+          enabled: false,
+          showMigrationBanner: false,
+        );
+      } else if (loaded.showMigrationBanner) {
+        loaded = loaded.copyWith(showMigrationBanner: false);
+      }
+      loaded = loaded.copyWith(version: FavRuleConfig.currentVersion);
       needsPersist = true;
     }
 
     _config.value = loaded;
     if (needsPersist) {
       unawaited(_persist(loaded));
+    }
+  }
+
+  void _syncOneStepFlag(bool value) {
+    final syncOneStep = _syncLegacyOneStepFn;
+    if (syncOneStep != null) {
+      syncOneStep(value);
+    } else if (Get.isRegistered<EhSettingService>()) {
+      Get.find<EhSettingService>().isFavLongTap.value = value;
     }
   }
 

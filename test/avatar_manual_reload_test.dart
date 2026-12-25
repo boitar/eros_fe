@@ -88,6 +88,9 @@ class _StubEhSettingService extends GetxService implements EhSettingService {
   final RxBool isClipboardLink = false.obs;
 
   @override
+  RxBool isFavLongTap = false.obs;
+
+  @override
   bool get enablePHashCheck => false;
 
   @override

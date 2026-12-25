@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/common/service/fav_rule_service.dart';
 import 'package:eros_fe/common/service/layout_service.dart';
 import 'package:eros_fe/common/service/theme_service.dart';
@@ -99,6 +100,13 @@ class FavRuleSettingPage extends StatelessWidget {
                   ),
                   sliver: Obx(() {
                     final cfg = service.config;
+                    final oneStepOn = Get.isRegistered<EhSettingService>() &&
+                        Get.find<EhSettingService>().isFavLongTap.value;
+                    final coexistHint = (oneStepOn && cfg.enabled)
+                        ? (cfg.trigger == FavRuleTrigger.longPress
+                            ? l10n.fav_rule_coexist_long_press_hint
+                            : l10n.fav_rule_coexist_tap_hint)
+                        : null;
                     final favMap = <String, String>{
                       for (final f
                           in service.availableFavcats(includeLocal: true))
@@ -111,18 +119,10 @@ class FavRuleSettingPage extends StatelessWidget {
 
                     return MultiSliver(
                       children: <Widget>[
-                        if (cfg.showMigrationBanner)
-                          SliverPadding(
-                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                            sliver: SliverToBoxAdapter(
-                              child: _MigrationNoticeCard(
-                                onDismiss: service.dismissMigrationBanner,
-                              ),
-                            ),
-                          ),
-
                         // Master toggle
                         SliverCupertinoListSection.listInsetGrouped(
+                          footer:
+                              coexistHint != null ? Text(coexistHint) : null,
                           children: <Widget>[
                             EhCupertinoListTile(
                               title: Text(l10n.fav_rule_enable),
@@ -231,73 +231,6 @@ class FavRuleSettingPage extends StatelessWidget {
             ],
           );
         },
-      ),
-    );
-  }
-}
-
-class _MigrationNoticeCard extends StatelessWidget {
-  const _MigrationNoticeCard({required this.onDismiss});
-
-  final VoidCallback onDismiss;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = L10n.of(context);
-    final accent = EhPalette.accent.resolveFrom(context);
-    final accentSoft = EhPalette.accentSoft.resolveFrom(context);
-    final text1 = ehTheme.palette.text1.resolveFrom(context);
-    final text2 = ehTheme.palette.text2.resolveFrom(context);
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-      decoration: BoxDecoration(
-        color: accentSoft,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: accent.withValues(alpha: 0.30),
-          width: 0.75,
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: EhSvgIcon(
-              CupertinoIcons.sparkles,
-              size: 18,
-              color: accent,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  l10n.fav_rule_migrated_title,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: text1,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  l10n.fav_rule_migrated_desc,
-                  style: TextStyle(fontSize: 12.5, color: text2, height: 1.35),
-                ),
-              ],
-            ),
-          ),
-          CupertinoButton(
-            padding: const EdgeInsets.all(4),
-            minimumSize: const Size(28, 28),
-            onPressed: onDismiss,
-            child: EhSvgIcon(CupertinoIcons.xmark, size: 15, color: text2),
-          ),
-        ],
       ),
     );
   }

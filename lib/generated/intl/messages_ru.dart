@@ -793,6 +793,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_clear_selection": MessageLookupByLibrary.simpleMessage(
       "Очистить",
     ),
+    "fav_rule_coexist_long_press_hint": MessageLookupByLibrary.simpleMessage(
+      "Если также включено быстрое избранное, короткое нажатие сохраняет быстро, а долгое запускает правила.",
+    ),
+    "fav_rule_coexist_tap_hint": MessageLookupByLibrary.simpleMessage(
+      "Если также включено быстрое избранное, нажатие сначала проверяет активные правила, а при их отсутствии сохраняет через быстрое избранное.",
+    ),
     "fav_rule_conditions": MessageLookupByLibrary.simpleMessage("Условия"),
     "fav_rule_count_items": m34,
     "fav_rule_create_by_category": m35,
@@ -1959,10 +1965,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "ok": MessageLookupByLibrary.simpleMessage("ОК"),
     "on": MessageLookupByLibrary.simpleMessage("Включены"),
     "one_step_favorite": MessageLookupByLibrary.simpleMessage(
-      "One Step Favorite",
+      "Быстрое избранное",
     ),
     "one_step_favorite_desc": MessageLookupByLibrary.simpleMessage(
-      "Quickly add gallery to favorite, short press to save to the last selected favorite, long press to display the favorite dialog.",
+      "Короткое нажатие сохраняет в последнюю выбранную папку, долгое нажатие открывает окно выбора папки.",
     ),
     "open_supported_links": MessageLookupByLibrary.simpleMessage(
       "Открывать поддерживаемые ссылки",

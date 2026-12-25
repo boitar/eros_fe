@@ -834,7 +834,8 @@ class FavRuleConfig {
   }
 
   /// Schema v2 promotes heart-tap to rule evaluation and long-press to manual picker.
-  static const int currentVersion = 2;
+  /// Schema v3 decouples One-Step Favorite from Rule Favorites into independent options.
+  static const int currentVersion = 3;
 
   final int version;
   final bool enabled;

@@ -7,6 +7,7 @@ import 'package:eros_fe/common/service/locale_service.dart';
 import 'package:eros_fe/component/setting/setting_scaffold.dart';
 import 'package:eros_fe/component/setting_base.dart';
 import 'package:eros_fe/index.dart';
+import 'package:eros_fe/models/fav_rule.dart';
 import 'package:eros_fe/network/api.dart';
 import 'package:eros_fe/network/request.dart';
 import 'package:eros_fe/pages/setting/avatar_manage.dart';
@@ -251,30 +252,54 @@ class ListViewEhSetting extends StatelessWidget {
         }
       }),
 
+      // 收藏设置：独立「单点收藏」与「规则收藏」
+      Obx(() {
+        final oneStepOn = _ehSettingService.isFavLongTap.value;
+        final cfg = _favRuleService.config;
+        final statusText = cfg.enabled
+            ? (cfg.rules.isEmpty
+                ? L10n.of(context).fav_rule_status_enabled
+                : L10n.of(context)
+                    .fav_rule_status_enabled_count(cfg.rules.length))
+            : L10n.of(context).fav_rule_status_disabled;
+        final coexistHint = (oneStepOn && cfg.enabled)
+            ? (cfg.trigger == FavRuleTrigger.longPress
+                ? L10n.of(context).fav_rule_coexist_long_press_hint
+                : L10n.of(context).fav_rule_coexist_tap_hint)
+            : null;
+        return SliverCupertinoListSection.listInsetGrouped(
+          footer: coexistHint != null ? Text(coexistHint) : null,
+          children: [
+            EhCupertinoListTile(
+              key: const ValueKey<String>('eh-setting-one-step-fav-row'),
+              title: Text(L10n.of(context).one_step_favorite),
+              subtitle: Text(L10n.of(context).one_step_favorite_desc),
+              trailing: CupertinoSwitch(
+                value: oneStepOn,
+                onChanged: (bool val) =>
+                    _ehSettingService.isFavLongTap.value = val,
+              ),
+            ),
+            EhCupertinoListTile(
+              key: const ValueKey<String>('eh-setting-fav-rule-row'),
+              title: Text(L10n.of(context).fav_rule_title),
+              subtitle: Text(L10n.of(context).fav_rule_entry_desc),
+              additionalInfo: Text(statusText),
+              trailing: const CupertinoListTileChevron(),
+              onTap: () {
+                Get.toNamed(
+                  EHRoutes.favRuleSetting,
+                  id: detailNavigatorId,
+                );
+              },
+            ),
+          ],
+        );
+      }),
+
       SliverCupertinoListSection.listInsetGrouped(
           footer: Text(L10n.of(context).clipboard_detection_desc),
           children: [
-            Obx(() {
-              final cfg = _favRuleService.config;
-              final statusText = cfg.enabled
-                  ? (cfg.rules.isEmpty
-                      ? L10n.of(context).fav_rule_status_enabled
-                      : L10n.of(context)
-                          .fav_rule_status_enabled_count(cfg.rules.length))
-                  : L10n.of(context).fav_rule_status_disabled;
-              return EhCupertinoListTile(
-                title: Text(L10n.of(context).fav_rule_title),
-                subtitle: Text(L10n.of(context).fav_rule_entry_desc),
-                additionalInfo: Text(statusText),
-                trailing: const CupertinoListTileChevron(),
-                onTap: () {
-                  Get.toNamed(
-                    EHRoutes.favRuleSetting,
-                    id: detailNavigatorId,
-                  );
-                },
-              );
-            }),
             EhCupertinoListTile(
               title: Text(L10n.of(context).clipboard_detection),
               trailing: Obx(() {

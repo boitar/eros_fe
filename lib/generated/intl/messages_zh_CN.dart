@@ -629,6 +629,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "fav_rule_category_used_count": m33,
     "fav_rule_change_folder": MessageLookupByLibrary.simpleMessage("更改"),
     "fav_rule_clear_selection": MessageLookupByLibrary.simpleMessage("清除"),
+    "fav_rule_coexist_long_press_hint": MessageLookupByLibrary.simpleMessage(
+      "与单点收藏同时开启时，单击直接单点收藏，长按触发规则收藏",
+    ),
+    "fav_rule_coexist_tap_hint": MessageLookupByLibrary.simpleMessage(
+      "与单点收藏同时开启时，单击优先匹配已启用规则；无启用规则时沿用单点收藏",
+    ),
     "fav_rule_conditions": MessageLookupByLibrary.simpleMessage("条件"),
     "fav_rule_count_items": m34,
     "fav_rule_create_by_category": m35,
