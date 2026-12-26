@@ -832,13 +832,22 @@ class VolumeStorySlide extends StatelessWidget {
             ),
           ],
         ),
-        if (ov.totalFileSizeBytes > 0) ...[
+        if (ov.totalFileSizeBytes > 0 ||
+            ov.firstGalleryOfYear != null ||
+            ov.cloudOnlyFootprintCount > 0) ...[
           const SizedBox(height: 10),
           Text(
-            '累计流经指尖的图源体积约 ${_formatFileSize(ov.totalFileSizeBytes)} · '
-            '首本 ${_formatMonthDay(ov.firstGalleryOfYear?.timestampMs)} · '
-            '收官 ${_formatMonthDay(ov.lastGalleryOfYear?.timestampMs)}',
-            style: TextStyle(fontSize: 11.5, color: palette.text3),
+            <String>[
+              if (ov.cloudOnlyFootprintCount > 0)
+                '含 ${ov.cloudOnlyFootprintCount} 本跨设备云端足迹',
+              if (ov.totalFileSizeBytes > 0)
+                '累计流经指尖的图源体积约 ${_formatFileSize(ov.totalFileSizeBytes)}',
+              if (ov.firstGalleryOfYear?.timestampMs != null)
+                '首本 ${_formatMonthDay(ov.firstGalleryOfYear?.timestampMs)}',
+              if (ov.lastGalleryOfYear?.timestampMs != null)
+                '收官 ${_formatMonthDay(ov.lastGalleryOfYear?.timestampMs)}',
+            ].join(' · '),
+            style: TextStyle(fontSize: 11.5, color: palette.text3, height: 1.4),
           ),
         ],
       ],
@@ -1063,8 +1072,9 @@ class RhythmStorySlide extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Text(
-          '黄金阅读时段：${hourly.peakPeriodLabel} · 深夜（00:00–05:59）占比 $latePct%',
-          style: TextStyle(fontSize: 12, color: palette.text2),
+          '黄金阅读时段：${hourly.peakPeriodLabel} · 深夜（00:00–05:59）占比 $latePct%'
+          '${report.overview.cloudOnlyFootprintCount > 0 ? ' · 已融合跨设备云端收藏时间' : ''}',
+          style: TextStyle(fontSize: 12, color: palette.text2, height: 1.4),
         ),
         const SizedBox(height: 12),
         MonthlyFirepowerChart(
@@ -1251,7 +1261,7 @@ class CategoryLanguageSlide extends StatelessWidget {
               ),
               child: Text(
                 rawDelta.favReadDeltaRatio > 0
-                    ? '有趣反差：你的云端收藏里「${rawDelta.displayName}」比日常浏览高出 ${(rawDelta.favReadDeltaRatio * 100).round()}%，好图果然还是得存生肉。'
+                    ? '有趣反差：${report.collectionRecap.hasCloudFavorites ? '你的云端收藏里' : '你的收藏记录里'}「${rawDelta.displayName}」比整体翻阅占比高出 ${(rawDelta.favReadDeltaRatio * 100).round()}%，好图果然还是得存生肉。'
                     : '有趣反差：平时偶尔啃「${rawDelta.displayName}」，但真正放进收藏夹的还是熟肉居多。',
                 style: TextStyle(
                   fontSize: 11.5,

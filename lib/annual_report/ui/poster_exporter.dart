@@ -1194,7 +1194,7 @@ class _ExportKpiCell extends StatelessWidget {
   }
 }
 
-/// 静态 12 个月柱状图（导出首帧直接满高绘制，避免 TweenAnimationBuilder 在 0% 截屏）。
+/// 静态 12 个月柱状图（导出首帧直接满高绘制，支持本机浏览 + 云端补齐双色堆叠柱）。
 class _StaticMonthlyBars extends StatelessWidget {
   const _StaticMonthlyBars({
     required this.monthlyStats,
@@ -1207,17 +1207,19 @@ class _StaticMonthlyBars extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final buckets = monthlyStats.months;
-    final hasBrowsed = buckets.any((b) => b.browsedCount > 0);
+    final hasUnified = buckets.any((b) => b.unifiedCount > 0);
+    final hasCloudOnly =
+        hasUnified && buckets.any((b) => b.cloudOnlyCount > 0);
     int valueOf(MonthlyBucket b) =>
-        hasBrowsed ? b.browsedCount : b.cloudFavCount;
-    final maxVal = buckets.fold<int>(0, (prev, b) => math.max(prev, valueOf(b)));
+        hasUnified ? b.unifiedCount : b.cloudFavCount;
+    final maxVal =
+        buckets.fold<int>(0, (prev, b) => math.max(prev, valueOf(b)));
     final peakMonth = monthlyStats.mostActiveMonth;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
               '02 / 12 个月火力分布',
@@ -1227,15 +1229,22 @@ class _StaticMonthlyBars extends StatelessWidget {
                 color: palette.accent,
               ),
             ),
-            if (peakMonth != null)
-              Text(
-                '巅峰 · $peakMonth 月 (${monthlyStats.mostActiveMonthCount}本)',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: palette.amber,
+            if (peakMonth != null) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '巅峰 · $peakMonth 月 (${monthlyStats.mostActiveMonthCount}本)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: palette.amber,
+                  ),
                 ),
               ),
+            ],
           ],
         ),
         const SizedBox(height: 10),
@@ -1249,18 +1258,20 @@ class _StaticMonthlyBars extends StatelessWidget {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      Container(
-                        width: 12,
-                        height: maxVal > 0
-                            ? math.max(5.0, (valueOf(b) / maxVal) * 56.0)
-                            : 5.0,
-                        decoration: BoxDecoration(
-                          color: b.month == peakMonth && maxVal > 0
-                              ? palette.accent
-                              : palette.accent.withValues(alpha: 0.42),
-                          borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(4),
-                            bottom: Radius.circular(2),
+                      ClipRRect(
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(4),
+                          bottom: Radius.circular(2),
+                        ),
+                        child: SizedBox(
+                          width: 12,
+                          height: maxVal > 0
+                              ? math.max(5.0, (valueOf(b) / maxVal) * 56.0)
+                              : 5.0,
+                          child: _buildStaticBarBody(
+                            b,
+                            hasCloudOnly: hasCloudOnly,
+                            isPeak: b.month == peakMonth && maxVal > 0,
                           ),
                         ),
                       ),
@@ -1279,6 +1290,89 @@ class _StaticMonthlyBars extends StatelessWidget {
                 ),
             ],
           ),
+        ),
+        if (hasCloudOnly) ...[
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              _ExportLegendDot(
+                color: palette.accent,
+                label: '本机浏览',
+                textColor: palette.text3,
+              ),
+              const SizedBox(width: 12),
+              _ExportLegendDot(
+                color: palette.amber,
+                label: '云端补齐',
+                textColor: palette.text3,
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildStaticBarBody(
+    MonthlyBucket b, {
+    required bool hasCloudOnly,
+    required bool isPeak,
+  }) {
+    final accentColor =
+        isPeak ? palette.accent : palette.accent.withValues(alpha: 0.42);
+    final amberColor =
+        isPeak ? palette.amber : palette.amber.withValues(alpha: 0.58);
+    if (hasCloudOnly && b.cloudOnlyCount > 0 && b.browsedCount > 0) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            flex: b.cloudOnlyCount,
+            child: ColoredBox(color: amberColor),
+          ),
+          Expanded(
+            flex: b.browsedCount,
+            child: ColoredBox(color: accentColor),
+          ),
+        ],
+      );
+    }
+    if (hasCloudOnly && b.cloudOnlyCount > 0) {
+      return ColoredBox(color: amberColor);
+    }
+    return ColoredBox(color: accentColor);
+  }
+}
+
+class _ExportLegendDot extends StatelessWidget {
+  const _ExportLegendDot({
+    required this.color,
+    required this.label,
+    required this.textColor,
+  });
+
+  final Color color;
+  final String label;
+  final Color textColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: TextStyle(fontSize: 10, color: textColor),
         ),
       ],
     );

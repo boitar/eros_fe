@@ -545,13 +545,16 @@ class _MonthlyFirepowerChartState extends State<MonthlyFirepowerChart> {
   @override
   Widget build(BuildContext context) {
     final buckets = widget.monthlyStats.months;
-    final hasBrowsed = buckets.any((b) => b.browsedCount > 0);
+    final hasUnified = buckets.any((b) => b.unifiedCount > 0);
+    final hasCloudOnly =
+        hasUnified && buckets.any((b) => b.cloudOnlyCount > 0);
     int valueOf(MonthlyBucket b) =>
-        hasBrowsed || !widget.useCloudIfBrowsedEmpty
-            ? b.browsedCount
+        hasUnified || !widget.useCloudIfBrowsedEmpty
+            ? b.unifiedCount
             : b.cloudFavCount;
 
-    final maxVal = buckets.fold<int>(0, (prev, b) => math.max(prev, valueOf(b)));
+    final maxVal =
+        buckets.fold<int>(0, (prev, b) => math.max(prev, valueOf(b)));
     final activeMonth =
         _selectedMonth ?? widget.monthlyStats.mostActiveMonth ?? 1;
     final activeBucket = buckets.firstWhere(
@@ -559,9 +562,28 @@ class _MonthlyFirepowerChartState extends State<MonthlyFirepowerChart> {
       orElse: () => buckets.first,
     );
     final activeVal = valueOf(activeBucket);
-    final readout = _selectedMonth != null
-        ? '$activeMonth月 · $activeVal 本'
-        : (maxVal > 0 ? '巅峰 · $activeMonth月 $activeVal 本' : '暂无月度记录');
+
+    String buildReadout() {
+      if (maxVal <= 0) {
+        return '暂无月度记录';
+      }
+      final prefix = _selectedMonth != null
+          ? '$activeMonth月'
+          : '巅峰 · $activeMonth月';
+      if (hasUnified &&
+          activeBucket.browsedCount > 0 &&
+          activeBucket.cloudOnlyCount > 0) {
+        return '$prefix · $activeVal本 (${activeBucket.browsedCount}+${activeBucket.cloudOnlyCount}云)';
+      }
+      if (hasUnified &&
+          activeBucket.browsedCount == 0 &&
+          activeBucket.cloudOnlyCount > 0) {
+        return '$prefix · ${activeBucket.cloudOnlyCount} 本（云端补齐）';
+      }
+      return '$prefix · $activeVal 本';
+    }
+
+    final readout = buildReadout();
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
@@ -574,7 +596,6 @@ class _MonthlyFirepowerChartState extends State<MonthlyFirepowerChart> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
                 '12 个月火力曲线',
@@ -584,13 +605,23 @@ class _MonthlyFirepowerChartState extends State<MonthlyFirepowerChart> {
                   color: widget.palette.text1,
                 ),
               ),
-              Text(
-                readout,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: widget.palette.accent,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  readout,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: (hasCloudOnly &&
+                            activeBucket.browsedCount == 0 &&
+                            activeBucket.cloudOnlyCount > 0)
+                        ? widget.palette.amber
+                        : widget.palette.accent,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
             ],
@@ -630,18 +661,51 @@ class _MonthlyFirepowerChartState extends State<MonthlyFirepowerChart> {
                                 builder: (_, frac, _) {
                                   final isHighlighted =
                                       bucket.month == activeMonth && maxVal > 0;
-                                  return Container(
-                                    width: 12,
-                                    height: math.max(4, widget.barHeight * frac),
-                                    decoration: BoxDecoration(
-                                      color: isHighlighted
-                                          ? widget.palette.accent
-                                          : widget.palette.accent
-                                              .withValues(alpha: 0.42),
-                                      borderRadius: const BorderRadius.vertical(
-                                        top: Radius.circular(5),
-                                        bottom: Radius.circular(2),
-                                      ),
+                                  final barH =
+                                      math.max(4.0, widget.barHeight * frac);
+                                  final accentColor = isHighlighted
+                                      ? widget.palette.accent
+                                      : widget.palette.accent
+                                          .withValues(alpha: 0.42);
+                                  final amberColor = isHighlighted
+                                      ? widget.palette.amber
+                                      : widget.palette.amber
+                                          .withValues(alpha: 0.58);
+
+                                  Widget barBody;
+                                  if (hasCloudOnly &&
+                                      bucket.cloudOnlyCount > 0 &&
+                                      bucket.browsedCount > 0) {
+                                    barBody = Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        Expanded(
+                                          flex: bucket.cloudOnlyCount,
+                                          child: ColoredBox(color: amberColor),
+                                        ),
+                                        Expanded(
+                                          flex: bucket.browsedCount,
+                                          child: ColoredBox(color: accentColor),
+                                        ),
+                                      ],
+                                    );
+                                  } else if (hasCloudOnly &&
+                                      bucket.cloudOnlyCount > 0) {
+                                    barBody = ColoredBox(color: amberColor);
+                                  } else {
+                                    barBody = ColoredBox(color: accentColor);
+                                  }
+
+                                  return ClipRRect(
+                                    borderRadius: const BorderRadius.vertical(
+                                      top: Radius.circular(5),
+                                      bottom: Radius.circular(2),
+                                    ),
+                                    child: SizedBox(
+                                      width: 12,
+                                      height: barH,
+                                      child: barBody,
                                     ),
                                   );
                                 },
@@ -669,8 +733,61 @@ class _MonthlyFirepowerChartState extends State<MonthlyFirepowerChart> {
               ],
             ),
           ),
+          if (hasCloudOnly) ...[
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                _MiniLegendDot(
+                  color: widget.palette.accent,
+                  label: '本机浏览',
+                  textColor: widget.palette.text3,
+                ),
+                const SizedBox(width: 12),
+                _MiniLegendDot(
+                  color: widget.palette.amber,
+                  label: '云端补齐',
+                  textColor: widget.palette.text3,
+                ),
+              ],
+            ),
+          ],
         ],
       ),
+    );
+  }
+}
+
+class _MiniLegendDot extends StatelessWidget {
+  const _MiniLegendDot({
+    required this.color,
+    required this.label,
+    required this.textColor,
+  });
+
+  final Color color;
+  final String label;
+  final Color textColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: TextStyle(fontSize: 10, color: textColor),
+        ),
+      ],
     );
   }
 }

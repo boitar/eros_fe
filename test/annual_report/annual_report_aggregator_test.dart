@@ -910,8 +910,10 @@ void main() {
 
       final report = AnnualReportAggregator.aggregate(input);
 
-      // 左连接不会污染当年阅读本数
-      expect(report.overview.totalBrowsed, 0);
+      // 跨设备云端收藏足迹融入总览：localBrowsedCount 仍为 0，cloudOnlyFootprintCount 为 2，totalBrowsed 为 2
+      expect(report.overview.localBrowsedCount, 0);
+      expect(report.overview.cloudOnlyFootprintCount, 2);
+      expect(report.overview.totalBrowsed, 2);
       expect(report.collectionRecap.hasCloudFavorites, isTrue);
       expect(report.collectionRecap.cloudFavYearAddedCount, 2);
 
@@ -1063,7 +1065,9 @@ void main() {
           memberId: 'm42',
         ),
       );
-      expect(report.overview.totalBrowsed, 1);
+      expect(report.overview.localBrowsedCount, 1);
+      expect(report.overview.cloudOnlyFootprintCount, 1);
+      expect(report.overview.totalBrowsed, 2);
       expect(report.overview.completedCount, 1);
       expect(report.collectionRecap.cloudFavYearAddedCount, 1);
       expect(report.collectionRecap.localFavYearAddedCount, 1);
@@ -1139,6 +1143,305 @@ void main() {
       expect(xpTag.favCount, 1);
       expect(xpTag.favConversionRate, closeTo(0.5, 1e-6));
       expect(report.topCreators.first.favCount, 1);
+    });
+
+    test('fuses Jan-Sep cross-device cloud favorites without inflating completion or XP conversion rate', () {
+      // 模拟用户 10 月换新手机：
+      // - 1~9 月仅有云端收藏（其中 3 月收藏的 gid=m3_revisit 在 11 月新手机上又重温过）
+      // - 10~12 月有本机浏览历史 + 云端收藏（含同月既浏览又收藏的 gid=m10_both）
+      final jan15 = DateTime(2026, 1, 15, 2, 10).millisecondsSinceEpoch;
+      final mar20 = DateTime(2026, 3, 20, 1, 30).millisecondsSinceEpoch;
+      final jun10 = DateTime(2026, 6, 10, 3, 0).millisecondsSinceEpoch;
+      final oct28 = DateTime(2026, 10, 28, 22, 0).millisecondsSinceEpoch;
+      final nov05 = DateTime(2026, 11, 5, 23, 15).millisecondsSinceEpoch;
+      final nov06 = DateTime(2026, 11, 6, 23, 20).millisecondsSinceEpoch;
+      final nov07 = DateTime(2026, 11, 7, 23, 25).millisecondsSinceEpoch;
+      final dec18 = DateTime(2026, 12, 18, 21, 0).millisecondsSinceEpoch;
+
+      final historyItems = <AnnualReportGalleryItem>[
+        // 10 月：本机浏览 + 同月云端收藏
+        AnnualReportGalleryItem(
+          gid: 'm10_both',
+          englishTitle: '[ArtistCloud] Oct Both',
+          category: 'Doujinshi',
+          language: 'Chinese',
+          filecount: 30,
+          filesize: 12000000,
+          rating: 4.5,
+          lastViewTime: oct28,
+          favcat: '0',
+          favTitle: '精选',
+          hasFullDetailTags: true,
+          tags: const [
+            AnnualReportTagInput(namespace: 'artist', key: 'artistcloud'),
+            AnnualReportTagInput(namespace: 'female', key: 'stockings'),
+          ],
+        ),
+        // 11 月：3 月老手机收藏过、11 月在新手机重温
+        AnnualReportGalleryItem(
+          gid: 'm3_revisit',
+          englishTitle: '[ArtistCloud] Mar Fav Revisited In Nov',
+          category: 'Doujinshi',
+          language: 'Chinese',
+          filecount: 40,
+          filesize: 18000000,
+          rating: 4.7,
+          lastViewTime: nov05,
+          favcat: '0',
+          favTitle: '精选',
+          hasFullDetailTags: true,
+          tags: const [
+            AnnualReportTagInput(namespace: 'artist', key: 'artistcloud'),
+            AnnualReportTagInput(namespace: 'female', key: 'stockings'),
+          ],
+        ),
+        // 11 月：本机刷过但未收藏（测试 stockings 本地转化率不被 1~9 月云端拉虚）
+        AnnualReportGalleryItem(
+          gid: 'm11_unfav1',
+          englishTitle: '[ArtistLocal] Nov Unfav 1',
+          category: 'Doujinshi',
+          language: 'Chinese',
+          filecount: 25,
+          filesize: 10000000,
+          rating: 4.1,
+          lastViewTime: nov06,
+          hasFullDetailTags: true,
+          tags: const [
+            AnnualReportTagInput(namespace: 'artist', key: 'artistlocal'),
+            AnnualReportTagInput(namespace: 'female', key: 'stockings'),
+            AnnualReportTagInput(namespace: 'female', key: 'glasses'),
+          ],
+        ),
+        AnnualReportGalleryItem(
+          gid: 'm11_unfav2',
+          englishTitle: '[ArtistLocal] Nov Unfav 2',
+          category: 'Doujinshi',
+          language: 'Chinese',
+          filecount: 25,
+          filesize: 10000000,
+          rating: 4.0,
+          lastViewTime: nov07,
+          hasFullDetailTags: true,
+          tags: const [
+            AnnualReportTagInput(namespace: 'artist', key: 'artistlocal'),
+            AnnualReportTagInput(namespace: 'female', key: 'stockings'),
+            AnnualReportTagInput(namespace: 'female', key: 'glasses'),
+          ],
+        ),
+        AnnualReportGalleryItem(
+          gid: 'm12_unfav3',
+          englishTitle: '[ArtistLocal] Dec Unfav 3',
+          category: 'Doujinshi',
+          language: 'Chinese',
+          filecount: 20,
+          filesize: 8000000,
+          rating: 3.9,
+          lastViewTime: dec18,
+          hasFullDetailTags: true,
+          tags: const [
+            AnnualReportTagInput(namespace: 'artist', key: 'artistlocal'),
+            AnnualReportTagInput(namespace: 'female', key: 'glasses'),
+          ],
+        ),
+      ];
+
+      final cloudFavorites = <AnnualReportCloudFavItem>[
+        // 1 月老手机云端收藏（仅云端，最厚 + 最高分 + 年初首本 + 日语 Manga）
+        AnnualReportCloudFavItem(
+          gid: 'm1_cloud1',
+          token: 't1',
+          title: '[ArtistCloud] Jan Thickest',
+          imgUrl: 'https://ehgt.org/m1.jpg',
+          category: 'Manga',
+          filecount: 240,
+          rating: 4.98,
+          favcat: '0',
+          favTitle: '精选',
+          favTime: jan15,
+          tags: const [
+            AnnualReportTagInput(namespace: 'artist', key: 'artistcloud'),
+            AnnualReportTagInput(namespace: 'language', key: 'japanese'),
+            AnnualReportTagInput(namespace: 'female', key: 'stockings'),
+            AnnualReportTagInput(namespace: 'female', key: 'cloudonlytag'),
+          ],
+        ),
+        // 1 月同一天第二本，测试最狠单日合并与 1 月火力
+        AnnualReportCloudFavItem(
+          gid: 'm1_cloud2',
+          token: 't2',
+          title: '[ArtistCloud] Jan Second',
+          imgUrl: 'https://ehgt.org/m1b.jpg',
+          category: 'Manga',
+          filecount: 60,
+          rating: 4.6,
+          favcat: '0',
+          favTitle: '精选',
+          favTime: jan15 + 60000,
+          tags: const [
+            AnnualReportTagInput(namespace: 'artist', key: 'artistcloud'),
+            AnnualReportTagInput(namespace: 'language', key: 'japanese'),
+            AnnualReportTagInput(namespace: 'female', key: 'stockings'),
+            AnnualReportTagInput(namespace: 'female', key: 'cloudonlytag'),
+          ],
+        ),
+        // 3 月收藏、11 月重温的同一部作品 -> 3 月 cloudOnlyCount 必须保留为 1！
+        AnnualReportCloudFavItem(
+          gid: 'm3_revisit',
+          token: 't3',
+          title: '[ArtistCloud] Mar Fav Revisited In Nov',
+          imgUrl: 'https://ehgt.org/m3.jpg',
+          category: 'Doujinshi',
+          filecount: 40,
+          rating: 4.7,
+          favcat: '0',
+          favTitle: '精选',
+          favTime: mar20,
+          tags: const [
+            AnnualReportTagInput(namespace: 'artist', key: 'artistcloud'),
+            AnnualReportTagInput(namespace: 'female', key: 'stockings'),
+          ],
+        ),
+        // 6 月老手机云端收藏（仅云端）
+        AnnualReportCloudFavItem(
+          gid: 'm6_cloud1',
+          token: 't6',
+          title: '[ArtistCloud] Jun Cloud',
+          imgUrl: 'https://ehgt.org/m6.jpg',
+          category: 'Artist CG',
+          filecount: 80,
+          rating: 4.4,
+          favcat: '1',
+          favTitle: '画集',
+          favTime: jun10,
+          tags: const [
+            AnnualReportTagInput(namespace: 'artist', key: 'artistcloud'),
+            AnnualReportTagInput(namespace: 'language', key: 'japanese'),
+            AnnualReportTagInput(namespace: 'female', key: 'stockings'),
+            AnnualReportTagInput(namespace: 'female', key: 'cloudonlytag'),
+          ],
+        ),
+        // 10 月与本机同月浏览重叠 -> 10 月不重复叠加
+        AnnualReportCloudFavItem(
+          gid: 'm10_both',
+          token: 't10',
+          title: '[ArtistCloud] Oct Both',
+          imgUrl: 'https://ehgt.org/m10.jpg',
+          category: 'Doujinshi',
+          filecount: 30,
+          rating: 4.5,
+          favcat: '0',
+          favTitle: '精选',
+          favTime: oct28 + 120000,
+          tags: const [
+            AnnualReportTagInput(namespace: 'artist', key: 'artistcloud'),
+            AnnualReportTagInput(namespace: 'female', key: 'stockings'),
+          ],
+        ),
+      ];
+
+      final report = AnnualReportAggregator.aggregate(
+        AnnualReportAggregateInput(
+          config: const AnnualReportConfig(
+            year: 2026,
+            mode: AnnualReportDataMode.cloudFused,
+            memberId: 'u_migrated',
+          ),
+          rangeStartMs: DateTime(2026, 1, 1).millisecondsSinceEpoch,
+          rangeEndMs: DateTime(2027, 1, 1).millisecondsSinceEpoch,
+          historyItems: historyItems,
+          galleryCaches: const <String, AnnualReportCacheItem>{
+            'm10_both': AnnualReportCacheItem(gid: 'm10_both', lastIndex: 29),
+            'm3_revisit': AnnualReportCacheItem(gid: 'm3_revisit', lastIndex: 19),
+          },
+          cloudFavorites: cloudFavorites,
+          syncMeta: AnnualReportSyncMetaSnapshot(
+            year: 2026,
+            headFavTime: oct28 + 120000,
+          ),
+          generatedAtMs: DateTime(2026, 12, 27).millisecondsSinceEpoch,
+        ),
+      );
+
+      // 1) 总览去重并集 & 诚实不注水
+      // 本机 5 本 + 仅云端 3 本 (m1_cloud1, m1_cloud2, m6_cloud1) = 8 本
+      expect(report.overview.localBrowsedCount, 5);
+      expect(report.overview.cloudOnlyFootprintCount, 3);
+      expect(report.overview.totalBrowsed, 8);
+      // 翻开/完读/翻页/体积严格仅来自本机
+      expect(report.overview.actuallyOpened, 2);
+      expect(report.overview.completedCount, 1);
+      expect(report.overview.estimatedPagesRead, 30 + 20);
+      expect(report.overview.totalFileSizeBytes, 58000000);
+      // 最厚、最高分、年初首本正确纳入 1 月云端收藏
+      expect(report.overview.thickestGallery?.gid, 'm1_cloud1');
+      expect(report.overview.highestRatedGallery?.gid, 'm1_cloud1');
+      expect(report.overview.firstGalleryOfYear?.gid, 'm1_cloud1');
+      expect(report.overview.firstGalleryOfYear?.timestampMs, jan15);
+      expect(report.overview.lastGalleryOfYear?.gid, 'm12_unfav3');
+
+      // 2) 月度火力双层融合：
+      // 1 月: browsed=0, cloudFav=2, cloudOnly=2, unified=2
+      final jan = report.monthlyStats.months[0];
+      expect(jan.browsedCount, 0);
+      expect(jan.cloudFavCount, 2);
+      expect(jan.cloudOnlyCount, 2);
+      expect(jan.unifiedCount, 2);
+      // 3 月: 虽然 m3_revisit 在 11 月重温过，但 3 月无本机历史，3 月 cloudOnly 仍保留为 1！
+      final mar = report.monthlyStats.months[2];
+      expect(mar.browsedCount, 0);
+      expect(mar.cloudFavCount, 1);
+      expect(mar.cloudOnlyCount, 1);
+      expect(mar.unifiedCount, 1);
+      // 6 月: cloudOnly=1
+      expect(report.monthlyStats.months[5].cloudOnlyCount, 1);
+      // 10 月: m10_both 同月既浏览又收藏，不重复叠加 -> browsed=1, cloudFav=1, cloudOnly=0, unified=1
+      final oct = report.monthlyStats.months[9];
+      expect(oct.browsedCount, 1);
+      expect(oct.cloudFavCount, 1);
+      expect(oct.cloudOnlyCount, 0);
+      expect(oct.unifiedCount, 1);
+      // 11 月: browsed=3, cloudOnly=0, unified=3 -> 最活跃月为 11 月
+      expect(report.monthlyStats.mostActiveMonth, 11);
+      expect(report.monthlyStats.mostActiveMonthCount, 3);
+
+      // 3) 24 小时午夜雷达 & 单日峰值纳入 1~9 月仅云端 favTime，且总量自洽
+      expect(report.hourlyStats.hourCounts[2], 2); // jan15 两本凌晨 2 点
+      expect(report.hourlyStats.hourCounts[3], 1); // jun10 凌晨 3 点
+      expect(
+        report.hourlyStats.hourCounts.fold<int>(0, (s, c) => s + c),
+        lessThanOrEqualTo(report.overview.totalBrowsed),
+      );
+      expect(report.monthlyStats.busiestDay?.dateKey, '2026-01-15');
+      expect(report.monthlyStats.busiestDay?.count, 2);
+
+      // 4) 分类 & 语言主分布纳入 1~9 月云端足迹
+      expect(report.categories.any((c) => c.category == 'Manga' && c.readCount == 2), isTrue);
+      expect(report.categories.any((c) => c.category == 'Artist CG' && c.readCount == 1), isTrue);
+      expect(report.languages.any((l) => l.language == 'japanese' && l.readCount == 3), isTrue);
+
+      // 5) 画师不倒挂：artistcloud 关联 5 本（本机 2 + 仅云端 3），readCount == 5 >= favCount == 5
+      final artistCloud = report.topCreators.firstWhere((c) => c.canonicalKey == 'artistcloud');
+      expect(artistCloud.readCount, 5);
+      expect(artistCloud.favCount, 5);
+      expect(artistCloud.readCount, greaterThanOrEqualTo(artistCloud.favCount));
+
+      // 6) 防幸存者偏差：
+      // stockings 在本机看过 4 本（2 本已收藏：m10_both、m3_revisit；2 本未收藏：m11_unfav1/2），
+      // 加上 3 本仅云端收藏 -> readCount=7, favCount=5，但转化率严格按本机分母 2/4 = 0.5（绝不虚高到 5/7）！
+      final stockings = report.topXpTags.firstWhere((t) => t.key == 'stockings');
+      expect(stockings.readCount, 7);
+      expect(stockings.favCount, 5);
+      expect(stockings.favConversionRate, closeTo(0.5, 1e-6));
+
+      // cloudonlytag 虽在 3 本仅云端收藏里 100% 收藏，但无本机分母，不能抢走具备本机分母的 fatalSwitchTag！
+      expect(report.xpContrastInsights.fatalSwitchTag?.key, 'stockings');
+      expect(report.xpContrastInsights.secretCravingTag?.key, 'glasses');
+
+      // 7) 透明覆盖说明包含跨设备云端足迹数
+      expect(
+        report.coverage.notes.any((n) => n.contains('3 本跨设备云端收藏足迹')),
+        isTrue,
+      );
     });
   });
 }

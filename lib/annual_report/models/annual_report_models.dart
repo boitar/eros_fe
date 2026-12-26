@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 /// 年度报告的数据源模式。
 enum AnnualReportDataMode {
@@ -205,14 +206,22 @@ class AnnualReportOverview {
     required this.completionRate,
     required this.averagePages,
     required this.totalFileSizeBytes,
+    this.cloudOnlyFootprintCount = 0,
     this.thickestGallery,
     this.highestRatedGallery,
     this.firstGalleryOfYear,
     this.lastGalleryOfYear,
   });
 
-  /// 浏览画廊本数（进入详情页/写入历史）。
+  /// 浏览画廊本数（本机进入详情页/写入历史 + 跨设备云端收藏补齐足迹）。
   final int totalBrowsed;
+
+  /// 仅通过云端收藏补齐的跨设备足迹本数（本机无历史记录但当年已收藏）。
+  final int cloudOnlyFootprintCount;
+
+  /// 本机浏览历史本数（不含云端补齐足迹）。
+  int get localBrowsedCount =>
+      math.max(0, totalBrowsed - cloudOnlyFootprintCount);
 
   /// 实际翻开阅读本数（命中阅读缓存或存在阅读会话事件）。
   final int actuallyOpened;
@@ -245,6 +254,7 @@ class MonthlyBucket {
     required this.browsedCount,
     required this.cloudFavCount,
     required this.estimatedPages,
+    this.cloudOnlyCount = 0,
   });
 
   /// 月份 1..12。
@@ -252,6 +262,12 @@ class MonthlyBucket {
   final int browsedCount;
   final int cloudFavCount;
   final int estimatedPages;
+
+  /// 该月仅通过云端收藏补齐的跨设备足迹数（与同月本机浏览按 gid 去重）。
+  final int cloudOnlyCount;
+
+  /// 该月融合后的年度足迹总数（本机浏览 + 云端补齐）。
+  int get unifiedCount => browsedCount + cloudOnlyCount;
 }
 
 /// 单日阅读峰值。

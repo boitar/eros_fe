@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:eros_fe/adaptive/adaptive_environment.dart';
 import 'package:eros_fe/annual_report/annual_report.dart';
 import 'package:eros_fe/annual_report/ui/widgets/pinball_sync_arena.dart';
+import 'package:eros_fe/annual_report/ui/widgets/report_charts.dart';
 import 'package:eros_fe/annual_report/ui/widgets/report_slides.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/models/index.dart';
@@ -547,6 +548,142 @@ void main() {
           expect(find.textContaining('病娇'), findsNothing);
           expect(find.textContaining('极品收藏私密备注内容'), findsNothing);
           expect(find.text('深夜静谧阅览者'), findsOneWidget);
+        }
+      },
+    );
+
+    testWidgets(
+      'MonthlyFirepowerChart and PosterExporter render stacked local+cloud bars with legend and zero overflow',
+      (tester) async {
+        final migratedMonths = List<MonthlyBucket>.generate(12, (i) {
+          final m = i + 1;
+          if (m <= 9) {
+            return MonthlyBucket(
+              month: m,
+              browsedCount: 0,
+              cloudFavCount: m * 3,
+              cloudOnlyCount: m * 3,
+              estimatedPages: 0,
+            );
+          }
+          if (m == 10) {
+            return const MonthlyBucket(
+              month: 10,
+              browsedCount: 40,
+              cloudFavCount: 25,
+              cloudOnlyCount: 15,
+              estimatedPages: 1200,
+            );
+          }
+          return MonthlyBucket(
+            month: m,
+            browsedCount: 20,
+            cloudFavCount: 5,
+            cloudOnlyCount: 0,
+            estimatedPages: 600,
+          );
+        });
+        final migratedMonthlyStats = MonthlyStats(
+          months: migratedMonths,
+          mostActiveMonth: 10,
+          mostActiveMonthCount: 55,
+          busiestDay: const DailyPeak(
+            dateKey: '2026-10-28',
+            year: 2026,
+            month: 10,
+            day: 28,
+            count: 14,
+          ),
+        );
+
+        // 1) Narrow 320px compact widget test for MonthlyFirepowerChart (zero RenderFlex overflow)
+        await tester.pumpWidget(
+          CupertinoApp(
+            home: Center(
+              child: SizedBox(
+                width: 300,
+                child: MonthlyFirepowerChart(
+                  monthlyStats: migratedMonthlyStats,
+                  palette: AnnualReportPalette.crimson,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(find.text('本机浏览'), findsOneWidget);
+        expect(find.text('云端补齐'), findsOneWidget);
+        expect(find.text('巅峰 · 10月 · 55本 (40+15云)'), findsOneWidget);
+
+        // 点击 3 月（纯云端补齐月）
+        await tester.tap(find.text('3'));
+        await tester.pump();
+        expect(find.text('3月 · 9 本（云端补齐）'), findsOneWidget);
+
+        // 点击 11 月（纯本机浏览月）
+        await tester.tap(find.text('11'));
+        await tester.pump();
+        expect(find.text('11月 · 20 本'), findsOneWidget);
+
+        // 2) Export widePanorama & verticalLongSheet with stacked _StaticMonthlyBars
+        final base = _buildRichReport();
+        final migratedReport = AnnualReportData(
+          config: base.config,
+          generatedAtMs: base.generatedAtMs,
+          overview: AnnualReportOverview(
+            totalBrowsed: base.overview.totalBrowsed + 150,
+            cloudOnlyFootprintCount: 150,
+            actuallyOpened: base.overview.actuallyOpened,
+            estimatedPagesRead: base.overview.estimatedPagesRead,
+            completedCount: base.overview.completedCount,
+            completionRate: base.overview.completionRate,
+            averagePages: base.overview.averagePages,
+            totalFileSizeBytes: base.overview.totalFileSizeBytes,
+            thickestGallery: base.overview.thickestGallery,
+            highestRatedGallery: base.overview.highestRatedGallery,
+            firstGalleryOfYear: base.overview.firstGalleryOfYear,
+            lastGalleryOfYear: base.overview.lastGalleryOfYear,
+          ),
+          monthlyStats: migratedMonthlyStats,
+          hourlyStats: base.hourlyStats,
+          categories: base.categories,
+          languages: base.languages,
+          topCreators: base.topCreators,
+          topParodies: base.topParodies,
+          topCharacters: base.topCharacters,
+          topXpTags: base.topXpTags,
+          xpContrastInsights: base.xpContrastInsights,
+          titles: base.titles,
+          collectionRecap: base.collectionRecap,
+          sessionTelemetry: base.sessionTelemetry,
+          coverage: base.coverage,
+        );
+
+        for (final kind in const [
+          AnnualReportExportKind.widePanorama,
+          AnnualReportExportKind.verticalLongSheet,
+        ]) {
+          await tester.pumpWidget(
+            CupertinoApp(
+              home: SingleChildScrollView(
+                child: SizedBox(
+                  width: kind == AnnualReportExportKind.widePanorama ? 1040 : 430,
+                  child: AnnualReportPosterExporter.buildExportWidget(
+                    report: migratedReport,
+                    year: 2026,
+                    userName: 'miyuu',
+                    palette: AnnualReportPalette.crimson,
+                    privacyLevel: AnnualReportPrivacyLevel.normal,
+                    kind: kind,
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          expect(find.text('本机浏览'), findsOneWidget);
+          expect(find.text('云端补齐'), findsOneWidget);
+          expect(find.text('巅峰 · 10 月 (55本)'), findsOneWidget);
         }
       },
     );

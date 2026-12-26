@@ -51,6 +51,12 @@ abstract final class AnnualReportAggregator {
             .toList(growable: false)
         : const <_FusedCloudFav>[];
     final cloudFavGidSet = fusedCloudFavs.map((e) => e.gid).toSet();
+    final cloudOnlyFavs = useCloud
+        ? fusedCloudFavs
+            .where((fav) =>
+                fav.gid.isNotEmpty && !historyByGid.containsKey(fav.gid))
+            .toList(growable: false)
+        : const <_FusedCloudFav>[];
     final downloadedGidSet = input.config.includeDownloads
         ? input.downloadTasks
             .map((t) => t.gid.trim())
@@ -68,10 +74,20 @@ abstract final class AnnualReportAggregator {
       downloadedGidSet: downloadedGidSet,
     );
 
-    // 4) 年度阅读总览 & 12 个月 / 24 小时分布。
+    // 4) 年度阅读总览 & 12 个月 / 24 小时分布（跨设备云端足迹双层融合）。
     final monthlyBrowsed = List<int>.filled(12, 0);
     final monthlyCloudFav = List<int>.filled(12, 0);
     final monthlyEstimatedPages = List<int>.filled(12, 0);
+    final browsedGidsByMonth = List<Set<String>>.generate(
+      12,
+      (_) => <String>{},
+      growable: false,
+    );
+    final cloudFavGidsByMonth = List<Set<String>>.generate(
+      12,
+      (_) => <String>{},
+      growable: false,
+    );
     final hourCounts = List<int>.filled(24, 0);
     final dailyReadCounts = <String, _DailyCounter>{};
 
@@ -172,8 +188,12 @@ abstract final class AnnualReportAggregator {
       final ts = item.lastViewTime;
       if (ts != null && ts > 0) {
         final dt = DateTime.fromMillisecondsSinceEpoch(ts);
-        monthlyBrowsed[dt.month - 1] += 1;
-        monthlyEstimatedPages[dt.month - 1] += itemEstimatedPages;
+        final monthIdx = dt.month - 1;
+        monthlyBrowsed[monthIdx] += 1;
+        if (item.gid.isNotEmpty) {
+          browsedGidsByMonth[monthIdx].add(item.gid);
+        }
+        monthlyEstimatedPages[monthIdx] += itemEstimatedPages;
         hourCounts[dt.hour] += 1;
         final dateKey = _formatDateKey(dt);
         dailyReadCounts
@@ -194,15 +214,67 @@ abstract final class AnnualReportAggregator {
       }
     }
 
-    // 云端收藏 12 个月分布
-    for (final fav in fusedCloudFavs) {
+    // 跨设备云端收藏足迹融入总览（仅补齐页数/最厚/最高分/午夜雷达/最狠单日，不虚标翻开/完读/体积）。
+    for (final fav in cloudOnlyFavs) {
+      if (fav.filecount > 0) {
+        knownPageGalleryCount += 1;
+        sumKnownPages += fav.filecount;
+        if (thickestGallery == null ||
+            fav.filecount > thickestGallery.filecount ||
+            (fav.filecount == thickestGallery.filecount &&
+                fav.favTime > (thickestGallery.timestampMs ?? 0))) {
+          thickestGallery = fav.highlight;
+        }
+      }
+      final rating = fav.rating;
+      if (rating != null && rating > 0) {
+        if (highestRatedGallery == null ||
+            rating > (highestRatedGallery.rating ?? 0) ||
+            (rating == highestRatedGallery.rating &&
+                fav.filecount > highestRatedGallery.filecount)) {
+          highestRatedGallery = fav.highlight;
+        }
+      }
       if (fav.favTime > 0) {
         final dt = DateTime.fromMillisecondsSinceEpoch(fav.favTime);
-        monthlyCloudFav[dt.month - 1] += 1;
+        hourCounts[dt.hour] += 1;
+        final dateKey = _formatDateKey(dt);
+        dailyReadCounts
+            .putIfAbsent(
+              dateKey,
+              () => _DailyCounter(dt.year, dt.month, dt.day),
+            )
+            .count += 1;
       }
     }
 
-    // 如果离线历史没有小时记录但有阅读会话，补充作息统计
+    // 云端收藏 12 个月分布 & 年初首本 / 年末收官本（全量 fusedCloudFavs 参与边界校准）。
+    for (final fav in fusedCloudFavs) {
+      if (fav.favTime > 0) {
+        final dt = DateTime.fromMillisecondsSinceEpoch(fav.favTime);
+        final monthIdx = dt.month - 1;
+        monthlyCloudFav[monthIdx] += 1;
+        if (fav.gid.isNotEmpty) {
+          cloudFavGidsByMonth[monthIdx].add(fav.gid);
+        }
+        if (firstGalleryOfYear == null ||
+            fav.favTime < (firstGalleryOfYear.timestampMs ?? 1 << 62)) {
+          firstGalleryOfYear = fav.highlight;
+        }
+        if (lastGalleryOfYear == null ||
+            fav.favTime > (lastGalleryOfYear.timestampMs ?? 0)) {
+          lastGalleryOfYear = fav.highlight;
+        }
+      }
+    }
+
+    final monthlyCloudOnly = List<int>.generate(
+      12,
+      (m) => cloudFavGidsByMonth[m].difference(browsedGidsByMonth[m]).length,
+      growable: false,
+    );
+
+    // 如果离线历史和云端收藏都没有小时记录但有阅读会话，补充作息统计
     if (hourCounts.every((c) => c == 0) && sessions.isNotEmpty) {
       for (final s in sessions) {
         if (s.startTime > 0) {
@@ -213,7 +285,8 @@ abstract final class AnnualReportAggregator {
     }
 
     final overview = AnnualReportOverview(
-      totalBrowsed: input.historyItems.length,
+      totalBrowsed: input.historyItems.length + cloudOnlyFavs.length,
+      cloudOnlyFootprintCount: cloudOnlyFavs.length,
       actuallyOpened: actuallyOpened,
       estimatedPagesRead: estimatedPagesRead,
       completedCount: completedCount,
@@ -233,13 +306,14 @@ abstract final class AnnualReportAggregator {
     final monthlyStats = _buildMonthlyStats(
       monthlyBrowsed: monthlyBrowsed,
       monthlyCloudFav: monthlyCloudFav,
+      monthlyCloudOnly: monthlyCloudOnly,
       monthlyEstimatedPages: monthlyEstimatedPages,
       dailyReadCounts: dailyReadCounts,
     );
 
     final hourlyStats = _buildHourlyStats(hourCounts);
 
-    // 5) 分类占比 & 语言占比（离线阅读 vs 收藏对比：按 gid 合并云端收藏与本机已标星历史，防止空云端覆盖导致 XP 收藏率归零）。
+    // 5) 分类占比 & 语言占比（融合跨设备云端足迹与本机浏览，消除“看过 < 收藏”倒挂）。
     final favRecordsByGid = <String, _ComparableGalleryMeta>{};
     if (useCloud) {
       for (final e in fusedCloudFavs) {
@@ -254,6 +328,7 @@ abstract final class AnnualReportAggregator {
           englishTitle: e.englishTitle,
           japaneseTitle: e.japaneseTitle,
           highlight: e.highlight,
+          isLocalHistory: false,
         );
       }
     }
@@ -271,23 +346,52 @@ abstract final class AnnualReportAggregator {
           englishTitle: e.englishTitle,
           japaneseTitle: e.japaneseTitle,
           highlight: _highlightFromGallery(e),
+          isLocalHistory: true,
         ),
       );
     }
     final favRecordsForComparison =
         favRecordsByGid.values.toList(growable: false);
 
-    final readRecordsForComparison = input.historyItems
-        .map((e) => _ComparableGalleryMeta(
-              gid: e.gid,
-              category: e.category,
-              language: _resolveLanguageForGallery(e),
-              tags: e.tags,
-              englishTitle: e.englishTitle,
-              japaneseTitle: e.japaneseTitle,
-              highlight: _highlightFromGallery(e),
-            ))
-        .toList(growable: false);
+    final unifiedReadRecordsByGid = <String, _ComparableGalleryMeta>{};
+    final unifiedReadRecordsList = <_ComparableGalleryMeta>[];
+    for (final e in input.historyItems) {
+      final meta = _ComparableGalleryMeta(
+        gid: e.gid,
+        category: e.category,
+        language: _resolveLanguageForGallery(e),
+        tags: e.tags,
+        englishTitle: e.englishTitle,
+        japaneseTitle: e.japaneseTitle,
+        highlight: _highlightFromGallery(e),
+        isLocalHistory: true,
+      );
+      if (e.gid.isEmpty) {
+        unifiedReadRecordsList.add(meta);
+      } else if (!unifiedReadRecordsByGid.containsKey(e.gid)) {
+        unifiedReadRecordsByGid[e.gid] = meta;
+        unifiedReadRecordsList.add(meta);
+      }
+    }
+    for (final e in cloudOnlyFavs) {
+      if (e.gid.isEmpty || unifiedReadRecordsByGid.containsKey(e.gid)) {
+        continue;
+      }
+      final meta = _ComparableGalleryMeta(
+        gid: e.gid,
+        category: e.category,
+        language: e.language,
+        tags: e.tags,
+        englishTitle: e.englishTitle,
+        japaneseTitle: e.japaneseTitle,
+        highlight: e.highlight,
+        isLocalHistory: false,
+      );
+      unifiedReadRecordsByGid[e.gid] = meta;
+      unifiedReadRecordsList.add(meta);
+    }
+    final readRecordsForComparison =
+        List<_ComparableGalleryMeta>.unmodifiable(unifiedReadRecordsList);
 
     final categories = _buildCategoryStats(
       readItems: readRecordsForComparison,
@@ -327,9 +431,10 @@ abstract final class AnnualReportAggregator {
       useCloud: useCloud,
     );
 
-    // 7.5) 「身体很诚实」XP 对比洞察（致命开关 vs 嘴上不收偷偷在刷）。
+    // 7.5) 「身体很诚实」XP 对比洞察（致命开关 vs 嘴上不收偷偷在刷，防云端补齐幸存者偏差）。
     final xpContrastInsights = _buildXpContrastInsights(
       xpPool: tagRanks.xpContrastPool,
+      localReadCountByTagKey: tagRanks.localReadCountByTagKey,
       baselineFavRate: collectionRecap.historyFavConversionRate,
     );
 
@@ -357,6 +462,7 @@ abstract final class AnnualReportAggregator {
       input: input,
       useCloud: useCloud,
       fusedCloudFavCount: fusedCloudFavs.length,
+      cloudOnlyFootprintCount: cloudOnlyFavs.length,
       localFavTotalCount: collectionRecap.localFavTotalCount,
       localFavTimestampedCount: collectionRecap.localFavTimestampedCount,
       hasSessionTelemetry: sessionTelemetry.hasSessionTelemetry,
@@ -518,6 +624,7 @@ abstract final class AnnualReportAggregator {
   static MonthlyStats _buildMonthlyStats({
     required List<int> monthlyBrowsed,
     required List<int> monthlyCloudFav,
+    required List<int> monthlyCloudOnly,
     required List<int> monthlyEstimatedPages,
     required Map<String, _DailyCounter> dailyReadCounts,
   }) {
@@ -527,6 +634,7 @@ abstract final class AnnualReportAggregator {
         month: i + 1,
         browsedCount: monthlyBrowsed[i],
         cloudFavCount: monthlyCloudFav[i],
+        cloudOnlyCount: monthlyCloudOnly[i],
         estimatedPages: monthlyEstimatedPages[i],
       ),
       growable: false,
@@ -534,9 +642,10 @@ abstract final class AnnualReportAggregator {
 
     int? mostActiveMonth;
     int mostActiveCount = 0;
-    final hasRead = monthlyBrowsed.any((c) => c > 0);
+    final hasUnified = buckets.any((b) => b.unifiedCount > 0);
     for (var i = 0; i < 12; i++) {
-      final value = hasRead ? monthlyBrowsed[i] : monthlyCloudFav[i];
+      final value =
+          hasUnified ? buckets[i].unifiedCount : buckets[i].cloudFavCount;
       if (value > mostActiveCount) {
         mostActiveCount = value;
         mostActiveMonth = i + 1;
@@ -1176,6 +1285,7 @@ abstract final class AnnualReportAggregator {
     List<TagRankItem> characters,
     List<TagRankItem> xpTags,
     List<TagRankItem> xpContrastPool,
+    Map<String, int> localReadCountByTagKey,
   }) _buildTagRankings({
     required List<_ComparableGalleryMeta> readItems,
     required List<_ComparableGalleryMeta> favItems,
@@ -1240,6 +1350,9 @@ abstract final class AnnualReportAggregator {
           bucket.favGids.add(item.gid);
         } else {
           bucket.readGids.add(item.gid);
+          if (item.isLocalHistory) {
+            bucket.localReadGids.add(item.gid);
+          }
         }
         bucket.allGids.add(item.gid);
       }
@@ -1261,14 +1374,12 @@ abstract final class AnnualReportAggregator {
             final readCount = b.readGids.length;
             final favCount = b.favGids.length;
             final totalCount = b.allGids.length;
-            final intersectionFav = b.readGids.intersection(b.favGids).length;
+            final localReadCount = b.localReadGids.length;
             final double favRate;
-            if (readCount > 0) {
-              // 优先反映「看过之后收藏」的转化率；若收藏记录远超离线阅读（例如纯云端补充），
-              // 取 intersection 与 fav/total 之间更贴合实际的 [0, 1] 比例。
-              favRate = intersectionFav > 0
-                  ? intersectionFav / readCount
-                  : (totalCount > 0 ? favCount / totalCount : 0.0);
+            if (localReadCount > 0) {
+              // 优先按本机浏览分母计算转化率，避免 100% 已收藏的跨设备云端补齐项产生幸存者偏差。
+              favRate =
+                  b.localReadGids.intersection(b.favGids).length / localReadCount;
             } else {
               favRate = totalCount > 0 ? favCount / totalCount : 0.0;
             }
@@ -1303,33 +1414,59 @@ abstract final class AnnualReportAggregator {
       xpBuckets,
       takeLimit: math.max(limit, xpPoolLimit),
     );
+    final localReadCountByTagKey = <String, int>{
+      for (final entry in xpBuckets.entries)
+        entry.key: entry.value.localReadGids.length,
+    };
     return (
       parodies: finalize(parodyBuckets, takeLimit: limit),
       characters: finalize(characterBuckets, takeLimit: limit),
       xpTags: List<TagRankItem>.unmodifiable(xpPool.take(limit)),
       xpContrastPool: xpPool,
+      localReadCountByTagKey: Map<String, int>.unmodifiable(
+        localReadCountByTagKey,
+      ),
     );
   }
 
   /// 构建「身体很诚实」XP 对比洞察：
-  /// - `fatalSwitchTag`：`readCount >= 3`（不足时兜底 `>= 2`）且 `favConversionRate > 0` 的最高转化率标签；
-  /// - `secretCravingTag`：`readCount >= 4`（不足时兜底 `>= 3`）、不与 `fatalSwitchTag` 重复、
+  /// - 具备本机浏览数据时，优先从有本机分母的标签池中评选（防云端补齐幸存者偏差）；
+  /// - `fatalSwitchTag`：`localReadCount >= 3`（不足兜底 `>= 2`；纯云端退化到 `totalCount`）且 `favConversionRate > 0` 的最高转化率标签；
+  /// - `secretCravingTag`：`localReadCount >= 4`（不足兜底 `>= 3` / `>= 2`；纯云端退化到 `totalCount`）、不与 `fatalSwitchTag` 重复、
   ///   且 `favConversionRate` 明显偏低（`<= 0.15` 或远低于整体收藏率）的最低转化率高频标签。
   static XpContrastInsights _buildXpContrastInsights({
     required List<TagRankItem> xpPool,
+    required Map<String, int> localReadCountByTagKey,
     required double baselineFavRate,
   }) {
     if (xpPool.isEmpty) {
       return XpContrastInsights.empty;
     }
 
+    int denomOf(TagRankItem t, {required bool useLocal}) {
+      if (!useLocal) {
+        return t.totalCount;
+      }
+      return localReadCountByTagKey['${t.namespace}:${t.key}'] ?? 0;
+    }
+
+    final hasAnyLocalReads = localReadCountByTagKey.values.any((c) => c > 0);
+
     // 1) 致命开关（见一本收一本）
     List<TagRankItem> fatalCandidates = xpPool
-        .where((t) => t.readCount >= 3 && t.favConversionRate > 0)
+        .where(
+          (t) =>
+              denomOf(t, useLocal: hasAnyLocalReads) >= 3 &&
+              t.favConversionRate > 0,
+        )
         .toList(growable: false);
     if (fatalCandidates.isEmpty) {
       fatalCandidates = xpPool
-          .where((t) => t.readCount >= 2 && t.favConversionRate > 0)
+          .where(
+            (t) =>
+                denomOf(t, useLocal: hasAnyLocalReads) >= 2 &&
+                t.favConversionRate > 0,
+          )
           .toList(growable: false);
     }
 
@@ -1373,12 +1510,31 @@ abstract final class AnnualReportAggregator {
     }
 
     List<TagRankItem> secretCandidates = xpPool
-        .where((t) => t.readCount >= 4 && notSameAsFatal(t) && isLowFavRate(t))
+        .where(
+          (t) =>
+              denomOf(t, useLocal: hasAnyLocalReads) >= 4 &&
+              notSameAsFatal(t) &&
+              isLowFavRate(t),
+        )
         .toList(growable: false);
     if (secretCandidates.isEmpty) {
       secretCandidates = xpPool
           .where(
-              (t) => t.readCount >= 3 && notSameAsFatal(t) && isLowFavRate(t))
+            (t) =>
+                denomOf(t, useLocal: hasAnyLocalReads) >= 3 &&
+                notSameAsFatal(t) &&
+                isLowFavRate(t),
+          )
+          .toList(growable: false);
+    }
+    if (secretCandidates.isEmpty && hasAnyLocalReads) {
+      secretCandidates = xpPool
+          .where(
+            (t) =>
+                denomOf(t, useLocal: true) >= 2 &&
+                notSameAsFatal(t) &&
+                isLowFavRate(t),
+          )
           .toList(growable: false);
     }
 
@@ -1666,6 +1822,7 @@ abstract final class AnnualReportAggregator {
     required AnnualReportAggregateInput input,
     required bool useCloud,
     required int fusedCloudFavCount,
+    required int cloudOnlyFootprintCount,
     required int localFavTotalCount,
     required int localFavTimestampedCount,
     required bool hasSessionTelemetry,
@@ -1680,6 +1837,11 @@ abstract final class AnnualReportAggregator {
       notes.add('当前基于本机离线浏览历史、阅读进度缓存与下载记录统计。');
     } else if (fusedCloudFavCount > 0) {
       notes.add('已融合云端收藏快照（当前范围共 $fusedCloudFavCount 本），并优先使用本地历史详情补齐标签与作者信息。');
+      if (cloudOnlyFootprintCount > 0) {
+        notes.add(
+          '已将 $cloudOnlyFootprintCount 本跨设备云端收藏足迹融入年度时间线、月度火力、午夜雷达与偏好分布（完读率与估算翻页仍严格按本机阅读进度统计）。',
+        );
+      }
     } else {
       notes.add('当前范围暂无云端收藏快照，仅展示本机离线数据。');
     }
@@ -1795,6 +1957,7 @@ class _ComparableGalleryMeta {
     required this.englishTitle,
     required this.japaneseTitle,
     required this.highlight,
+    required this.isLocalHistory,
   });
 
   final String gid;
@@ -1804,6 +1967,7 @@ class _ComparableGalleryMeta {
   final String englishTitle;
   final String japaneseTitle;
   final GalleryHighlight highlight;
+  final bool isLocalHistory;
 }
 
 class _ExtractedCreator {
@@ -1882,6 +2046,7 @@ class _TagBucket {
   final String key;
   String translatedName;
   final Set<String> readGids = <String>{};
+  final Set<String> localReadGids = <String>{};
   final Set<String> favGids = <String>{};
   final Set<String> allGids = <String>{};
 }
