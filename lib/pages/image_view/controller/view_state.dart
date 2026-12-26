@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:eros_fe/annual_report/data/reading_session_tracker.dart';
 import 'package:eros_fe/common/controller/recent_reading_store.dart';
 import 'package:path/path.dart' as path;
 
@@ -25,8 +26,12 @@ import 'view_controller.dart';
 
 class ViewExtState {
   /// 初始化操作
-  ViewExtState({ViewRepository? repository, RecentReadingStore? readingStore})
-    : _recentReadingStore = readingStore ?? RecentReadingStore.instance {
+  ViewExtState({
+    ViewRepository? repository,
+    RecentReadingStore? readingStore,
+    ReadingSessionTracker? sessionTracker,
+  })  : _recentReadingStore = readingStore ?? RecentReadingStore.instance,
+        _injectedSessionTracker = sessionTracker {
     // 设置加载类型
     // 优先使用显式注入的仓库；退出动画期间全局 Get.arguments 会被清空，
     // 依赖它会让复活的控制器拿到空状态。
@@ -74,9 +79,36 @@ class ViewExtState {
 
   final List<Worker> _positionWorkers = [];
   final RecentReadingStore _recentReadingStore;
+  final ReadingSessionTracker? _injectedSessionTracker;
+  ReadingSessionTracker? _sessionTracker;
+
+  ReadingSessionTracker? get sessionTracker => _sessionTracker;
+
+  void _ensureSessionTracker(String currentGid) {
+    if (_sessionTracker != null) {
+      return;
+    }
+    if (_injectedSessionTracker != null) {
+      _sessionTracker = _injectedSessionTracker;
+      return;
+    }
+    if (currentGid.isEmpty) {
+      return;
+    }
+    _sessionTracker = ReadingSessionTracker(
+      gid: currentGid,
+      initialTotalPages: fileCount,
+    );
+  }
+
+  /// 结算并异步提交当前阅读会话段（切后台暂停或退出阅读器时调用）。
+  void flushReadingSession({bool finalize = false}) {
+    _sessionTracker?.flush(finalize: finalize);
+  }
 
   void dispose() {
     _readingDisposed = true;
+    flushReadingSession(finalize: true);
     for (final worker in _positionWorkers) {
       worker.dispose();
     }
@@ -96,7 +128,7 @@ class ViewExtState {
 
   LoadFrom loadFrom = LoadFrom.gallery;
 
-  late final String? gid;
+  String? gid;
 
   String? realDirPath;
 
@@ -136,6 +168,13 @@ class ViewExtState {
         _lastPresentedIndex == currentItemIndex)
       return;
     final currentGid = gid;
+    if (currentGid != null && currentGid.isNotEmpty) {
+      _ensureSessionTracker(currentGid);
+      _sessionTracker?.onPagePresented(
+        currentItemIndex,
+        totalPages: fileCount,
+      );
+    }
     final locator = readingSourcePath ?? imagePathList.firstOrNull;
     if ((currentGid == null || currentGid.isEmpty) && locator == null) return;
     final id = currentGid != null && currentGid.isNotEmpty

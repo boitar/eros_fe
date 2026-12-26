@@ -1,6 +1,7 @@
 import 'package:eros_fe/adaptive/browse_layout.dart';
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
 import 'package:eros_fe/adaptive/tab_navigation.dart';
+import 'package:eros_fe/annual_report/ui/annual_report_page.dart';
 import 'package:eros_fe/common/controller/cache_controller.dart';
 import 'package:eros_fe/common/service/controller_tag_service.dart';
 import 'package:eros_fe/common/service/ehsetting_service.dart';
@@ -531,7 +532,14 @@ class AppPages {
     GetPage(
       name: EHRoutes.searchImage,
       page: () => SearchImagePage(),
-    )
+    ),
+    GetPage(
+      name: EHRoutes.annualReport,
+      page: () => const AnnualReportPage(),
+      fullscreenDialog: true,
+      popGesture: false,
+      showCupertinoParallax: false,
+    ),
   ];
 
   static RouteFactory get onGenerateRoute => (settings) {
@@ -797,6 +805,14 @@ class AppPages {
             return GetPageRoute(
               settings: settings,
               page: () => const PHashImageListPage(),
+            );
+          case EHRoutes.annualReport:
+            return GetPageRoute(
+              settings: settings,
+              page: () => const AnnualReportPage(),
+              fullscreenDialog: true,
+              popGesture: false,
+              showCupertinoParallax: false,
             );
           case EHRoutes.loginWebDAV:
             return GetPageRoute(

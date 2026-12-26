@@ -1,5 +1,6 @@
 import 'package:isar_community/isar.dart';
 
+import '../../annual_report/data/entities/annual_report_entities.dart';
 import '../../index.dart';
 import '../../translate/store/translation_entities.dart';
 import 'entity/gallery_image_task.dart';
@@ -16,6 +17,9 @@ final List<CollectionSchema<dynamic>> schemas = [
   TagTranslateInfoSchema,
   TranslationLayerEntitySchema,
   GalleryTranslatePrefEntitySchema,
+  CloudFavoriteRecordSchema,
+  AnnualReportSyncMetaSchema,
+  ReadingSessionEventSchema,
 ];
 
 Future<Isar> openIsar() async {

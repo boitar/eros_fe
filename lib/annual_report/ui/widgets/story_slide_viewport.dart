@@ -1,0 +1,840 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import '../annual_report_adaptive.dart';
+import '../annual_report_theme.dart';
+
+/// 供外部控制器命令式跳页与焦点恢复的控制句柄。
+class StorySlideViewportController {
+  void Function(int index)? _snapHandler;
+  VoidCallback? _focusHandler;
+
+  void snapTo(int index) {
+    _snapHandler?.call(index);
+  }
+
+  /// 在弹射台等全屏浮层关闭后，把键盘焦点交还故事流以恢复方向键翻页。
+  void requestFocus() {
+    _focusHandler?.call();
+  }
+}
+
+class _ParticleRepaintNotifier extends ChangeNotifier {
+  void tick() => notifyListeners();
+}
+
+class _AmbientParticle {
+  _AmbientParticle({
+    required this.x,
+    required this.y,
+    required this.r,
+    required this.vx,
+    required this.vy,
+    required this.alpha,
+  });
+
+  double x;
+  double y;
+  final double r;
+  final double vx;
+  final double vy;
+  final double alpha;
+}
+
+/// 1:1 跟手拖拽 + 阻尼弹簧吸附 + 3 套 3D 翻页变换 + 动态光球与漂浮微粒的故事流视口。
+///
+/// - 横向（`split` / `bookFolded`）支持左右拖拽与底部居中横向章节条；
+/// - 竖向（`compact` / `duoOuter` / `tabletop`）支持上下拖拽与右侧安全区内竖向章节条；
+/// - 在末页（可滚动长卷）自动礼让内部 [summaryScrollController] 的滚动。
+class StorySlideViewport extends StatefulWidget {
+  const StorySlideViewport({
+    super.key,
+    required this.slides,
+    required this.layout,
+    required this.palette,
+    required this.motionStyle,
+    required this.controller,
+    required this.summaryScrollController,
+    required this.onSettledChanged,
+    this.interactionEnabled = true,
+  });
+
+  final List<Widget> slides;
+  final AnnualReportLayoutSpec layout;
+  final AnnualReportPalette palette;
+  final AnnualReportMotionStyle motionStyle;
+  final StorySlideViewportController controller;
+  final ScrollController summaryScrollController;
+  final ValueChanged<int> onSettledChanged;
+  final bool interactionEnabled;
+
+  @override
+  State<StorySlideViewport> createState() => _StorySlideViewportState();
+}
+
+class _StorySlideViewportState extends State<StorySlideViewport>
+    with SingleTickerProviderStateMixin {
+  static const List<List<double>> _slideOrbs = <List<double>>[
+    [0.20, 0.16, 0.84, 0.80],
+    [0.78, 0.20, 0.20, 0.82],
+    [0.28, 0.76, 0.82, 0.18],
+    [0.74, 0.26, 0.18, 0.76],
+    [0.22, 0.24, 0.80, 0.80],
+    [0.80, 0.18, 0.18, 0.78],
+    [0.20, 0.74, 0.82, 0.22],
+    [0.50, 0.14, 0.50, 0.86],
+    [0.30, 0.18, 0.76, 0.84],
+  ];
+
+  late final Ticker _ticker;
+  final FocusNode _focusNode = FocusNode();
+  final _ParticleRepaintNotifier _particleNotifier = _ParticleRepaintNotifier();
+  final math.Random _rng = math.Random(2026);
+  List<_AmbientParticle> _particles = <_AmbientParticle>[];
+  Size _lastParticleSize = Size.zero;
+
+  double _pos = 0.0;
+  double _velocity = 0.0;
+  int _target = 0;
+  int _settledIndex = 0;
+  bool _isDragging = false;
+  bool _isScrubbing = false;
+  double _dragStartPos = 0.0;
+  double _dragDeltaPx = 0.0;
+  double _topPullOverscroll = 0.0;
+  int _lastWheelMs = 0;
+  Duration? _lastElapsed;
+
+  int get _maxIndex => math.max(0, widget.slides.length - 1);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller._snapHandler = _snapTo;
+    widget.controller._focusHandler = _requestFocus;
+    _ticker = createTicker(_onTick)..start();
+  }
+
+  @override
+  void didUpdateWidget(covariant StorySlideViewport oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller._snapHandler = null;
+      oldWidget.controller._focusHandler = null;
+      widget.controller._snapHandler = _snapTo;
+      widget.controller._focusHandler = _requestFocus;
+    }
+    if (_target > _maxIndex) {
+      _target = _maxIndex;
+      _pos = _pos.clamp(0.0, _maxIndex.toDouble());
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller._snapHandler = null;
+    widget.controller._focusHandler = null;
+    _ticker.dispose();
+    _particleNotifier.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _requestFocus() {
+    if (mounted) {
+      _focusNode.requestFocus();
+    }
+  }
+
+  void _snapTo(int index) {
+    final next = index.clamp(0, _maxIndex);
+    setState(() {
+      _target = next;
+    });
+  }
+
+  double _rubberband(double val) {
+    if (val < 0) {
+      return val * 0.28;
+    }
+    if (val > _maxIndex) {
+      return _maxIndex + (val - _maxIndex) * 0.28;
+    }
+    return val;
+  }
+
+  void _ensureParticles(Size size) {
+    if (size.isEmpty) {
+      return;
+    }
+    if ((size.width - _lastParticleSize.width).abs() < 2 &&
+        (size.height - _lastParticleSize.height).abs() < 2 &&
+        _particles.isNotEmpty) {
+      return;
+    }
+    _lastParticleSize = size;
+    _particles = List<_AmbientParticle>.generate(
+      22,
+      (_) => _AmbientParticle(
+        x: _rng.nextDouble() * size.width,
+        y: _rng.nextDouble() * size.height,
+        r: 0.9 + _rng.nextDouble() * 2.0,
+        vx: (_rng.nextDouble() - 0.5) * 16,
+        vy: -10 - _rng.nextDouble() * 20,
+        alpha: 0.10 + _rng.nextDouble() * 0.26,
+      ),
+    );
+  }
+
+  void _onTick(Duration elapsed) {
+    final prev = _lastElapsed;
+    _lastElapsed = elapsed;
+    if (prev == null) {
+      return;
+    }
+    final dt = math.min(0.032, (elapsed - prev).inMicroseconds / 1e6);
+    if (dt <= 0) {
+      return;
+    }
+
+    var posChanged = false;
+    if (!_isDragging && !_isScrubbing) {
+      final diff = _target - _pos;
+      if (diff.abs() > 0.0012 || _velocity.abs() > 0.006) {
+        _velocity += (diff * 195 - _velocity * 24) * dt;
+        _pos += _velocity * dt;
+        posChanged = true;
+        if ((_target - _pos).abs() < 0.0018 && _velocity.abs() < 0.008) {
+          _pos = _target.toDouble();
+          _velocity = 0.0;
+        }
+        final nearest = _pos.round().clamp(0, _maxIndex);
+        if ((nearest - _pos).abs() < 0.24 && _settledIndex != nearest) {
+          _settledIndex = nearest;
+          widget.onSettledChanged(_settledIndex);
+        }
+      } else if (_settledIndex != _target) {
+        _settledIndex = _target;
+        widget.onSettledChanged(_settledIndex);
+        posChanged = true;
+      }
+    }
+
+    // 漂浮微粒只驱动独立 RepaintBoundary 重绘，绝不触发整棵故事流 Widget 树 setState。
+    if (!_lastParticleSize.isEmpty && _particles.isNotEmpty) {
+      final boost = (_velocity * 48).clamp(-260.0, 260.0);
+      for (final p in _particles) {
+        p.x += p.vx * dt;
+        p.y += (p.vy - boost) * dt;
+        if (p.y < -8) {
+          p.y = _lastParticleSize.height + 8;
+        } else if (p.y > _lastParticleSize.height + 8) {
+          p.y = -8;
+        }
+        if (p.x < -8) {
+          p.x = _lastParticleSize.width + 8;
+        } else if (p.x > _lastParticleSize.width + 8) {
+          p.x = -8;
+        }
+      }
+      _particleNotifier.tick();
+    }
+
+    if (posChanged && mounted) {
+      setState(() {});
+    }
+  }
+
+  bool _handleSummaryScrollNotification(ScrollNotification notification) {
+    if (widget.layout.isHorizontalNav ||
+        !widget.interactionEnabled ||
+        _settledIndex != _maxIndex ||
+        _maxIndex <= 0) {
+      return false;
+    }
+    if (notification is OverscrollNotification) {
+      // ClampingScrollPhysics 到顶继续下拉会产生负 overscroll。
+      if (notification.overscroll < 0 &&
+          notification.metrics.pixels <= notification.metrics.minScrollExtent + 1) {
+        _topPullOverscroll += notification.overscroll;
+        if (_topPullOverscroll <= -52.0) {
+          _topPullOverscroll = 0.0;
+          _snapTo(_maxIndex - 1);
+        }
+      } else {
+        _topPullOverscroll = 0.0;
+      }
+    } else if (notification is ScrollUpdateNotification) {
+      // BouncingScrollPhysics 下拉越界回到上一页。
+      if (notification.metrics.pixels < -48.0) {
+        _topPullOverscroll = 0.0;
+        _snapTo(_maxIndex - 1);
+      } else if (notification.metrics.pixels > 2.0) {
+        _topPullOverscroll = 0.0;
+      }
+    } else if (notification is ScrollEndNotification) {
+      _topPullOverscroll = 0.0;
+    }
+    return false;
+  }
+
+  bool _summaryCanScrollInDirection(double deltaY) {
+    if (_settledIndex != _maxIndex || !widget.summaryScrollController.hasClients) {
+      return false;
+    }
+    final position = widget.summaryScrollController.position;
+    if (deltaY > 0) {
+      // 向下滚动查看长卷底部内容
+      return position.pixels < position.maxScrollExtent - 2;
+    } else if (deltaY < 0) {
+      // 向上滚动回到长卷顶部
+      return position.pixels > position.minScrollExtent + 2;
+    }
+    return false;
+  }
+
+  void _handlePointerSignal(PointerSignalEvent event) {
+    if (!widget.interactionEnabled || event is! PointerScrollEvent) {
+      return;
+    }
+    final dx = event.scrollDelta.dx;
+    final dy = event.scrollDelta.dy;
+    if (_settledIndex == _maxIndex && _summaryCanScrollInDirection(dy)) {
+      return;
+    }
+    final primary = dx.abs() > dy.abs() ? dx : dy;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (nowMs - _lastWheelMs < 380 || primary.abs() < 12) {
+      return;
+    }
+    _lastWheelMs = nowMs;
+    _snapTo(_target + (primary > 0 ? 1 : -1));
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
+    if (!widget.interactionEnabled || event is! KeyDownEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowRight ||
+        key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.space) {
+      if (_settledIndex == _maxIndex && key == LogicalKeyboardKey.arrowDown) {
+        return KeyEventResult.ignored;
+      }
+      _snapTo(_target + 1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowUp) {
+      if (_settledIndex == _maxIndex &&
+          key == LogicalKeyboardKey.arrowUp &&
+          _summaryCanScrollInDirection(-1)) {
+        return KeyEventResult.ignored;
+      }
+      _snapTo(_target - 1);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _onDragStart(DragStartDetails details) {
+    if (!widget.interactionEnabled) {
+      return;
+    }
+    _isDragging = true;
+    _dragStartPos = _pos;
+    _dragDeltaPx = 0.0;
+    _velocity = 0.0;
+  }
+
+  void _onDragUpdate(DragUpdateDetails details, Size viewportSize) {
+    if (!_isDragging || !widget.interactionEnabled) {
+      return;
+    }
+    final horiz = widget.layout.isHorizontalNav;
+    final delta = horiz ? details.delta.dx : details.delta.dy;
+    // 第 9 页竖向滑页时若内部列表还没滚到顶部，不抢手势。
+    if (!horiz && _settledIndex == _maxIndex && _summaryCanScrollInDirection(-delta)) {
+      _isDragging = false;
+      return;
+    }
+    _dragDeltaPx += delta;
+    final span = math.max(180.0, (horiz ? viewportSize.width : viewportSize.height) * 0.62);
+    setState(() {
+      _pos = _rubberband(_dragStartPos - (_dragDeltaPx / span));
+    });
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    if (!_isDragging) {
+      return;
+    }
+    _isDragging = false;
+    final horiz = widget.layout.isHorizontalNav;
+    final primaryVel = horiz
+        ? details.velocity.pixelsPerSecond.dx
+        : details.velocity.pixelsPerSecond.dy;
+    final baseIdx = _dragStartPos.round();
+    final delta = _pos - _dragStartPos;
+
+    int nextTarget = _pos.round();
+    if (primaryVel < -320 || delta > 0.20) {
+      nextTarget = math.min(_maxIndex, baseIdx + 1);
+    } else if (primaryVel > 320 || delta < -0.20) {
+      nextTarget = math.max(0, baseIdx - 1);
+    }
+    setState(() {
+      _target = nextTarget.clamp(0, _maxIndex);
+      _velocity = (-primaryVel / 600).clamp(-6.0, 6.0);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final layout = widget.layout;
+    final horiz = layout.isHorizontalNav;
+
+    return Focus(
+      focusNode: _focusNode,
+      autofocus: true,
+      onKeyEvent: _handleKeyEvent,
+      child: Listener(
+        onPointerSignal: _handlePointerSignal,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final size = constraints.biggest;
+            _ensureParticles(size);
+
+            Widget viewport = Stack(
+              fit: StackFit.expand,
+              children: [
+                // 独立 RepaintBoundary 隔离背景光球与漂浮微粒重绘
+                IgnorePointer(
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _AmbientStagePainter(
+                        posProvider: () => _pos,
+                        orbs: _slideOrbs,
+                        particles: _particles,
+                        palette: widget.palette,
+                        repaint: _particleNotifier,
+                      ),
+                    ),
+                  ),
+                ),
+
+                // 3D 翻页内容层（严格裁剪已离场页，静止时仅渲染当前 1 页，避免背景重影）
+                ..._buildTransformedSlides(size, horiz),
+
+                // 章节拖拽指示条（横屏底部居中横向条 / 竖屏右侧安全区内竖向条）
+                _buildScrubRail(layout, horiz),
+              ],
+            );
+
+            // 挂接单轴手势（竖屏末页监听顶部下拽回第 8 页，不抢内部正常滚动）
+            if (horiz) {
+              viewport = GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onHorizontalDragStart: _onDragStart,
+                onHorizontalDragUpdate: (d) => _onDragUpdate(d, size),
+                onHorizontalDragEnd: _onDragEnd,
+                child: viewport,
+              );
+            } else {
+              viewport = NotificationListener<ScrollNotification>(
+                onNotification: _handleSummaryScrollNotification,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onVerticalDragStart:
+                      _settledIndex == _maxIndex ? null : _onDragStart,
+                  onVerticalDragUpdate: _settledIndex == _maxIndex
+                      ? null
+                      : (d) => _onDragUpdate(d, size),
+                  onVerticalDragEnd:
+                      _settledIndex == _maxIndex ? null : _onDragEnd,
+                  child: viewport,
+                ),
+              );
+            }
+
+            return viewport;
+          },
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildTransformedSlides(Size size, bool horiz) {
+    final entries = <({int index, double zOrder, Widget widget})>[];
+
+    for (var i = 0; i < widget.slides.length; i++) {
+      final offset = i - _pos;
+      final abs = offset.abs();
+      if (abs >= 0.995) {
+        continue;
+      }
+
+      final interactive = abs < 0.25 && widget.interactionEnabled;
+      final built = _applyMotionTransform(
+        child: widget.slides[i],
+        offset: offset,
+        abs: abs,
+        size: size,
+        horiz: horiz,
+        interactive: interactive,
+      );
+      final zOrder = switch (widget.motionStyle) {
+        AnnualReportMotionStyle.flip => abs < 0.5 ? 25.0 - abs : 10.0 - abs,
+        _ => offset < 0 ? 10.0 + i : 20.0 + i,
+      };
+      entries.add((index: i, zOrder: zOrder, widget: built));
+    }
+
+    entries.sort((a, b) => a.zOrder.compareTo(b.zOrder));
+    return entries.map((e) => e.widget).toList(growable: false);
+  }
+
+  Widget _applyMotionTransform({
+    required Widget child,
+    required double offset,
+    required double abs,
+    required Size size,
+    required bool horiz,
+    required bool interactive,
+  }) {
+    final palette = widget.palette;
+    final motion = widget.motionStyle;
+    final w = math.max(1.0, size.width);
+    final h = math.max(1.0, size.height);
+
+    Matrix4 matrix = Matrix4.identity()..setEntry(3, 2, 0.00075);
+    double opacity = 1.0;
+    double glareOpacity = 0.0;
+    double sheetBgOpacity = 0.0;
+    double borderRadius = 0.0;
+    Rect? clipRect;
+
+    if (motion == AnnualReportMotionStyle.deck) {
+      if (offset < 0) {
+        final prog = math.min(1.0, -offset);
+        final scale = 1.0 - prog * (horiz ? 0.11 : 0.13);
+        if (horiz) {
+          matrix.translateByDouble(-prog * w * 0.14, 0.0, 0.0, 1.0);
+          matrix.rotateY(prog * 0.11);
+        } else {
+          matrix.translateByDouble(0.0, -prog * h * 0.14, 0.0, 1.0);
+          matrix.rotateX(prog * 0.12);
+        }
+        matrix.scaleByDouble(scale, scale, 1.0, 1.0);
+        opacity = (1.0 - prog * 1.35).clamp(0.0, 1.0);
+        borderRadius = prog * 22;
+      } else {
+        final prog = math.min(1.0, offset);
+        final scale = 1.0 - prog * 0.025;
+        if (horiz) {
+          matrix.translateByDouble(prog * w, 0.0, 0.0, 1.0);
+        } else {
+          matrix.translateByDouble(0.0, prog * h, 0.0, 1.0);
+        }
+        matrix.scaleByDouble(scale, scale, 1.0, 1.0);
+        opacity = math.max(0.0, 1.0 - math.max(0.0, prog - 0.85) * 6.0);
+        borderRadius = prog * 28;
+        sheetBgOpacity = (prog / 0.14).clamp(0.0, 1.0);
+      }
+    } else if (motion == AnnualReportMotionStyle.flip) {
+      final clamped = offset.clamp(-1.0, 1.0);
+      if (horiz) {
+        matrix.translateByDouble(clamped * w * 0.32, 0.0, 0.0, 1.0);
+        matrix.rotateY(-clamped * 1.24);
+      } else {
+        matrix.translateByDouble(0.0, clamped * h * 0.34, 0.0, 1.0);
+        matrix.rotateX(-clamped * 1.28);
+      }
+      opacity = (1.0 - abs * 2.0).clamp(0.0, 1.0);
+      glareOpacity = math.min(0.55, abs * 0.68);
+      sheetBgOpacity = (abs / 0.15).clamp(0.0, 1.0);
+    } else {
+      // curtain 幕帘视差
+      if (offset < 0) {
+        final prog = math.min(1.0, -offset);
+        final scale = 1.0 - prog * 0.065;
+        if (horiz) {
+          matrix.translateByDouble(-prog * w * 0.24, 0.0, 0.0, 1.0);
+        } else {
+          matrix.translateByDouble(0.0, -prog * h * 0.28, 0.0, 1.0);
+        }
+        matrix.scaleByDouble(scale, scale, 1.0, 1.0);
+        opacity = (1.0 - prog * 1.35).clamp(0.0, 1.0);
+      } else {
+        final prog = math.min(1.0, offset);
+        if (horiz) {
+          matrix.translateByDouble(prog * w * 0.12, 0.0, 0.0, 1.0);
+          clipRect = Rect.fromLTWH(prog * w, 0, w * (1 - prog), h);
+        } else {
+          matrix.translateByDouble(0.0, prog * h * 0.14, 0.0, 1.0);
+          clipRect = Rect.fromLTWH(0, prog * h, w, h * (1 - prog));
+        }
+        borderRadius = prog * 36;
+        sheetBgOpacity = (prog / 0.14).clamp(0.0, 1.0);
+      }
+    }
+
+    Widget content = Stack(
+      fit: StackFit.expand,
+      children: [
+        if (sheetBgOpacity > 0)
+          IgnorePointer(
+            child: Opacity(
+              opacity: sheetBgOpacity,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [palette.bgCard, palette.bg],
+                  ),
+                  border: Border(top: BorderSide(color: palette.edgeLight)),
+                ),
+              ),
+            ),
+          ),
+        child,
+        if (glareOpacity > 0)
+          IgnorePointer(
+            child: Opacity(
+              opacity: glareOpacity,
+              child: const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Color(0x38FFFFFF),
+                      Color(0x08FFFFFF),
+                      Color(0x73000000),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+
+    if (clipRect != null) {
+      content = ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        clipper: _RectClipper(clipRect, borderRadius),
+        child: content,
+      );
+    } else if (borderRadius > 0.5) {
+      content = ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: content,
+      );
+    }
+
+    return Positioned.fill(
+      child: IgnorePointer(
+        ignoring: !interactive,
+        child: Opacity(
+          opacity: opacity.clamp(0.0, 1.0),
+          child: Transform(
+            alignment: Alignment.center,
+            transform: matrix,
+            child: content,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildScrubRail(AnnualReportLayoutSpec layout, bool horiz) {
+    final palette = widget.palette;
+    final nearest = _pos.round().clamp(0, _maxIndex);
+    final count = widget.slides.length;
+
+    Widget buildDots() {
+      final dots = List<Widget>.generate(count, (i) {
+        final active = i == nearest;
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _snapTo(i),
+          child: Padding(
+            padding: const EdgeInsets.all(2.5),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: horiz ? (active ? 18 : 5) : 5,
+              height: horiz ? 5 : (active ? 17 : 5),
+              decoration: BoxDecoration(
+                color: active
+                    ? palette.accent
+                    : palette.text3.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(99),
+              ),
+            ),
+          ),
+        );
+      });
+
+      final railBody = Container(
+        padding: horiz
+            ? const EdgeInsets.symmetric(horizontal: 9, vertical: 4)
+            : const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        decoration: BoxDecoration(
+          color: palette.glass.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: palette.hairline),
+        ),
+        child: horiz
+            ? Row(mainAxisSize: MainAxisSize.min, children: dots)
+            : Column(mainAxisSize: MainAxisSize.min, children: dots),
+      );
+
+      return LayoutBuilder(
+        builder: (ctx, _) {
+          return GestureDetector(
+            onPanStart: (_) => _isScrubbing = true,
+            onPanUpdate: (details) {
+              final box = ctx.findRenderObject() as RenderBox?;
+              if (box == null || !box.hasSize) {
+                return;
+              }
+              final local = box.globalToLocal(details.globalPosition);
+              final frac = horiz
+                  ? (local.dx / math.max(1.0, box.size.width))
+                  : (local.dy / math.max(1.0, box.size.height));
+              setState(() {
+                _pos = frac.clamp(0.0, 1.0) * _maxIndex;
+                _target = _pos.round().clamp(0, _maxIndex);
+              });
+            },
+            onPanEnd: (_) {
+              _isScrubbing = false;
+              _snapTo(_pos.round());
+            },
+            child: railBody,
+          );
+        },
+      );
+    }
+
+    if (horiz) {
+      return Positioned(
+        left: layout.safePadding.left,
+        right: layout.safePadding.right,
+        bottom: layout.safePadding.bottom + 10,
+        child: Center(child: buildDots()),
+      );
+    }
+
+    // 竖屏 / Duo 外屏 / 桌面半折：贴右侧安全区内侧（桌面半折放到上半屏偏中，绝不压水平折痕）
+    final rightEdge = layout.safePadding.right + 6;
+    if (layout.isTabletop) {
+      return Positioned(
+        right: rightEdge,
+        top: layout.safePadding.top + layout.topPaneHeight * 0.25,
+        child: buildDots(),
+      );
+    }
+    return Positioned(
+      right: rightEdge,
+      top: 0,
+      bottom: 0,
+      child: Center(child: buildDots()),
+    );
+  }
+}
+
+class _RectClipper extends CustomClipper<RRect> {
+  const _RectClipper(this.rect, this.radius);
+
+  final Rect rect;
+  final double radius;
+
+  @override
+  RRect getClip(Size size) =>
+      RRect.fromRectAndRadius(rect, Radius.circular(radius));
+
+  @override
+  bool shouldReclip(covariant _RectClipper oldClipper) =>
+      oldClipper.rect != rect || oldClipper.radius != radius;
+}
+
+class _AmbientStagePainter extends CustomPainter {
+  const _AmbientStagePainter({
+    required this.posProvider,
+    required this.orbs,
+    required this.particles,
+    required this.palette,
+    required Listenable repaint,
+  }) : super(repaint: repaint);
+
+  final double Function() posProvider;
+  final List<List<double>> orbs;
+  final List<_AmbientParticle> particles;
+  final AnnualReportPalette palette;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pos = posProvider();
+    final lo = pos.floor().clamp(0, orbs.length - 1);
+    final hi = pos.ceil().clamp(0, orbs.length - 1);
+    final frac = (pos - lo).clamp(0.0, 1.0);
+    final a = orbs[lo];
+    final b = orbs[hi];
+
+    final x1 = (a[0] + (b[0] - a[0]) * frac) * size.width;
+    final y1 = (a[1] + (b[1] - a[1]) * frac) * size.height;
+    final x2 = (a[2] + (b[2] - a[2]) * frac) * size.width;
+    final y2 = (a[3] + (b[3] - a[3]) * frac) * size.height;
+
+    final r1 = size.shortestSide * 0.62;
+    final r2 = size.shortestSide * 0.66;
+
+    canvas.drawCircle(
+      Offset(x1, y1),
+      r1,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [palette.orbA, palette.orbA.withValues(alpha: 0.0)],
+        ).createShader(Rect.fromCircle(center: Offset(x1, y1), radius: r1)),
+    );
+    canvas.drawCircle(
+      Offset(x2, y2),
+      r2,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [palette.orbB, palette.orbB.withValues(alpha: 0.0)],
+        ).createShader(Rect.fromCircle(center: Offset(x2, y2), radius: r2)),
+    );
+    final c3 = Offset(size.width * 0.54, size.height * 0.34);
+    final r3 = size.shortestSide * 0.52;
+    canvas.drawCircle(
+      c3,
+      r3,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [palette.orbC, palette.orbC.withValues(alpha: 0.0)],
+        ).createShader(Rect.fromCircle(center: c3, radius: r3)),
+    );
+
+    for (final p in particles) {
+      canvas.drawCircle(
+        Offset(p.x, p.y),
+        p.r,
+        Paint()..color = palette.particleColor.withValues(alpha: p.alpha),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _AmbientStagePainter oldDelegate) =>
+      oldDelegate.palette != palette ||
+      oldDelegate.particles != particles;
+}

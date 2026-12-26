@@ -46,5 +46,7 @@
   "lastViewTime?": 123,
   "pageOfList?": 1,
   "favNote?": "",
+  "favTime?": 123,
+  "localFavTime?": 123,
   "expunged?": false
 }
