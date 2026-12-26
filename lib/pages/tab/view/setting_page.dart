@@ -125,13 +125,19 @@ class SettingTab extends GetView<SettingViewController> {
                                 child: Padding(
                                   padding: EdgeInsets.only(top: 12),
                                   child: AndroidSettingGroup(
-                                    children: <Widget>[_ProfileRow()],
+                                    children: <Widget>[
+                                      _ProfileRow(),
+                                      _AnnualReportEntryRow(),
+                                    ],
                                   ),
                                 ),
                               )
                             else if (!safeMode)
                               SliverCupertinoListSection.listInsetGrouped(
-                                children: const <Widget>[_ProfileRow()],
+                                children: const <Widget>[
+                                  _ProfileRow(),
+                                  _AnnualReportEntryRow(),
+                                ],
                               ),
                             _section(
                               header: l10n.setting_group_browse,
@@ -672,6 +678,50 @@ class _ProfileRow extends StatelessWidget {
   }
 }
 
+/// Full-screen Annual Reading Report entry shown below [_ProfileRow].
+class _AnnualReportEntryRow extends StatelessWidget {
+  const _AnnualReportEntryRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = L10n.of(context);
+    final accent = EhPalette.accent.resolveFrom(context);
+    void open() => Get.toNamed<void>(EHRoutes.annualReport);
+
+    if (_androidGroups) {
+      return MergeSemantics(
+        child: Semantics(
+          button: true,
+          child: AndroidSettingTile(
+            key: const ValueKey<String>('setting-annual-report-row'),
+            icon: CupertinoIcons.sparkles,
+            title: Text(l10n.annual_report_title),
+            subtitle: Text(l10n.annual_report_subtitle),
+            onTap: open,
+          ),
+        ),
+      );
+    }
+
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        child: EhCupertinoListTile(
+          key: const ValueKey<String>('setting-annual-report-row'),
+          leading: EhSvgIcon(
+            CupertinoIcons.sparkles,
+            size: 22,
+            color: accent,
+          ),
+          title: Text(l10n.annual_report_title),
+          trailing: const CupertinoListTileChevron(),
+          onTap: open,
+        ),
+      ),
+    );
+  }
+}
+
 class _SplitCategoryItem {
   const _SplitCategoryItem({
     required this.icon,
@@ -844,7 +894,12 @@ class _SplitMasterSettingsViewState extends State<_SplitMasterSettingsView> {
                             const _SplitProfileHeader(),
                             const SizedBox(height: 16),
                           ],
-                          if (visibleGroups.isEmpty)
+                          if (visibleGroups.isEmpty &&
+                              (widget.safeMode ||
+                                  (q.isNotEmpty &&
+                                      !l10n.annual_report_title
+                                          .toLowerCase()
+                                          .contains(q))))
                             Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 16,
@@ -859,7 +914,7 @@ class _SplitMasterSettingsViewState extends State<_SplitMasterSettingsView> {
                                 ),
                               ),
                             )
-                          else
+                          else ...<Widget>[
                             for (var g = 0; g < visibleGroups.length; g++) ...<
                               Widget
                             >[
@@ -885,6 +940,28 @@ class _SplitMasterSettingsViewState extends State<_SplitMasterSettingsView> {
                                 ),
                               ],
                             ],
+                            if (!widget.safeMode &&
+                                (q.isEmpty ||
+                                    l10n.annual_report_title
+                                        .toLowerCase()
+                                        .contains(q))) ...<Widget>[
+                              if (visibleGroups.isNotEmpty)
+                                const SizedBox(height: 18),
+                              _SplitSettingCapsuleRow(
+                                key: const ValueKey<String>(
+                                  'setting-annual-report-row',
+                                ),
+                                item: _SplitCategoryItem(
+                                  icon: CupertinoIcons.sparkles,
+                                  title: l10n.annual_report_title,
+                                  route: EHRoutes.annualReport,
+                                ),
+                                selected: false,
+                                onTap: () =>
+                                    Get.toNamed<void>(EHRoutes.annualReport),
+                              ),
+                            ],
+                          ],
                         ],
                       ),
                     ),

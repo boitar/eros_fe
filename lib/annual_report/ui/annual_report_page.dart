@@ -1,3 +1,7 @@
+import 'package:eros_fe/common/service/controller_tag_service.dart';
+import 'package:eros_fe/generated/l10n.dart';
+import 'package:eros_fe/route/navigator_util.dart';
+import 'package:eros_fe/utils/toast.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show Colors;
 import 'package:flutter/services.dart';
@@ -8,19 +12,18 @@ import '../models/annual_report_models.dart';
 import 'annual_report_adaptive.dart';
 import 'annual_report_controller.dart';
 import 'annual_report_theme.dart';
+import 'poster_exporter.dart';
 import 'widgets/pinball_sync_arena.dart';
 import 'widgets/report_slides.dart';
 import 'widgets/story_slide_viewport.dart';
 
-/// `eros_fe` 年度报告主页面（多形态响应式 9 页故事流 + 弹射世界纯弹射同步等待台）。
-///
-/// 预留 [onExportPoster] / [onExportSummaryWide] / [onExportSummaryLong] / [onTapCreator]
-/// 供后续 Stage B2 接入相册导出、全局路由与画师检索跳转。
+/// `eros_fe` 年度报告主页面（多形态响应式 9 页故事流 + 弹射世界纯弹射同步等待台 + 高清 PNG 导出）。
 class AnnualReportPage extends StatefulWidget {
   const AnnualReportPage({
     super.key,
     this.controller,
     this.repository,
+    this.exporter,
     this.initialYear,
     this.onExportPoster,
     this.onExportSummaryWide,
@@ -30,6 +33,7 @@ class AnnualReportPage extends StatefulWidget {
 
   final AnnualReportController? controller;
   final AnnualReportRepository? repository;
+  final AnnualReportPosterExporter? exporter;
   final int? initialYear;
   final ValueChanged<GlobalKey>? onExportPoster;
   final ValueChanged<GlobalKey>? onExportSummaryWide;
@@ -43,15 +47,19 @@ class AnnualReportPage extends StatefulWidget {
 class _AnnualReportPageState extends State<AnnualReportPage> {
   late final AnnualReportController _controller;
   late final bool _ownsController;
+  late final AnnualReportPosterExporter _exporter;
   final StorySlideViewportController _viewportController =
       StorySlideViewportController();
   final ScrollController _summaryScrollController = ScrollController();
   final GlobalKey _posterBoundaryKey = GlobalKey();
   final GlobalKey _summaryBoundaryKey = GlobalKey();
 
+  bool _isExporting = false;
+
   @override
   void initState() {
     super.initState();
+    _exporter = widget.exporter ?? AnnualReportPosterExporter();
     if (widget.controller != null) {
       _controller = widget.controller!;
       _ownsController = false;
@@ -79,8 +87,104 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
     _viewportController.snapTo(index);
   }
 
+  void _handleCreatorTap(String query) {
+    if (widget.onTapCreator != null) {
+      widget.onTapCreator!(query);
+      return;
+    }
+    if (!Get.isRegistered<ControllerTagService>()) {
+      return;
+    }
+    NavigatorUtil.goSearchPageWithParam(simpleSearch: query);
+  }
+
+  Future<void> _runExport({
+    required AnnualReportExportKind kind,
+    required bool share,
+    required AnnualReportData report,
+    required int year,
+    required AnnualReportPalette palette,
+    required AnnualReportPrivacyLevel privacy,
+  }) async {
+    if (_isExporting) {
+      return;
+    }
+    final l10n = L10n.maybeOf(context);
+    setState(() => _isExporting = true);
+    try {
+      final result = share
+          ? await _exporter.exportAndShare(
+              context: context,
+              report: report,
+              year: year,
+              userName: _controller.userDisplayName,
+              palette: palette,
+              privacyLevel: privacy,
+              kind: kind,
+            )
+          : await _exporter.exportAndSave(
+              context: context,
+              report: report,
+              year: year,
+              userName: _controller.userDisplayName,
+              palette: palette,
+              privacyLevel: privacy,
+              kind: kind,
+            );
+
+      if (!mounted) {
+        return;
+      }
+      if (!share) {
+        final msg = result.message ??
+            (result.success
+                ? (l10n?.annual_report_export_saved_gallery ?? '已保存到相册')
+                : (l10n?.annual_report_export_failed ?? '导出图片失败，请稍后重试'));
+        _safeToast(msg);
+      }
+    } catch (_) {
+      if (mounted) {
+        _safeToast(l10n?.annual_report_export_failed ?? '导出图片失败，请稍后重试');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isExporting = false);
+      }
+    }
+  }
+
+  void _safeToast(String message) {
+    try {
+      showToast(message);
+    } catch (_) {}
+  }
+
+  String _privacyShortLabel(L10n? l10n, AnnualReportPrivacyLevel level) {
+    return switch (level) {
+      AnnualReportPrivacyLevel.normal =>
+        l10n?.annual_report_privacy_short_normal ?? level.shortLabel,
+      AnnualReportPrivacyLevel.soft =>
+        l10n?.annual_report_privacy_short_soft ?? level.shortLabel,
+      AnnualReportPrivacyLevel.strict =>
+        l10n?.annual_report_privacy_short_strict ?? level.shortLabel,
+    };
+  }
+
+  String _privacyFullLabel(L10n? l10n, AnnualReportPrivacyLevel level) {
+    return switch (level) {
+      AnnualReportPrivacyLevel.normal =>
+        l10n?.annual_report_privacy_normal ?? level.label,
+      AnnualReportPrivacyLevel.soft =>
+        l10n?.annual_report_privacy_soft ?? level.label,
+      AnnualReportPrivacyLevel.strict =>
+        l10n?.annual_report_privacy_strict ?? level.label,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
+    final l10n = L10n.maybeOf(context);
+
     return Obx(() {
       final preset = _controller.themePreset.value;
       final palette = preset.palette;
@@ -93,91 +197,144 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
       final error = _controller.errorMessage.value;
       final playgroundOpen = _controller.playgroundOpen.value;
 
-      return AnnotatedRegion<SystemUiOverlayStyle>(
-        value: palette.isLight
-            ? SystemUiOverlayStyle.dark
-            : SystemUiOverlayStyle.light,
-        child: CupertinoPageScaffold(
-          backgroundColor: palette.bg,
-          child: DefaultTextStyle(
-            style: TextStyle(
-              color: palette.text1,
-              fontSize: 14,
-              decoration: TextDecoration.none,
-            ),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final layout = AnnualReportLayoutSpec.fromContext(
-                  context,
-                  constraints,
-                );
+      return CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            if (playgroundOpen) {
+              _controller.skipSyncAndEnter(_navigateToSlide);
+            } else {
+              Navigator.of(context).maybePop();
+            }
+          },
+        },
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: palette.isLight
+              ? SystemUiOverlayStyle.dark
+              : SystemUiOverlayStyle.light,
+          child: CupertinoPageScaffold(
+            backgroundColor: palette.bg,
+            child: DefaultTextStyle(
+              style: TextStyle(
+                color: palette.text1,
+                fontSize: 14,
+                decoration: TextDecoration.none,
+              ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final layout = AnnualReportLayoutSpec.fromContext(
+                    context,
+                    constraints,
+                  );
 
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // 1) 主内容层
-                    if (loading && report == null)
-                      _buildLoadingState(palette, year)
-                    else if (error != null && report == null)
-                      _buildErrorState(palette, error)
-                    else if (report == null || report.isEmpty)
-                      AnnualReportEmptyView(
-                        year: year,
-                        availableYears: _controller.availableYears.toList(),
-                        canSyncCloud: _controller.canSyncCloud,
-                        palette: palette,
-                        layout: layout,
-                        onSelectYear: _controller.selectYear,
-                        onSyncCloud: () =>
-                            _controller.startCloudSyncPlayground(returnSlide: 0),
-                      )
-                    else
-                      StorySlideViewport(
-                        slides: _buildSlides(
-                          report: report,
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      // 1) 主内容层
+                      if (loading && report == null)
+                        _buildLoadingState(palette, year, l10n)
+                      else if (error != null && report == null)
+                        _buildErrorState(palette, error, l10n)
+                      else if (report == null || report.isEmpty)
+                        AnnualReportEmptyView(
                           year: year,
+                          availableYears: _controller.availableYears.toList(),
+                          canSyncCloud: _controller.canSyncCloud,
+                          palette: palette,
+                          layout: layout,
+                          onSelectYear: _controller.selectYear,
+                          onSyncCloud: () =>
+                              _controller.startCloudSyncPlayground(
+                            returnSlide: 0,
+                          ),
+                        )
+                      else
+                        StorySlideViewport(
+                          slides: _buildSlides(
+                            report: report,
+                            year: year,
+                            layout: layout,
+                            palette: palette,
+                            privacy: privacy,
+                          ),
+                          layout: layout,
+                          palette: palette,
+                          motionStyle: motion,
+                          controller: _viewportController,
+                          summaryScrollController: _summaryScrollController,
+                          onSettledChanged: _controller.setCurrentSlideIndex,
+                          interactionEnabled: !playgroundOpen && !_isExporting,
+                        ),
+
+                      // 2) 顶部 Story Chrome（避让非对称四边安全区与 Duo 侧边竖栏）
+                      if (!playgroundOpen)
+                        _buildTopChrome(
+                          context: context,
                           layout: layout,
                           palette: palette,
                           privacy: privacy,
+                          year: year,
+                          slideIndex: slideIdx,
+                          hasReport: report != null && !report.isEmpty,
+                          l10n: l10n,
                         ),
-                        layout: layout,
-                        palette: palette,
-                        motionStyle: motion,
-                        controller: _viewportController,
-                        summaryScrollController: _summaryScrollController,
-                        onSettledChanged: _controller.setCurrentSlideIndex,
-                        interactionEnabled: !playgroundOpen,
-                      ),
 
-                    // 2) 顶部 Story Chrome（避让非对称四边安全区与 Duo 侧边竖栏）
-                    if (!playgroundOpen)
-                      _buildTopChrome(
-                        context: context,
-                        layout: layout,
-                        palette: palette,
-                        privacy: privacy,
-                        year: year,
-                        slideIndex: slideIdx,
-                        hasReport: report != null && !report.isEmpty,
-                      ),
-
-                    // 3) 弹射世界纯弹射同步等待台浮层
-                    if (playgroundOpen)
-                      Positioned.fill(
-                        child: PinballSyncArena(
-                          controller: _controller,
-                          layout: layout,
-                          palette: palette,
-                          privacyLevel: privacy,
-                          onSkip: () =>
-                              _controller.skipSyncAndEnter(_navigateToSlide),
-                          onEnter: () =>
-                              _controller.enterAfterSync(_navigateToSlide),
+                      // 3) 弹射世界纯弹射同步等待台浮层
+                      if (playgroundOpen)
+                        Positioned.fill(
+                          child: PinballSyncArena(
+                            controller: _controller,
+                            layout: layout,
+                            palette: palette,
+                            privacyLevel: privacy,
+                            onSkip: () =>
+                                _controller.skipSyncAndEnter(_navigateToSlide),
+                            onEnter: () =>
+                                _controller.enterAfterSync(_navigateToSlide),
+                          ),
                         ),
-                      ),
-                  ],
-                );
-              },
+
+                      // 4) 导出中轻量半透明提示层
+                      if (_isExporting)
+                        Positioned.fill(
+                          child: ColoredBox(
+                            color: Colors.black.withValues(alpha: 0.48),
+                            child: Center(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                  vertical: 14,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: palette.bgCard,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: palette.glassBorder),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    CupertinoActivityIndicator(
+                                      color: palette.accent,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      l10n?.annual_report_exporting ??
+                                          '正在生成高清图片…',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: palette.text1,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),
@@ -230,7 +387,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
         layout: layout,
         palette: palette,
         privacyLevel: privacy,
-        onTapCreator: widget.onTapCreator,
+        onTapCreator: _handleCreatorTap,
       ),
       XpPersonaSlide(
         report: report,
@@ -257,9 +414,28 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
         posterBoundaryKey: _posterBoundaryKey,
         onCyclePrivacy: _controller.cyclePrivacyLevel,
         onJumpToSummary: () => _navigateToSlide(8),
-        onExportPoster: widget.onExportPoster != null
-            ? () => widget.onExportPoster!(_posterBoundaryKey)
-            : null,
+        onExportPoster: () {
+          if (widget.onExportPoster != null) {
+            widget.onExportPoster!(_posterBoundaryKey);
+          } else {
+            _runExport(
+              kind: AnnualReportExportKind.certificate,
+              share: false,
+              report: report,
+              year: year,
+              palette: palette,
+              privacy: privacy,
+            );
+          }
+        },
+        onSharePoster: () => _runExport(
+          kind: AnnualReportExportKind.certificate,
+          share: true,
+          report: report,
+          year: year,
+          palette: palette,
+          privacy: privacy,
+        ),
       ),
       FullYearSummarySlide(
         year: year,
@@ -272,12 +448,44 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
         summaryBoundaryKey: _summaryBoundaryKey,
         onCyclePrivacy: _controller.cyclePrivacyLevel,
         onReplay: () => _navigateToSlide(0),
-        onExportWide: widget.onExportSummaryWide != null
-            ? () => widget.onExportSummaryWide!(_summaryBoundaryKey)
-            : null,
-        onExportLong: widget.onExportSummaryLong != null
-            ? () => widget.onExportSummaryLong!(_summaryBoundaryKey)
-            : null,
+        onExportWide: () {
+          if (widget.onExportSummaryWide != null) {
+            widget.onExportSummaryWide!(_summaryBoundaryKey);
+          } else {
+            _runExport(
+              kind: AnnualReportExportKind.widePanorama,
+              share: false,
+              report: report,
+              year: year,
+              palette: palette,
+              privacy: privacy,
+            );
+          }
+        },
+        onExportLong: () {
+          if (widget.onExportSummaryLong != null) {
+            widget.onExportSummaryLong!(_summaryBoundaryKey);
+          } else {
+            _runExport(
+              kind: AnnualReportExportKind.verticalLongSheet,
+              share: false,
+              report: report,
+              year: year,
+              palette: palette,
+              privacy: privacy,
+            );
+          }
+        },
+        onShareSummary: () => _runExport(
+          kind: layout.isTwoColumnSpread
+              ? AnnualReportExportKind.widePanorama
+              : AnnualReportExportKind.verticalLongSheet,
+          share: true,
+          report: report,
+          year: year,
+          palette: palette,
+          privacy: privacy,
+        ),
       ),
     ];
   }
@@ -290,6 +498,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
     required int year,
     required int slideIndex,
     required bool hasReport,
+    required L10n? l10n,
   }) {
     final pad = layout.safePadding;
     return Positioned(
@@ -305,6 +514,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
                 for (var i = 0; i < 9; i++) ...[
                   Expanded(
                     child: GestureDetector(
+                      key: ValueKey<String>('annual-report-progress-$i'),
                       behavior: HitTestBehavior.opaque,
                       onTap: () => _navigateToSlide(i),
                       child: Padding(
@@ -331,7 +541,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
             children: [
               // 年份下拉选择胶囊
               GestureDetector(
-                onTap: () => _showYearPicker(context, palette),
+                onTap: () => _showYearPicker(context, palette, l10n),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
@@ -398,7 +608,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        privacy.shortLabel,
+                        _privacyShortLabel(l10n, privacy),
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
@@ -432,7 +642,11 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
     );
   }
 
-  Widget _buildLoadingState(AnnualReportPalette palette, int year) {
+  Widget _buildLoadingState(
+    AnnualReportPalette palette,
+    int year,
+    L10n? l10n,
+  ) {
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -440,7 +654,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
           CupertinoActivityIndicator(color: palette.accent, radius: 13),
           const SizedBox(height: 12),
           Text(
-            '正在整理你的 $year 年度档案…',
+            l10n?.annual_report_loading(year) ?? '正在整理你的 $year 年度档案…',
             style: TextStyle(fontSize: 13, color: palette.text2),
           ),
         ],
@@ -448,7 +662,11 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
     );
   }
 
-  Widget _buildErrorState(AnnualReportPalette palette, String message) {
+  Widget _buildErrorState(
+    AnnualReportPalette palette,
+    String message,
+    L10n? l10n,
+  ) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -473,7 +691,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
               borderRadius: BorderRadius.circular(11),
               onPressed: _controller.initialize,
               child: Text(
-                '重新加载',
+                l10n?.annual_report_retry ?? '重新加载',
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w800,
@@ -487,7 +705,11 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
     );
   }
 
-  void _showYearPicker(BuildContext context, AnnualReportPalette palette) {
+  void _showYearPicker(
+    BuildContext context,
+    AnnualReportPalette palette,
+    L10n? l10n,
+  ) {
     final years = _controller.availableYears.isNotEmpty
         ? _controller.availableYears.toList()
         : <int>[_controller.selectedYear.value];
@@ -495,7 +717,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
       context: context,
       builder: (ctx) {
         return CupertinoActionSheet(
-          title: const Text('选择年度报告年份'),
+          title: Text(l10n?.annual_report_select_year ?? '选择年度报告年份'),
           actions: [
             for (final y in years)
               CupertinoActionSheetAction(
@@ -505,12 +727,14 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
                   _controller.selectYear(y);
                   _viewportController.snapTo(0);
                 },
-                child: Text('$y 年度档案'),
+                child: Text(
+                  l10n?.annual_report_year_archive(y) ?? '$y 年度档案',
+                ),
               ),
           ],
           cancelButton: CupertinoActionSheetAction(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
+            child: Text(l10n?.cancel ?? '取消'),
           ),
         );
       },
@@ -518,6 +742,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
   }
 
   void _showAppearanceSheet(BuildContext context) {
+    final l10n = L10n.maybeOf(context);
     showCupertinoModalPopup<void>(
       context: context,
       builder: (ctx) {
@@ -551,7 +776,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          '外观与翻页质感',
+                          l10n?.annual_report_appearance ?? '外观与翻页质感',
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
@@ -570,7 +795,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      '视觉主题',
+                      l10n?.annual_report_theme ?? '视觉主题',
                       style: TextStyle(fontSize: 11.5, color: palette.text3),
                     ),
                     const SizedBox(height: 6),
@@ -590,7 +815,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      '3D 翻页动效',
+                      l10n?.annual_report_motion ?? '3D 翻页动效',
                       style: TextStyle(fontSize: 11.5, color: palette.text3),
                     ),
                     const SizedBox(height: 6),
@@ -609,7 +834,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      '隐私保护档位',
+                      l10n?.annual_report_privacy ?? '隐私保护档位',
                       style: TextStyle(fontSize: 11.5, color: palette.text3),
                     ),
                     const SizedBox(height: 6),
@@ -619,7 +844,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
                       children: [
                         for (final pr in AnnualReportPrivacyLevel.values)
                           _SheetChoiceChip(
-                            label: pr.label,
+                            label: _privacyFullLabel(l10n, pr),
                             selected: pr == currentPrivacy,
                             palette: palette,
                             onTap: () => _controller.setPrivacyLevel(pr),

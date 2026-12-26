@@ -11418,6 +11418,286 @@ class L10n {
       args: [],
     );
   }
+
+  /// `Annual Reading Report`
+  String get annual_report_title {
+    return Intl.message(
+      'Annual Reading Report',
+      name: 'annual_report_title',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Revisit your yearly gallery journey and favorites`
+  String get annual_report_subtitle {
+    return Intl.message(
+      'Revisit your yearly gallery journey and favorites',
+      name: 'annual_report_subtitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{year} Archive`
+  String annual_report_year_archive(Object year) {
+    return Intl.message(
+      '$year Archive',
+      name: 'annual_report_year_archive',
+      desc: '',
+      args: [year],
+    );
+  }
+
+  /// `Select Report Year`
+  String get annual_report_select_year {
+    return Intl.message(
+      'Select Report Year',
+      name: 'annual_report_select_year',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Preparing your {year} annual archive…`
+  String annual_report_loading(Object year) {
+    return Intl.message(
+      'Preparing your $year annual archive…',
+      name: 'annual_report_loading',
+      desc: '',
+      args: [year],
+    );
+  }
+
+  /// `Retry`
+  String get annual_report_retry {
+    return Intl.message(
+      'Retry',
+      name: 'annual_report_retry',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Appearance & Motion`
+  String get annual_report_appearance {
+    return Intl.message(
+      'Appearance & Motion',
+      name: 'annual_report_appearance',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Theme`
+  String get annual_report_theme {
+    return Intl.message(
+      'Theme',
+      name: 'annual_report_theme',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `3D Page Motion`
+  String get annual_report_motion {
+    return Intl.message(
+      '3D Page Motion',
+      name: 'annual_report_motion',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Privacy Shield`
+  String get annual_report_privacy {
+    return Intl.message(
+      'Privacy Shield',
+      name: 'annual_report_privacy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Full Explicit`
+  String get annual_report_privacy_normal {
+    return Intl.message(
+      'Full Explicit',
+      name: 'annual_report_privacy_normal',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Soft Blur`
+  String get annual_report_privacy_soft {
+    return Intl.message(
+      'Soft Blur',
+      name: 'annual_report_privacy_soft',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Safe Share`
+  String get annual_report_privacy_strict {
+    return Intl.message(
+      'Safe Share',
+      name: 'annual_report_privacy_strict',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Full`
+  String get annual_report_privacy_short_normal {
+    return Intl.message(
+      'Full',
+      name: 'annual_report_privacy_short_normal',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Blur`
+  String get annual_report_privacy_short_soft {
+    return Intl.message(
+      'Blur',
+      name: 'annual_report_privacy_short_soft',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Safe`
+  String get annual_report_privacy_short_strict {
+    return Intl.message(
+      'Safe',
+      name: 'annual_report_privacy_short_strict',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Save Card`
+  String get annual_report_export_certificate {
+    return Intl.message(
+      'Save Card',
+      name: 'annual_report_export_certificate',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Export Wide Board`
+  String get annual_report_export_wide {
+    return Intl.message(
+      'Export Wide Board',
+      name: 'annual_report_export_wide',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Export Long Sheet`
+  String get annual_report_export_long {
+    return Intl.message(
+      'Export Long Sheet',
+      name: 'annual_report_export_long',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Share Image`
+  String get annual_report_share {
+    return Intl.message(
+      'Share Image',
+      name: 'annual_report_share',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Rendering high-res PNG…`
+  String get annual_report_exporting {
+    return Intl.message(
+      'Rendering high-res PNG…',
+      name: 'annual_report_exporting',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Saved to Photos`
+  String get annual_report_export_saved_gallery {
+    return Intl.message(
+      'Saved to Photos',
+      name: 'annual_report_export_saved_gallery',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Saved to: {path}`
+  String annual_report_export_saved_path(Object path) {
+    return Intl.message(
+      'Saved to: $path',
+      name: 'annual_report_export_saved_path',
+      desc: '',
+      args: [path],
+    );
+  }
+
+  /// `Photo library permission denied. Please enable it in Settings.`
+  String get annual_report_export_permission_denied {
+    return Intl.message(
+      'Photo library permission denied. Please enable it in Settings.',
+      name: 'annual_report_export_permission_denied',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Failed to export image. Please try again.`
+  String get annual_report_export_failed {
+    return Intl.message(
+      'Failed to export image. Please try again.',
+      name: 'annual_report_export_failed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No reading records found for {year}`
+  String annual_report_empty_title(Object year) {
+    return Intl.message(
+      'No reading records found for $year',
+      name: 'annual_report_empty_title',
+      desc: '',
+      args: [year],
+    );
+  }
+
+  /// `View Full Year Summary →`
+  String get annual_report_view_full_summary {
+    return Intl.message(
+      'View Full Year Summary →',
+      name: 'annual_report_view_full_summary',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Back to Cover`
+  String get annual_report_replay {
+    return Intl.message(
+      'Back to Cover',
+      name: 'annual_report_replay',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<L10n> {

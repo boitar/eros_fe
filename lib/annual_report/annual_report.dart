@@ -13,3 +13,4 @@ export 'ui/annual_report_adaptive.dart';
 export 'ui/annual_report_controller.dart';
 export 'ui/annual_report_page.dart';
 export 'ui/annual_report_theme.dart';
+export 'ui/poster_exporter.dart';

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:eros_fe/generated/l10n.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show Colors;
 
@@ -2428,6 +2429,7 @@ class PosterCardSlide extends StatelessWidget {
     required this.onCyclePrivacy,
     required this.onJumpToSummary,
     this.onExportPoster,
+    this.onSharePoster,
   });
 
   final int year;
@@ -2440,9 +2442,11 @@ class PosterCardSlide extends StatelessWidget {
   final VoidCallback onCyclePrivacy;
   final VoidCallback onJumpToSummary;
   final VoidCallback? onExportPoster;
+  final VoidCallback? onSharePoster;
 
   @override
   Widget build(BuildContext context) {
+    final l10n = L10n.maybeOf(context);
     final isStrict = privacyLevel == AnnualReportPrivacyLevel.strict;
     final title = isStrict ? report.titles.safe : report.titles.normal;
     final covers = report.topCreators
@@ -2619,7 +2623,7 @@ class PosterCardSlide extends StatelessWidget {
                 color: palette.accent,
                 onPressed: onExportPoster ?? () {},
                 child: Text(
-                  onExportPoster != null ? '存这张鉴定卡' : '鉴定卡已就绪',
+                  l10n?.annual_report_export_certificate ?? '存这张鉴定卡',
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w800,
@@ -2628,14 +2632,31 @@ class PosterCardSlide extends StatelessWidget {
                 ),
               ),
             ),
+            if (onSharePoster != null) ...[
+              const SizedBox(width: 8),
+              CupertinoButton(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                borderRadius: BorderRadius.circular(12),
+                color: palette.bgElev,
+                onPressed: onSharePoster,
+                child: Text(
+                  l10n?.annual_report_share ?? '分享图片',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: palette.text1,
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(width: 8),
             CupertinoButton(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
               borderRadius: BorderRadius.circular(12),
               color: palette.bgElev,
               onPressed: onCyclePrivacy,
               child: Text(
-                '当前：${privacyLevel.shortLabel}',
+                privacyLevel.shortLabel,
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
@@ -2652,7 +2673,7 @@ class PosterCardSlide extends StatelessWidget {
           color: palette.bgElev,
           onPressed: onJumpToSummary,
           child: Text(
-            '查看全年完整一图流 →',
+            l10n?.annual_report_view_full_summary ?? '查看全年完整一图流 →',
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
@@ -2723,6 +2744,7 @@ class FullYearSummarySlide extends StatelessWidget {
     required this.onReplay,
     this.onExportWide,
     this.onExportLong,
+    this.onShareSummary,
   });
 
   final int year;
@@ -2737,9 +2759,11 @@ class FullYearSummarySlide extends StatelessWidget {
   final VoidCallback onReplay;
   final VoidCallback? onExportWide;
   final VoidCallback? onExportLong;
+  final VoidCallback? onShareSummary;
 
   @override
   Widget build(BuildContext context) {
+    final l10n = L10n.maybeOf(context);
     final pad = layout.safePadding;
     final isStrict = privacyLevel == AnnualReportPrivacyLevel.strict;
     final title = isStrict ? report.titles.safe : report.titles.normal;
@@ -2991,17 +3015,16 @@ class FullYearSummarySlide extends StatelessWidget {
 
     Widget bentoContent;
     if (useTwoColBento) {
-      final horizMargin = layout.isBookFolded ? 0.0 : 18.0;
-      final leftW = math.max(120.0, layout.leftPaneWidth - horizMargin);
-      final rightW = math.max(120.0, layout.rightPaneWidth - horizMargin);
+      final leftFlex = math.max(1, (layout.leftPaneWidth * 10).round());
+      final rightFlex = math.max(1, (layout.rightPaneWidth * 10).round());
       bentoContent = Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: leftW,
+          Expanded(
+            flex: leftFlex,
             child: Padding(
               padding: EdgeInsets.symmetric(
-                horizontal: layout.isBookFolded ? 16 : 6,
+                horizontal: layout.isBookFolded ? 12 : 6,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3010,11 +3033,11 @@ class FullYearSummarySlide extends StatelessWidget {
             ),
           ),
           SizedBox(width: layout.verticalHingeGap),
-          SizedBox(
-            width: rightW,
+          Expanded(
+            flex: rightFlex,
             child: Padding(
               padding: EdgeInsets.symmetric(
-                horizontal: layout.isBookFolded ? 16 : 6,
+                horizontal: layout.isBookFolded ? 12 : 6,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3073,28 +3096,35 @@ class FullYearSummarySlide extends StatelessWidget {
                 runSpacing: 6,
                 alignment: WrapAlignment.center,
                 children: [
-                  if (useTwoColBento && onExportWide != null)
+                  if (onExportWide != null)
                     _SmallActionPill(
-                      label: '存宽屏长图',
-                      primary: true,
+                      label: l10n?.annual_report_export_wide ?? '导出横屏全景图',
+                      primary: useTwoColBento,
                       palette: palette,
                       onTap: onExportWide!,
-                    )
-                  else if (onExportLong != null)
+                    ),
+                  if (onExportLong != null)
                     _SmallActionPill(
-                      label: '保存一图流',
-                      primary: true,
+                      label: l10n?.annual_report_export_long ?? '导出竖版长图',
+                      primary: !useTwoColBento,
                       palette: palette,
                       onTap: onExportLong!,
                     ),
+                  if (onShareSummary != null)
+                    _SmallActionPill(
+                      label: l10n?.annual_report_share ?? '分享图片',
+                      primary: false,
+                      palette: palette,
+                      onTap: onShareSummary!,
+                    ),
                   _SmallActionPill(
-                    label: '隐私：${privacyLevel.shortLabel}',
+                    label: privacyLevel.shortLabel,
                     primary: false,
                     palette: palette,
                     onTap: onCyclePrivacy,
                   ),
                   _SmallActionPill(
-                    label: '回到封面重看',
+                    label: l10n?.annual_report_replay ?? '回到封面重看',
                     primary: false,
                     palette: palette,
                     onTap: onReplay,
@@ -3198,7 +3228,8 @@ class AnnualReportEmptyView extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  '$year 年还没有留下翻阅痕迹',
+                  L10n.maybeOf(context)?.annual_report_empty_title(year) ??
+                      '$year 年还没有留下翻阅痕迹',
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w900,

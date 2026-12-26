@@ -2,6 +2,7 @@ import 'package:eros_fe/adaptive/native_navigation.dart';
 import 'package:eros_fe/adaptive/native_single_bar_edge.dart';
 import 'package:eros_fe/adaptive/native_top_header.dart';
 import 'package:eros_fe/common/controller/history_controller.dart';
+import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/debug/offline_history.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/pages/tab/controller/history_view_controller.dart';
@@ -82,7 +83,10 @@ class _HistoryTabState extends State<HistoryTab> {
   @override
   Widget build(BuildContext context) {
     logger.t('build Historyview');
-    final String _title = L10n.of(context).tab_history;
+    final L10n l10n = L10n.of(context);
+    final String _title = l10n.tab_history;
+    final bool safeMode = Get.isRegistered<EhSettingService>() &&
+        Get.find<EhSettingService>().isSafeMode.value;
 
     bool isRefresh = false;
     final navigationBar = CupertinoNavigationBar(
@@ -95,6 +99,14 @@ class _HistoryTabState extends State<HistoryTab> {
         mainAxisAlignment: MainAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (!safeMode)
+            CupertinoButton(
+              key: const ValueKey<String>('history-annual-report-button'),
+              minimumSize: const Size.square(40),
+              padding: const EdgeInsets.all(0),
+              child: const EhSvgIcon(CupertinoIcons.sparkles, size: 22),
+              onPressed: () => Get.toNamed<void>(EHRoutes.annualReport),
+            ),
           if (GetPlatform.isDesktop)
             StatefulBuilder(
               builder: (context, setState) {
@@ -191,9 +203,16 @@ class _HistoryTabState extends State<HistoryTab> {
         title: _title,
         actions: [
           if (isTab) ...Get.find<TabHomeController>().nativeHiddenTabActions,
+          if (!safeMode)
+            NativeNavigationAction(
+              id: 'history.annualReport',
+              title: l10n.annual_report_title,
+              symbol: 'sparkles',
+              onPressed: () => Get.toNamed<void>(EHRoutes.annualReport),
+            ),
           NativeNavigationAction(
             id: 'history.clear',
-            title: L10n.of(context).t_Clear_all_history,
+            title: l10n.t_Clear_all_history,
             symbol: 'trash',
             onPressed: controller.clearHistory,
           ),
