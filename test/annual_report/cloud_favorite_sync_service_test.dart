@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:eros_fe/annual_report/annual_report.dart';
 import 'package:eros_fe/const/const.dart';
@@ -563,6 +565,147 @@ void main() {
       final updated = (await store.getCloudFavoritesByGids('u1', const ['901']))['901'];
       expect(updated?.favcat, '2');
       expect(updated?.favNote, 'updated-note');
+    });
+
+    test('serializes concurrent sync across separate CloudFavoriteSyncService instances for same account', () async {
+      final store = InMemoryAnnualReportStore();
+      final firstPageGate = Completer<void>();
+      final events = <String>[];
+
+      final fetcher1 = _MockFetcher((query, _) async {
+        if (query['inline_set'] == 'fs_p') {
+          events.add('s1:restore_fs_p');
+          return FavoritePageResponse(statusCode: 200, body: _favPageHtml(orderByFavorited: false, rows: const []));
+        }
+        if (query['inline_set'] == 'fs_f') {
+          events.add('s1:switch_fs_f');
+          await firstPageGate.future;
+          return FavoritePageResponse(
+            statusCode: 200,
+            body: _favPageHtml(
+              orderByFavorited: true,
+              rows: const [_FavRowFixture(gid: '1001', favUtc: '2026-07-01 10:00')],
+            ),
+          );
+        }
+        events.add('s1:first_page');
+        return FavoritePageResponse(
+          statusCode: 200,
+          body: _favPageHtml(
+            orderByFavorited: false,
+            rows: const [_FavRowFixture(gid: '1001', favUtc: '2026-07-01 10:00')],
+          ),
+        );
+      });
+
+      final fetcher2 = _MockFetcher((query, _) async {
+        events.add('s2:first_page');
+        return FavoritePageResponse(
+          statusCode: 200,
+          body: _favPageHtml(
+            orderByFavorited: true,
+            rows: const [_FavRowFixture(gid: '1001', favUtc: '2026-07-01 10:00')],
+          ),
+        );
+      });
+
+      final s1 = CloudFavoriteSyncService(
+        store: store,
+        fetcher: fetcher1,
+        clock: () => DateTime(2026, 12, 25),
+        pageDelay: noDelay,
+      );
+      final s2 = CloudFavoriteSyncService(
+        store: store,
+        fetcher: fetcher2,
+        clock: () => DateTime(2026, 12, 25),
+        pageDelay: noDelay,
+      );
+
+      final f1 = s1.syncFavorites(memberId: 'u_lock_shared', year: 2026);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      final f2 = s2.syncFavorites(memberId: 'u_lock_shared', year: 2026);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      // 在 s1 释放前，s2 绝不能发出首包请求
+      expect(events, const ['s1:first_page', 's1:switch_fs_f']);
+
+      firstPageGate.complete();
+      await Future.wait([f1, f2]);
+
+      expect(events.indexOf('s1:restore_fs_p'), lessThan(events.indexOf('s2:first_page')));
+    });
+
+    test('persists pendingRestorePostedOrder before fs_f and forces fs_p restore after simulated crash', () async {
+      final store = InMemoryAnnualReportStore();
+
+      // 模拟上次进程切到 fs_f 后崩溃（未及执行 finally 还原，但已落盘 pendingRestorePostedOrder = true）
+      await store.putSyncMeta(
+        AnnualReportSyncMeta(
+          memberId: 'u_crash',
+          year: 2026,
+          pendingRestorePostedOrder: true,
+        ),
+      );
+
+      final fetcher = _MockFetcher((query, _) async {
+        if (query['inline_set'] == 'fs_p') {
+          return FavoritePageResponse(
+            statusCode: 200,
+            body: _favPageHtml(orderByFavorited: false, rows: const []),
+          );
+        }
+        // 重启后远端停留在 fs_f（orderByFavorited: true）
+        return FavoritePageResponse(
+          statusCode: 200,
+          body: _favPageHtml(
+            orderByFavorited: true,
+            rows: const [_FavRowFixture(gid: '2001', favUtc: '2026-09-01 10:00')],
+          ),
+        );
+      });
+
+      final service = CloudFavoriteSyncService(
+        store: store,
+        fetcher: fetcher,
+        clock: () => DateTime(2026, 12, 25),
+        pageDelay: noDelay,
+      );
+
+      final result = await service.syncFavorites(memberId: 'u_crash', year: 2026);
+      expect(result.status, CloudFavoriteSyncStatus.completed);
+      expect(result.restoredPostedOrder, isTrue);
+      expect(fetcher.requests.any((r) => r['inline_set'] == 'fs_p'), isTrue);
+      final meta = await store.getSyncMeta('u_crash', 2026);
+      expect(meta?.pendingRestorePostedOrder, isFalse);
+    });
+
+    test('does not seal past year when rows were parsed without any valid favTime', () async {
+      final store = InMemoryAnnualReportStore();
+      // 模拟 E-Hentai HTML 结构变更：能解析出画廊条目，但一条 Favorited 时间都没解析出来
+      final brokenFavTimeHtml = _favPageHtml(
+        orderByFavorited: true,
+        rows: const [_FavRowFixture(gid: '3001', favUtc: 'invalid-date-format')],
+      ).replaceAll('Favorited:', 'ChangedLayout:');
+      final fetcher = _MockFetcher(
+        (_, _) async => FavoritePageResponse(
+          statusCode: 200,
+          body: brokenFavTimeHtml,
+        ),
+      );
+      final service = CloudFavoriteSyncService(
+        store: store,
+        fetcher: fetcher,
+        clock: () => DateTime(2026, 12, 25),
+        pageDelay: noDelay,
+      );
+
+      final result = await service.syncFavorites(memberId: 'u_broken', year: 2024);
+      expect(result.status, CloudFavoriteSyncStatus.completed);
+      expect(result.savedRecordsCount, 1);
+      expect(result.yearSealed, isFalse);
+      final meta = await store.getSyncMeta('u_broken', 2024);
+      expect(meta?.yearSealed, isFalse);
     });
   });
 }

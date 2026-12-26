@@ -603,10 +603,83 @@ void main() {
       // 顶部摄像头遮挡（bottom=38 + 6 = 44）自动撑开顶部安全区
       expect(spec.safePadding.top, greaterThanOrEqualTo(44));
     });
+
+    test('duoOuter ignores corner occlusion inside right vertical bar (real iPhone Duo 466x678)', () {
+      const env = AdaptiveEnvironmentSnapshot(
+        size: Size(466, 678),
+        safeArea: EdgeInsets.fromLTRB(0, 24, 84, 34),
+        systemBarEdge: 'right',
+        duoVerticalBar: true,
+        reservedRegions: <AdaptiveRegion>[
+          AdaptiveRegion(
+            frame: Rect.fromLTWH(382, 0, 84, 174),
+            kind: AdaptiveRegionKind.occlusion,
+            active: true,
+          ),
+          AdaptiveRegion(
+            frame: Rect.fromLTWH(399.67, 29.33, 37, 37),
+            kind: AdaptiveRegionKind.occlusion,
+            active: true,
+          ),
+        ],
+      );
+      final spec = AnnualReportLayoutSpec.resolve(env, env.size);
+      expect(spec.formFactor, AnnualReportFormFactor.duoOuter);
+      expect(spec.safePadding.top, 24);
+      expect(spec.safePadding.right, 84);
+      expect(spec.safePadding.left, 0);
+      expect(spec.safePadding.bottom, 34);
+    });
+
+    test('bookFolded & tabletop align exact hinge coordinates under asymmetric safe areas', () {
+      // 1) Book folded with asymmetric right vertical bar (left=0, right=84), hinge at x=[438, 462]
+      const bookEnv = AdaptiveEnvironmentSnapshot(
+        size: Size(900, 740),
+        safeArea: EdgeInsets.fromLTRB(0, 20, 84, 20),
+        reservedRegions: <AdaptiveRegion>[
+          AdaptiveRegion(
+            frame: Rect.fromLTWH(438, 0, 24, 740),
+            kind: AdaptiveRegionKind.division,
+            active: true,
+          ),
+        ],
+      );
+      final bookSpec = AnnualReportLayoutSpec.resolve(bookEnv, bookEnv.size);
+      expect(bookSpec.formFactor, AnnualReportFormFactor.bookFolded);
+      expect(bookSpec.safePadding.left + bookSpec.leftPaneWidth, closeTo(438.0, 0.01));
+      expect(bookSpec.verticalHingeGap, closeTo(24.0, 0.01));
+      expect(
+        bookSpec.safePadding.left + bookSpec.leftPaneWidth + bookSpec.verticalHingeGap,
+        closeTo(462.0, 0.01),
+      );
+      expect(bookSpec.rightPaneWidth, closeTo(900 - 84 - 462, 0.01));
+
+      // 2) Tabletop with asymmetric top=59, bottom=34, hinge at y=[398, 422]
+      const tableEnv = AdaptiveEnvironmentSnapshot(
+        size: Size(760, 820),
+        safeArea: EdgeInsets.fromLTRB(0, 59, 0, 34),
+        reservedRegions: <AdaptiveRegion>[
+          AdaptiveRegion(
+            frame: Rect.fromLTWH(0, 398, 760, 24),
+            kind: AdaptiveRegionKind.division,
+            active: true,
+          ),
+        ],
+      );
+      final tableSpec = AnnualReportLayoutSpec.resolve(tableEnv, tableEnv.size);
+      expect(tableSpec.formFactor, AnnualReportFormFactor.tabletop);
+      expect(tableSpec.safePadding.top + tableSpec.topPaneHeight, closeTo(398.0, 0.01));
+      expect(tableSpec.horizontalHingeGap, closeTo(24.0, 0.01));
+      expect(
+        tableSpec.safePadding.top + tableSpec.topPaneHeight + tableSpec.horizontalHingeGap,
+        closeTo(422.0, 0.01),
+      );
+      expect(tableSpec.bottomPaneHeight, closeTo(820 - 34 - 422, 0.01));
+    });
   });
 
   group('AnnualReportController', () {
-    test('forces strict privacy in safe mode and disables cloud sync when logged out', () {
+    test('forces strict privacy in safe mode and locks against cycling or switching', () {
       final repo = _FakeRepository(
         reportBuilder: (cfg) => _buildSampleReport(config: cfg),
         seedPreviews: const <CloudFavoritePreviewItem>[],
@@ -619,6 +692,12 @@ void main() {
       );
       controller.onInit();
 
+      expect(controller.privacyLevel.value, AnnualReportPrivacyLevel.strict);
+      controller.cyclePrivacyLevel();
+      expect(controller.privacyLevel.value, AnnualReportPrivacyLevel.strict);
+      controller.setPrivacyLevel(AnnualReportPrivacyLevel.normal);
+      expect(controller.privacyLevel.value, AnnualReportPrivacyLevel.strict);
+      controller.setPrivacyLevel(AnnualReportPrivacyLevel.soft);
       expect(controller.privacyLevel.value, AnnualReportPrivacyLevel.strict);
       expect(controller.canSyncCloud, isFalse);
       expect(controller.allowCloudSync.value, isFalse);

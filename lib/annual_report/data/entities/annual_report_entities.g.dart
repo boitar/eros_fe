@@ -3446,14 +3446,19 @@ const AnnualReportSyncMetaSchema = CollectionSchema(
       name: r'memberId',
       type: IsarType.string,
     ),
-    r'resumeCursor': PropertySchema(
+    r'pendingRestorePostedOrder': PropertySchema(
       id: 6,
+      name: r'pendingRestorePostedOrder',
+      type: IsarType.bool,
+    ),
+    r'resumeCursor': PropertySchema(
+      id: 7,
       name: r'resumeCursor',
       type: IsarType.string,
     ),
-    r'year': PropertySchema(id: 7, name: r'year', type: IsarType.long),
+    r'year': PropertySchema(id: 8, name: r'year', type: IsarType.long),
     r'yearSealed': PropertySchema(
-      id: 8,
+      id: 9,
       name: r'yearSealed',
       type: IsarType.bool,
     ),
@@ -3533,9 +3538,10 @@ void _annualReportSyncMetaSerialize(
   writer.writeLong(offsets[3], object.lastSyncTime);
   writer.writeLong(offsets[4], object.lastSyncedPages);
   writer.writeString(offsets[5], object.memberId);
-  writer.writeString(offsets[6], object.resumeCursor);
-  writer.writeLong(offsets[7], object.year);
-  writer.writeBool(offsets[8], object.yearSealed);
+  writer.writeBool(offsets[6], object.pendingRestorePostedOrder);
+  writer.writeString(offsets[7], object.resumeCursor);
+  writer.writeLong(offsets[8], object.year);
+  writer.writeBool(offsets[9], object.yearSealed);
 }
 
 AnnualReportSyncMeta _annualReportSyncMetaDeserialize(
@@ -3552,9 +3558,10 @@ AnnualReportSyncMeta _annualReportSyncMetaDeserialize(
     lastSyncTime: reader.readLongOrNull(offsets[3]),
     lastSyncedPages: reader.readLongOrNull(offsets[4]) ?? 0,
     memberId: reader.readString(offsets[5]),
-    resumeCursor: reader.readStringOrNull(offsets[6]),
-    year: reader.readLong(offsets[7]),
-    yearSealed: reader.readBoolOrNull(offsets[8]) ?? false,
+    pendingRestorePostedOrder: reader.readBoolOrNull(offsets[6]) ?? false,
+    resumeCursor: reader.readStringOrNull(offsets[7]),
+    year: reader.readLong(offsets[8]),
+    yearSealed: reader.readBoolOrNull(offsets[9]) ?? false,
   );
   return object;
 }
@@ -3579,10 +3586,12 @@ P _annualReportSyncMetaDeserializeProp<P>(
     case 5:
       return (reader.readString(offset)) as P;
     case 6:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readBoolOrNull(offset) ?? false) as P;
     case 7:
-      return (reader.readLong(offset)) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 8:
+      return (reader.readLong(offset)) as P;
+    case 9:
       return (reader.readBoolOrNull(offset) ?? false) as P;
     default:
       throw IsarError('Unknown property with id $propertyId');
@@ -4905,6 +4914,22 @@ extension AnnualReportSyncMetaQueryFilter
     AnnualReportSyncMeta,
     QAfterFilterCondition
   >
+  pendingRestorePostedOrderEqualTo(bool value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.equalTo(
+          property: r'pendingRestorePostedOrder',
+          value: value,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<
+    AnnualReportSyncMeta,
+    AnnualReportSyncMeta,
+    QAfterFilterCondition
+  >
   resumeCursorIsNull() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
@@ -5295,6 +5320,20 @@ extension AnnualReportSyncMetaQuerySortBy
   }
 
   QueryBuilder<AnnualReportSyncMeta, AnnualReportSyncMeta, QAfterSortBy>
+  sortByPendingRestorePostedOrder() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'pendingRestorePostedOrder', Sort.asc);
+    });
+  }
+
+  QueryBuilder<AnnualReportSyncMeta, AnnualReportSyncMeta, QAfterSortBy>
+  sortByPendingRestorePostedOrderDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'pendingRestorePostedOrder', Sort.desc);
+    });
+  }
+
+  QueryBuilder<AnnualReportSyncMeta, AnnualReportSyncMeta, QAfterSortBy>
   sortByResumeCursor() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'resumeCursor', Sort.asc);
@@ -5438,6 +5477,20 @@ extension AnnualReportSyncMetaQuerySortThenBy
   }
 
   QueryBuilder<AnnualReportSyncMeta, AnnualReportSyncMeta, QAfterSortBy>
+  thenByPendingRestorePostedOrder() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'pendingRestorePostedOrder', Sort.asc);
+    });
+  }
+
+  QueryBuilder<AnnualReportSyncMeta, AnnualReportSyncMeta, QAfterSortBy>
+  thenByPendingRestorePostedOrderDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'pendingRestorePostedOrder', Sort.desc);
+    });
+  }
+
+  QueryBuilder<AnnualReportSyncMeta, AnnualReportSyncMeta, QAfterSortBy>
   thenByResumeCursor() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'resumeCursor', Sort.asc);
@@ -5528,6 +5581,13 @@ extension AnnualReportSyncMetaQueryWhereDistinct
   }
 
   QueryBuilder<AnnualReportSyncMeta, AnnualReportSyncMeta, QDistinct>
+  distinctByPendingRestorePostedOrder() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'pendingRestorePostedOrder');
+    });
+  }
+
+  QueryBuilder<AnnualReportSyncMeta, AnnualReportSyncMeta, QDistinct>
   distinctByResumeCursor({bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'resumeCursor', caseSensitive: caseSensitive);
@@ -5601,6 +5661,13 @@ extension AnnualReportSyncMetaQueryProperty
   memberIdProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'memberId');
+    });
+  }
+
+  QueryBuilder<AnnualReportSyncMeta, bool, QQueryOperations>
+  pendingRestorePostedOrderProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'pendingRestorePostedOrder');
     });
   }
 

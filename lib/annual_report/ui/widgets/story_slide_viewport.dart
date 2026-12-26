@@ -8,13 +8,23 @@ import 'package:flutter/widgets.dart';
 import '../annual_report_adaptive.dart';
 import '../annual_report_theme.dart';
 
-/// 供外部控制器命令式跳页的控制句柄。
+/// 供外部控制器命令式跳页与焦点恢复的控制句柄。
 class StorySlideViewportController {
   void Function(int index)? _snapHandler;
+  VoidCallback? _focusHandler;
 
   void snapTo(int index) {
     _snapHandler?.call(index);
   }
+
+  /// 在弹射台等全屏浮层关闭后，把键盘焦点交还故事流以恢复方向键翻页。
+  void requestFocus() {
+    _focusHandler?.call();
+  }
+}
+
+class _ParticleRepaintNotifier extends ChangeNotifier {
+  void tick() => notifyListeners();
 }
 
 class _AmbientParticle {
@@ -82,6 +92,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
 
   late final Ticker _ticker;
   final FocusNode _focusNode = FocusNode();
+  final _ParticleRepaintNotifier _particleNotifier = _ParticleRepaintNotifier();
   final math.Random _rng = math.Random(2026);
   List<_AmbientParticle> _particles = <_AmbientParticle>[];
   Size _lastParticleSize = Size.zero;
@@ -94,6 +105,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
   bool _isScrubbing = false;
   double _dragStartPos = 0.0;
   double _dragDeltaPx = 0.0;
+  double _topPullOverscroll = 0.0;
   int _lastWheelMs = 0;
   Duration? _lastElapsed;
 
@@ -103,6 +115,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
   void initState() {
     super.initState();
     widget.controller._snapHandler = _snapTo;
+    widget.controller._focusHandler = _requestFocus;
     _ticker = createTicker(_onTick)..start();
   }
 
@@ -111,7 +124,9 @@ class _StorySlideViewportState extends State<StorySlideViewport>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller._snapHandler = null;
+      oldWidget.controller._focusHandler = null;
       widget.controller._snapHandler = _snapTo;
+      widget.controller._focusHandler = _requestFocus;
     }
     if (_target > _maxIndex) {
       _target = _maxIndex;
@@ -122,9 +137,17 @@ class _StorySlideViewportState extends State<StorySlideViewport>
   @override
   void dispose() {
     widget.controller._snapHandler = null;
+    widget.controller._focusHandler = null;
     _ticker.dispose();
+    _particleNotifier.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  void _requestFocus() {
+    if (mounted) {
+      _focusNode.requestFocus();
+    }
   }
 
   void _snapTo(int index) {
@@ -178,13 +201,13 @@ class _StorySlideViewportState extends State<StorySlideViewport>
       return;
     }
 
-    var changed = false;
+    var posChanged = false;
     if (!_isDragging && !_isScrubbing) {
       final diff = _target - _pos;
       if (diff.abs() > 0.0012 || _velocity.abs() > 0.006) {
         _velocity += (diff * 195 - _velocity * 24) * dt;
         _pos += _velocity * dt;
-        changed = true;
+        posChanged = true;
         if ((_target - _pos).abs() < 0.0018 && _velocity.abs() < 0.008) {
           _pos = _target.toDouble();
           _velocity = 0.0;
@@ -197,11 +220,11 @@ class _StorySlideViewportState extends State<StorySlideViewport>
       } else if (_settledIndex != _target) {
         _settledIndex = _target;
         widget.onSettledChanged(_settledIndex);
-        changed = true;
+        posChanged = true;
       }
     }
 
-    // 更新漂浮微粒
+    // 漂浮微粒只驱动独立 RepaintBoundary 重绘，绝不触发整棵故事流 Widget 树 setState。
     if (!_lastParticleSize.isEmpty && _particles.isNotEmpty) {
       final boost = (_velocity * 48).clamp(-260.0, 260.0);
       for (final p in _particles) {
@@ -218,12 +241,45 @@ class _StorySlideViewportState extends State<StorySlideViewport>
           p.x = -8;
         }
       }
-      changed = true;
+      _particleNotifier.tick();
     }
 
-    if (changed && mounted) {
+    if (posChanged && mounted) {
       setState(() {});
     }
+  }
+
+  bool _handleSummaryScrollNotification(ScrollNotification notification) {
+    if (widget.layout.isHorizontalNav ||
+        !widget.interactionEnabled ||
+        _settledIndex != _maxIndex ||
+        _maxIndex <= 0) {
+      return false;
+    }
+    if (notification is OverscrollNotification) {
+      // ClampingScrollPhysics 到顶继续下拉会产生负 overscroll。
+      if (notification.overscroll < 0 &&
+          notification.metrics.pixels <= notification.metrics.minScrollExtent + 1) {
+        _topPullOverscroll += notification.overscroll;
+        if (_topPullOverscroll <= -52.0) {
+          _topPullOverscroll = 0.0;
+          _snapTo(_maxIndex - 1);
+        }
+      } else {
+        _topPullOverscroll = 0.0;
+      }
+    } else if (notification is ScrollUpdateNotification) {
+      // BouncingScrollPhysics 下拉越界回到上一页。
+      if (notification.metrics.pixels < -48.0) {
+        _topPullOverscroll = 0.0;
+        _snapTo(_maxIndex - 1);
+      } else if (notification.metrics.pixels > 2.0) {
+        _topPullOverscroll = 0.0;
+      }
+    } else if (notification is ScrollEndNotification) {
+      _topPullOverscroll = 0.0;
+    }
+    return false;
   }
 
   bool _summaryCanScrollInDirection(double deltaY) {
@@ -357,15 +413,17 @@ class _StorySlideViewportState extends State<StorySlideViewport>
             Widget viewport = Stack(
               fit: StackFit.expand,
               children: [
-                // 动态环境光球 + 漂浮微粒
+                // 独立 RepaintBoundary 隔离背景光球与漂浮微粒重绘
                 IgnorePointer(
-                  child: CustomPaint(
-                    painter: _AmbientStagePainter(
-                      pos: _pos,
-                      maxIndex: _maxIndex,
-                      orbs: _slideOrbs,
-                      particles: _particles,
-                      palette: widget.palette,
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _AmbientStagePainter(
+                        posProvider: () => _pos,
+                        orbs: _slideOrbs,
+                        particles: _particles,
+                        palette: widget.palette,
+                        repaint: _particleNotifier,
+                      ),
                     ),
                   ),
                 ),
@@ -378,7 +436,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
               ],
             );
 
-            // 挂接单轴手势（不阻断末页竖向列表滚动与按钮点击）
+            // 挂接单轴手势（竖屏末页监听顶部下拽回第 8 页，不抢内部正常滚动）
             if (horiz) {
               viewport = GestureDetector(
                 behavior: HitTestBehavior.translucent,
@@ -388,14 +446,19 @@ class _StorySlideViewportState extends State<StorySlideViewport>
                 child: viewport,
               );
             } else {
-              viewport = GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onVerticalDragStart: _settledIndex == _maxIndex ? null : _onDragStart,
-                onVerticalDragUpdate: _settledIndex == _maxIndex
-                    ? null
-                    : (d) => _onDragUpdate(d, size),
-                onVerticalDragEnd: _settledIndex == _maxIndex ? null : _onDragEnd,
-                child: viewport,
+              viewport = NotificationListener<ScrollNotification>(
+                onNotification: _handleSummaryScrollNotification,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onVerticalDragStart:
+                      _settledIndex == _maxIndex ? null : _onDragStart,
+                  onVerticalDragUpdate: _settledIndex == _maxIndex
+                      ? null
+                      : (d) => _onDragUpdate(d, size),
+                  onVerticalDragEnd:
+                      _settledIndex == _maxIndex ? null : _onDragEnd,
+                  child: viewport,
+                ),
               );
             }
 
@@ -705,21 +768,21 @@ class _RectClipper extends CustomClipper<RRect> {
 
 class _AmbientStagePainter extends CustomPainter {
   const _AmbientStagePainter({
-    required this.pos,
-    required this.maxIndex,
+    required this.posProvider,
     required this.orbs,
     required this.particles,
     required this.palette,
-  });
+    required Listenable repaint,
+  }) : super(repaint: repaint);
 
-  final double pos;
-  final int maxIndex;
+  final double Function() posProvider;
   final List<List<double>> orbs;
   final List<_AmbientParticle> particles;
   final AnnualReportPalette palette;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final pos = posProvider();
     final lo = pos.floor().clamp(0, orbs.length - 1);
     final hi = pos.ceil().clamp(0, orbs.length - 1);
     final frac = (pos - lo).clamp(0.0, 1.0);
@@ -771,5 +834,7 @@ class _AmbientStagePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _AmbientStagePainter oldDelegate) => true;
+  bool shouldRepaint(covariant _AmbientStagePainter oldDelegate) =>
+      oldDelegate.palette != palette ||
+      oldDelegate.particles != particles;
 }

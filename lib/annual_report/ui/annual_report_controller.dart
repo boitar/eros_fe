@@ -250,10 +250,18 @@ class AnnualReportController extends GetxController {
   }
 
   void setPrivacyLevel(AnnualReportPrivacyLevel level) {
+    if (isSafeModeActive) {
+      privacyLevel.value = AnnualReportPrivacyLevel.strict;
+      return;
+    }
     privacyLevel.value = level;
   }
 
   void cyclePrivacyLevel() {
+    if (isSafeModeActive) {
+      privacyLevel.value = AnnualReportPrivacyLevel.strict;
+      return;
+    }
     privacyLevel.value = privacyLevel.value.next;
   }
 

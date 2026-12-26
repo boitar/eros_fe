@@ -72,6 +72,7 @@ class AnnualReportSyncMeta {
     this.headGid,
     this.resumeCursor,
     this.yearSealed = false,
+    this.pendingRestorePostedOrder = false,
     this.lastSyncTime,
     this.lastSyncedPages = 0,
     this.favcatSummaryJson,
@@ -92,6 +93,10 @@ class AnnualReportSyncMeta {
 
   /// 往年拉取越过年初边界或到达末尾后置为 `true`，后续不再全量重扫。
   bool yearSealed;
+
+  /// 临时切为 `inline_set=fs_f` 前置为 `true`，成功还原 `fs_p` 后清回 `false`；
+  /// 即使进程中途被强杀，下次启动同步也能强制把远端排序还原为 `fs_p`。
+  bool pendingRestorePostedOrder;
 
   int? lastSyncTime;
 

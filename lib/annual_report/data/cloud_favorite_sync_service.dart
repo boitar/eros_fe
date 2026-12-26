@@ -224,7 +224,12 @@ class CloudFavoriteSyncService {
   final int defaultMaxPages;
   final int incrementalStopThreshold;
 
-  final Lock _syncLock = Lock();
+  static final Map<String, Lock> _syncLocksByAccount = <String, Lock>{};
+
+  static Lock _lockForAccount(String accountKey) {
+    final normalized = accountKey.isEmpty ? '__anonymous__' : accountKey;
+    return _syncLocksByAccount.putIfAbsent(normalized, Lock.new);
+  }
 
   static const int _maxPreviewsPerPage = 6;
   static final math.Random _random = math.Random();
@@ -281,9 +286,10 @@ class CloudFavoriteSyncService {
     CancelToken? cancelToken,
     void Function(CloudFavoriteSyncProgress progress)? onProgress,
   }) {
-    return _syncLock.synchronized(
+    final trimmedMemberId = memberId.trim();
+    return _lockForAccount(trimmedMemberId).synchronized(
       () => _runSyncLocked(
-        memberId: memberId.trim(),
+        memberId: trimmedMemberId,
         year: year,
         forceFullSync: forceFullSync,
         maxPages: maxPages ?? defaultMaxPages,
@@ -318,12 +324,30 @@ class CloudFavoriteSyncService {
     final metaYearKey = year ?? 0;
     final isPastYear = year != null && year < currentYear;
     final existingMeta = await store.getSyncMeta(memberId, metaYearKey);
+    final allAccountMetas = await store.getAllSyncMetas(memberId);
+    final hadPendingRestore =
+        (existingMeta?.pendingRestorePostedOrder ?? false) ||
+            allAccountMetas.any((m) => m.pendingRestorePostedOrder);
 
     if (isPastYear &&
         !forceFullSync &&
         existingMeta != null &&
         existingMeta.yearSealed &&
         (existingMeta.resumeCursor?.isEmpty ?? true)) {
+      var restoredFromCrash = false;
+      if (hadPendingRestore) {
+        try {
+          await _fetcher.fetchFavoritesPage(
+            queryParameters: const <String, dynamic>{
+              'inline_set': EHConst.FAV_ORDER_POSTED,
+            },
+          );
+          restoredFromCrash = true;
+          await _clearPendingRestoreFlags(memberId, allAccountMetas);
+        } catch (e) {
+          logger.w('restore pending posted order (fs_p) failed: $e');
+        }
+      }
       final summaries =
           AnnualReportFavcatSummary.decodeList(existingMeta.favcatSummaryJson);
       final progress = CloudFavoriteSyncProgress(
@@ -341,7 +365,7 @@ class CloudFavoriteSyncService {
         pagesFetched: 0,
         savedRecordsCount: 0,
         targetYearMatchedCount: 0,
-        restoredPostedOrder: false,
+        restoredPostedOrder: restoredFromCrash,
         yearSealed: true,
         favcatSummaries: summaries,
       );
@@ -361,8 +385,9 @@ class CloudFavoriteSyncService {
       activeCursor = null;
     }
 
-    bool needRestorePostedOrder = false;
+    bool needRestorePostedOrder = hadPendingRestore;
     bool restoredPostedOrder = false;
+    bool sawUnparsedFavTimePage = false;
     int pagesFetched = 0;
     int savedRecordsCount = 0;
     int targetYearMatchedCount = 0;
@@ -455,6 +480,21 @@ class CloudFavoriteSyncService {
           final bool? isOrderFav = isFavoriteOrder(response.body);
           if (isOrderFav == false) {
             needRestorePostedOrder = true;
+            // 在发出 inline_set=fs_f 之前先落盘崩溃兜底标记，防止进程中途被杀导致远端排序丢失。
+            await store.putSyncMeta(
+              AnnualReportSyncMeta(
+                memberId: memberId,
+                year: metaYearKey,
+                headFavTime: existingMeta?.headFavTime,
+                headGid: existingMeta?.headGid,
+                resumeCursor: activeCursor,
+                yearSealed: yearSealed,
+                pendingRestorePostedOrder: true,
+                lastSyncTime: existingMeta?.lastSyncTime,
+                lastSyncedPages: existingMeta?.lastSyncedPages ?? 0,
+                favcatSummaryJson: existingMeta?.favcatSummaryJson,
+              ),
+            );
             emitProgress(
               CloudFavoriteSyncPhase.switchingOrder,
               message: '检测到收藏夹按发布时间排序，临时切换为按收藏时间读取',
@@ -657,6 +697,10 @@ class CloudFavoriteSyncService {
           }
         }
 
+        if (pageRecords.isNotEmpty && pageMinFavTime == null) {
+          sawUnparsedFavTimePage = true;
+        }
+
         emitProgress(
           CloudFavoriteSyncPhase.fetching,
           newlyDiscoveredPreviews:
@@ -672,7 +716,7 @@ class CloudFavoriteSyncService {
             pageMinFavTime != null &&
             pageMinFavTime < lowerBoundMs) {
           nextCursorToPersist = null;
-          if (isPastYear) {
+          if (isPastYear && !sawUnparsedFavTimePage) {
             yearSealed = true;
           }
           finalStatus = CloudFavoriteSyncStatus.completed;
@@ -689,7 +733,7 @@ class CloudFavoriteSyncService {
         // 终止条件 3：无 nextGid 游标（已到底）。
         if (nextGid == null) {
           nextCursorToPersist = null;
-          if (isPastYear) {
+          if (isPastYear && !sawUnparsedFavTimePage) {
             yearSealed = true;
           }
           finalStatus = CloudFavoriteSyncStatus.completed;
@@ -740,7 +784,7 @@ class CloudFavoriteSyncService {
       finalStatus = CloudFavoriteSyncStatus.error;
       errorMessage = e.toString();
     } finally {
-      // 无论成功、取消、早停还是异常，若改动过远端排序，必须尝试还原为 Published (fs_p)。
+      // 无论成功、取消、早停还是异常，若改动过远端排序（或上次崩溃遗留未还原），必须尝试还原为 Published (fs_p)。
       if (needRestorePostedOrder) {
         emitProgress(
           CloudFavoriteSyncPhase.restoringOrder,
@@ -758,8 +802,18 @@ class CloudFavoriteSyncService {
         }
       }
 
-      // 持久化同步元数据与断点。
+      // 持久化同步元数据与断点（还原成功则清除 pendingRestorePostedOrder，失败则保留待下次兜底）。
+      final bool pendingRestoreToPersist =
+          needRestorePostedOrder && !restoredPostedOrder;
       try {
+        if (restoredPostedOrder) {
+          await _clearPendingRestoreFlags(
+            memberId,
+            allAccountMetas,
+            skipYear: metaYearKey,
+          );
+        }
+
         int? resolvedHeadFavTime = existingMeta?.headFavTime;
         String? resolvedHeadGid = existingMeta?.headGid;
         if (newestFavTimeMs != null &&
@@ -776,6 +830,7 @@ class CloudFavoriteSyncService {
           headGid: resolvedHeadGid,
           resumeCursor: nextCursorToPersist,
           yearSealed: yearSealed,
+          pendingRestorePostedOrder: pendingRestoreToPersist,
           lastSyncTime: _clock().millisecondsSinceEpoch,
           lastSyncedPages: pagesFetched,
           favcatSummaryJson: latestFavcatSummaries.isNotEmpty
@@ -807,6 +862,32 @@ class CloudFavoriteSyncService {
       errorMessage: errorMessage,
       favcatSummaries: latestFavcatSummaries,
     );
+  }
+
+  Future<void> _clearPendingRestoreFlags(
+    String memberId,
+    List<AnnualReportSyncMeta> metas, {
+    int? skipYear,
+  }) async {
+    for (final m in metas) {
+      if (!m.pendingRestorePostedOrder || m.year == skipYear) {
+        continue;
+      }
+      await store.putSyncMeta(
+        AnnualReportSyncMeta(
+          memberId: memberId,
+          year: m.year,
+          headFavTime: m.headFavTime,
+          headGid: m.headGid,
+          resumeCursor: m.resumeCursor,
+          yearSealed: m.yearSealed,
+          pendingRestorePostedOrder: false,
+          lastSyncTime: m.lastSyncTime,
+          lastSyncedPages: m.lastSyncedPages,
+          favcatSummaryJson: m.favcatSummaryJson,
+        ),
+      );
+    }
   }
 
   Future<FavoritePageResponse> _fetchChecked({

@@ -81,7 +81,8 @@ class AnnualReportLayoutSpec {
         ? env
         : env.copyWithGeometry(size: resolvedSize);
 
-    // 保留原始非对称四边安全区，并额外避让靠近边缘的活跃遮挡区（例如内屏摄像头）。
+    // 保留原始非对称四边安全区，并额外避让靠近边缘且尚未被垂直边覆盖的活跃遮挡区（例如内屏摄像头）。
+    // 关键：角落遮挡区（如 iPhone Duo 外屏右上角位于安全竖栏内的状态区）不得重复推高另一侧安全区。
     var leftInset = effectiveEnv.safeArea.left;
     var topInset = effectiveEnv.safeArea.top;
     var rightInset = effectiveEnv.safeArea.right;
@@ -90,15 +91,28 @@ class AnnualReportLayoutSpec {
     final occlusions = effectiveEnv.activeOcclusionRegions;
     for (final region in occlusions) {
       final f = region.frame;
-      if (f.top <= 48 && f.bottom < height * 0.28) {
-        topInset = math.max(topInset, f.bottom + 6);
-      } else if (f.bottom >= height - 48 && f.top > height * 0.72) {
-        bottomInset = math.max(bottomInset, (height - f.top) + 6);
+      final insideHorizContent =
+          f.right > leftInset && f.left < width - rightInset;
+      if (insideHorizContent) {
+        if (f.top <= 48 && f.bottom < height * 0.28 && f.bottom > topInset) {
+          topInset = math.max(topInset, f.bottom + 6);
+        } else if (f.bottom >= height - 48 &&
+            f.top > height * 0.72 &&
+            f.top < height - bottomInset) {
+          bottomInset = math.max(bottomInset, (height - f.top) + 6);
+        }
       }
-      if (f.left <= 36 && f.right < width * 0.22) {
-        leftInset = math.max(leftInset, f.right + 6);
-      } else if (f.right >= width - 36 && f.left > width * 0.78) {
-        rightInset = math.max(rightInset, (width - f.left) + 6);
+
+      final insideVertContent =
+          f.bottom > topInset && f.top < height - bottomInset;
+      if (insideVertContent) {
+        if (f.left <= 36 && f.right < width * 0.22 && f.right > leftInset) {
+          leftInset = math.max(leftInset, f.right + 6);
+        } else if (f.right >= width - 36 &&
+            f.left > width * 0.78 &&
+            f.left < width - rightInset) {
+          rightInset = math.max(rightInset, (width - f.left) + 6);
+        }
       }
     }
 
@@ -142,7 +156,7 @@ class AnnualReportLayoutSpec {
         PinballLayoutMode.vertical,
     };
 
-    // 精确计算左右分栏（Book 模式下严格按 paneRects 与折痕间距，零元素跨折痕）。
+    // 精确计算左右分栏（Book 模式下严格按 paneRects 绝对坐标减去左侧安全区，零像素跨折痕）。
     double leftPaneWidth = usableWidth;
     double rightPaneWidth = 0;
     double verticalHingeGap = 0;
@@ -150,14 +164,11 @@ class AnnualReportLayoutSpec {
     if (formFactor == AnnualReportFormFactor.bookFolded && panes.length >= 2) {
       final p0 = panes[0];
       final p1 = panes[1];
-      final rawGap = math.max(16.0, p1.left - p0.right);
-      final totalAvailable = math.max(0.0, usableWidth - rawGap);
-      final ratio0 = (p0.width + p1.width) > 0
-          ? p0.width / (p0.width + p1.width)
-          : 0.5;
-      verticalHingeGap = rawGap;
-      leftPaneWidth = totalAvailable * ratio0;
-      rightPaneWidth = math.max(0.0, totalAvailable - leftPaneWidth);
+      verticalHingeGap = (p1.left - p0.right).clamp(0.0, usableWidth);
+      final maxLeft = math.max(0.0, usableWidth - verticalHingeGap);
+      leftPaneWidth = (p0.right - safePadding.left).clamp(0.0, maxLeft);
+      rightPaneWidth =
+          math.max(0.0, usableWidth - leftPaneWidth - verticalHingeGap);
     } else if (formFactor == AnnualReportFormFactor.split) {
       verticalHingeGap = usableWidth >= 920 ? 32.0 : 24.0;
       final totalAvailable = math.max(0.0, usableWidth - verticalHingeGap);
@@ -165,7 +176,7 @@ class AnnualReportLayoutSpec {
       rightPaneWidth = math.max(0.0, totalAvailable - leftPaneWidth);
     }
 
-    // 精确计算上下分栏（Tabletop 模式下严格按 paneRects 与水平折痕间距）。
+    // 精确计算上下分栏（Tabletop 模式下严格按 paneRects 绝对坐标减去顶部安全区，零像素跨折痕）。
     double topPaneHeight = usableHeight;
     double bottomPaneHeight = 0;
     double horizontalHingeGap = 0;
@@ -173,14 +184,11 @@ class AnnualReportLayoutSpec {
     if (formFactor == AnnualReportFormFactor.tabletop && panes.length >= 2) {
       final topPane = panes[0];
       final bottomPane = panes[1];
-      final rawGap = math.max(16.0, bottomPane.top - topPane.bottom);
-      final totalAvailable = math.max(0.0, usableHeight - rawGap);
-      final ratioTop = (topPane.height + bottomPane.height) > 0
-          ? topPane.height / (topPane.height + bottomPane.height)
-          : 0.5;
-      horizontalHingeGap = rawGap;
-      topPaneHeight = totalAvailable * ratioTop;
-      bottomPaneHeight = math.max(0.0, totalAvailable - topPaneHeight);
+      horizontalHingeGap = (bottomPane.top - topPane.bottom).clamp(0.0, usableHeight);
+      final maxTop = math.max(0.0, usableHeight - horizontalHingeGap);
+      topPaneHeight = (topPane.bottom - safePadding.top).clamp(0.0, maxTop);
+      bottomPaneHeight =
+          math.max(0.0, usableHeight - topPaneHeight - horizontalHingeGap);
     }
 
     final isCompactHeight = formFactor == AnnualReportFormFactor.duoOuter ||

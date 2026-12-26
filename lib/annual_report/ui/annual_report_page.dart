@@ -47,7 +47,9 @@ class AnnualReportPage extends StatefulWidget {
 class _AnnualReportPageState extends State<AnnualReportPage> {
   late final AnnualReportController _controller;
   late final bool _ownsController;
+  late final String _controllerTag;
   late final AnnualReportPosterExporter _exporter;
+  Worker? _playgroundFocusWorker;
   final StorySlideViewportController _viewportController =
       StorySlideViewportController();
   final ScrollController _summaryScrollController = ScrollController();
@@ -60,24 +62,37 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
   void initState() {
     super.initState();
     _exporter = widget.exporter ?? AnnualReportPosterExporter();
+    _controllerTag = 'annual_report_${identityHashCode(this)}';
     if (widget.controller != null) {
       _controller = widget.controller!;
       _ownsController = false;
     } else {
-      _controller = AnnualReportController(
-        repository: widget.repository,
-        initialYear: widget.initialYear,
+      _controller = Get.put<AnnualReportController>(
+        AnnualReportController(
+          repository: widget.repository,
+          initialYear: widget.initialYear,
+        ),
+        tag: _controllerTag,
       );
-      _controller.onInit();
       _ownsController = true;
     }
+    _playgroundFocusWorker = ever<bool>(_controller.playgroundOpen, (open) {
+      if (!open && mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _viewportController.requestFocus();
+          }
+        });
+      }
+    });
   }
 
   @override
   void dispose() {
+    _playgroundFocusWorker?.dispose();
     _summaryScrollController.dispose();
     if (_ownsController) {
-      _controller.onClose();
+      Get.delete<AnnualReportController>(tag: _controllerTag, force: true);
     }
     super.dispose();
   }
@@ -248,21 +263,24 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
                           ),
                         )
                       else
-                        StorySlideViewport(
-                          slides: _buildSlides(
-                            report: report,
-                            year: year,
+                        TickerMode(
+                          enabled: !playgroundOpen && !_isExporting,
+                          child: StorySlideViewport(
+                            slides: _buildSlides(
+                              report: report,
+                              year: year,
+                              layout: layout,
+                              palette: palette,
+                              privacy: privacy,
+                            ),
                             layout: layout,
                             palette: palette,
-                            privacy: privacy,
+                            motionStyle: motion,
+                            controller: _viewportController,
+                            summaryScrollController: _summaryScrollController,
+                            onSettledChanged: _controller.setCurrentSlideIndex,
+                            interactionEnabled: !playgroundOpen && !_isExporting,
                           ),
-                          layout: layout,
-                          palette: palette,
-                          motionStyle: motion,
-                          controller: _viewportController,
-                          summaryScrollController: _summaryScrollController,
-                          onSettledChanged: _controller.setCurrentSlideIndex,
-                          interactionEnabled: !playgroundOpen && !_isExporting,
                         ),
 
                       // 2) 顶部 Story Chrome（避让非对称四边安全区与 Duo 侧边竖栏）

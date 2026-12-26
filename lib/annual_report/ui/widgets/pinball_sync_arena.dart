@@ -999,16 +999,30 @@ class _PinballSyncArenaState extends State<PinballSyncArena>
                     colors: [Color(0xD808060C), Colors.transparent],
                   ),
                 ),
-                child: Text(
-                  b.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 8.5,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                  ),
-                ),
+                child: soft
+                    ? ImageFiltered(
+                        imageFilter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+                        child: Text(
+                          b.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                      )
+                    : Text(
+                        b.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
               ),
             ],
           ),
@@ -1327,12 +1341,29 @@ class _PinballSyncArenaState extends State<PinballSyncArena>
                           borderRadius: BorderRadius.circular(999),
                           border: Border.all(color: palette.hairline),
                         ),
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 10.5, color: palette.text2),
-                        ),
+                        child: widget.privacyLevel == AnnualReportPrivacyLevel.soft
+                            ? ImageFiltered(
+                                imageFilter:
+                                    ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+                                child: Text(
+                                  label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: palette.text2,
+                                  ),
+                                ),
+                              )
+                            : Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  color: palette.text2,
+                                ),
+                              ),
                       ),
                   ],
                 ),
