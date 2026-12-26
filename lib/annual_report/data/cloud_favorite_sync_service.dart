@@ -329,8 +329,12 @@ class CloudFavoriteSyncService {
         (existingMeta?.pendingRestorePostedOrder ?? false) ||
             allAccountMetas.any((m) => m.pendingRestorePostedOrder);
 
+    final bool staleMissingFavTimeMeta = existingMeta != null &&
+        (existingMeta.headFavTime == null || existingMeta.headFavTime! <= 0);
+
     if (isPastYear &&
         !forceFullSync &&
+        !staleMissingFavTimeMeta &&
         existingMeta != null &&
         existingMeta.yearSealed &&
         (existingMeta.resumeCursor?.isEmpty ?? true)) {
@@ -379,8 +383,11 @@ class CloudFavoriteSyncService {
         ? yearStartMs - Duration.millisecondsPerDay
         : null;
 
-    final previousHeadFavTime = forceFullSync ? null : existingMeta?.headFavTime;
-    String? activeCursor = forceFullSync ? null : existingMeta?.resumeCursor;
+    final bool effectiveFullSync = forceFullSync || staleMissingFavTimeMeta;
+    final previousHeadFavTime =
+        effectiveFullSync ? null : existingMeta?.headFavTime;
+    String? activeCursor =
+        effectiveFullSync ? null : existingMeta?.resumeCursor;
     if (activeCursor != null && activeCursor.isEmpty) {
       activeCursor = null;
     }
@@ -397,7 +404,8 @@ class CloudFavoriteSyncService {
     int? oldestFavTimeMs;
     List<AnnualReportFavcatSummary> latestFavcatSummaries =
         AnnualReportFavcatSummary.decodeList(existingMeta?.favcatSummaryJson);
-    bool yearSealed = !forceFullSync && (existingMeta?.yearSealed ?? false);
+    bool yearSealed =
+        !effectiveFullSync && (existingMeta?.yearSealed ?? false);
     String? nextCursorToPersist = activeCursor;
     final Set<String> emittedPreviewGids = <String>{};
 

@@ -196,7 +196,10 @@ class AnnualReportController extends GetxController {
       if (mode == null) {
         if (uid != null && uid.isNotEmpty) {
           final meta = await repository.getSyncMeta(memberId: uid, year: year);
-          mode = meta != null
+          final hasValidCloudMeta = meta != null &&
+              meta.headFavTime != null &&
+              meta.headFavTime! > 0;
+          mode = hasValidCloudMeta
               ? AnnualReportDataMode.cloudFused
               : AnnualReportDataMode.offline;
         } else {

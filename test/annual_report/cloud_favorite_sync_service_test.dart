@@ -707,5 +707,65 @@ void main() {
       final meta = await store.getSyncMeta('u_broken', 2024);
       expect(meta?.yearSealed, isFalse);
     });
+
+    test('self-heals stale 265 meta with headFavTime == null by rescanning and overwriting favTime == 0 records', () async {
+      final store = InMemoryAnnualReportStore();
+      await store.upsertCloudFavorites([
+        CloudFavoriteRecord(
+          memberId: 'u_heal',
+          gid: '4001',
+          token: 'tok4001',
+          title: 'Stale Zero FavTime',
+          imgUrl: 'https://ehgt.org/t/4001.jpg',
+          category: 'Doujinshi',
+          filecount: 32,
+          favcat: '1',
+          favTitle: 'Favorites 1',
+          favTime: 0,
+          syncedAt: DateTime(2026, 12, 26).millisecondsSinceEpoch,
+        ),
+      ]);
+      await store.putSyncMeta(
+        AnnualReportSyncMeta(
+          memberId: 'u_heal',
+          year: 2026,
+          headFavTime: null,
+          resumeCursor: 'stale-cursor',
+          yearSealed: false,
+        ),
+      );
+
+      final realGlfavHtml = _favPageHtml(
+        orderByFavorited: true,
+        rows: const [_FavRowFixture(gid: '4001', favUtc: '2026-12-20 15:32')],
+      ).replaceAll(
+        '<td class="gl4c glhide"><div>Favorited:</div><div>2026-12-20 15:32</div></td>',
+        '<td class="glfav"><p>2026-12-20<br>15:32</p></td>',
+      );
+
+      final fetcher = _MockFetcher(
+        (_, _) async => FavoritePageResponse(statusCode: 200, body: realGlfavHtml),
+      );
+      final service = CloudFavoriteSyncService(
+        store: store,
+        fetcher: fetcher,
+        clock: () => DateTime(2026, 12, 27),
+        pageDelay: noDelay,
+      );
+
+      final result = await service.syncYear(memberId: 'u_heal', year: 2026);
+      expect(result.status, CloudFavoriteSyncStatus.completed);
+      // 忽略脏 resumeCursor，从首页重扫
+      expect(fetcher.requests.first.containsKey('next'), isFalse);
+      expect(result.targetYearMatchedCount, 1);
+
+      final healed = await store.getCloudFavoritesByGids('u_heal', ['4001']);
+      final expectedMs =
+          DateTime.utc(2026, 12, 20, 15, 32).millisecondsSinceEpoch;
+      expect(healed['4001']?.favTime, expectedMs);
+
+      final meta = await store.getSyncMeta('u_heal', 2026);
+      expect(meta?.headFavTime, expectedMs);
+    });
   });
 }

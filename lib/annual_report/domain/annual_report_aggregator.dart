@@ -239,31 +239,43 @@ abstract final class AnnualReportAggregator {
 
     final hourlyStats = _buildHourlyStats(hourCounts);
 
-    // 5) 分类占比 & 语言占比（离线阅读 vs 收藏对比）。
-    final favRecordsForComparison = useCloud
-        ? fusedCloudFavs
-            .map((e) => _ComparableGalleryMeta(
-                  gid: e.gid,
-                  category: e.category,
-                  language: e.language,
-                  tags: e.tags,
-                  englishTitle: e.englishTitle,
-                  japaneseTitle: e.japaneseTitle,
-                  highlight: e.highlight,
-                ))
-            .toList(growable: false)
-        : input.historyItems
-            .where((e) => _isHistoryFavorited(e, cloudFavGidSet))
-            .map((e) => _ComparableGalleryMeta(
-                  gid: e.gid,
-                  category: e.category,
-                  language: _resolveLanguageForGallery(e),
-                  tags: e.tags,
-                  englishTitle: e.englishTitle,
-                  japaneseTitle: e.japaneseTitle,
-                  highlight: _highlightFromGallery(e),
-                ))
-            .toList(growable: false);
+    // 5) 分类占比 & 语言占比（离线阅读 vs 收藏对比：按 gid 合并云端收藏与本机已标星历史，防止空云端覆盖导致 XP 收藏率归零）。
+    final favRecordsByGid = <String, _ComparableGalleryMeta>{};
+    if (useCloud) {
+      for (final e in fusedCloudFavs) {
+        if (e.gid.isEmpty) {
+          continue;
+        }
+        favRecordsByGid[e.gid] = _ComparableGalleryMeta(
+          gid: e.gid,
+          category: e.category,
+          language: e.language,
+          tags: e.tags,
+          englishTitle: e.englishTitle,
+          japaneseTitle: e.japaneseTitle,
+          highlight: e.highlight,
+        );
+      }
+    }
+    for (final e in input.historyItems) {
+      if (e.gid.isEmpty || !_isHistoryFavorited(e, cloudFavGidSet)) {
+        continue;
+      }
+      favRecordsByGid.putIfAbsent(
+        e.gid,
+        () => _ComparableGalleryMeta(
+          gid: e.gid,
+          category: e.category,
+          language: _resolveLanguageForGallery(e),
+          tags: e.tags,
+          englishTitle: e.englishTitle,
+          japaneseTitle: e.japaneseTitle,
+          highlight: _highlightFromGallery(e),
+        ),
+      );
+    }
+    final favRecordsForComparison =
+        favRecordsByGid.values.toList(growable: false);
 
     final readRecordsForComparison = input.historyItems
         .map((e) => _ComparableGalleryMeta(
@@ -1524,7 +1536,9 @@ abstract final class AnnualReportAggregator {
       downloadGalleryCount: downloadGalleryCount,
       downloadTotalPages: downloadTotalPages,
       hasCloudFavorites: useCloud &&
-          (fusedCloudFavs.isNotEmpty || summaryById.isNotEmpty),
+          (fusedCloudFavs.isNotEmpty ||
+              (input.syncMeta?.headFavTime != null &&
+                  input.syncMeta!.headFavTime! > 0)),
       cloudFavYearAddedCount: totalCloudYearAdded,
       favcatDistribution: distribution,
       noteHighlights: List<FavNoteHighlight>.unmodifiable(notes.take(20)),

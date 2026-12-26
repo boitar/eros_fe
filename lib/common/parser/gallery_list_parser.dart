@@ -2,7 +2,7 @@ import 'package:collection/collection.dart';
 import 'package:eros_fe/component/exception/error.dart';
 import 'package:eros_fe/index.dart';
 import 'package:html/dom.dart' as dom;
-import 'package:html/parser.dart' show parse;
+import 'package:html/parser.dart' show parse, parseFragment;
 import 'package:intl/intl.dart';
 
 /// 收藏标记解析结果。
@@ -207,7 +207,7 @@ bool? isFavoriteOrder(String response) {
     logger.t('ooo ${orderElm.text}');
     final options = orderElm.querySelectorAll('option');
     return (options
-                .where((e) => e.attributes['selected'] == 'selected')
+                .where((e) => e.attributes.containsKey('selected'))
                 .firstOrNull
                 ?.text ??
             '')
@@ -228,30 +228,58 @@ bool? isFavoriteOrder(String response) {
 
 /// 从 `favorites.php` 列表行中鲁棒解析收藏时间（UTC `YYYY-MM-DD HH:mm`），返回毫秒时间戳。
 ///
-/// E-Hentai Compact 视图 (`dm_l`) 通常在末列渲染：
-/// `<td><div>Favorited:</div><div>2026-08-15 14:32</div></td>`
-/// 也兼容合并在单节点内的 `Favorited: 2026-08-15 14:32` 等变体。
+/// 兼容真实 E-Hentai / ExHentai Compact 视图 (`dm_l`) 的：
+/// - `<td class="glfav"><p>2026-12-20<br>15:32</p></td>`
+/// - `<td class="glfav">2026-12-20<br/>15:32</td>` / `<div>2026-12-20</div><div>15:32</div>`
+/// - `<td class="glfc">` / `<td class="glf2c">`
+/// - 含 `Favorited:` 标签的变体
+/// - 末列纯日期时间兜底（自动跳过 `gl2c` 与 `#posted_\d+` 发布时间单元格）
 /// 解析失败时返回 `null`，不阻断列表解析。
 int? parseFavoriteTimeMs(dom.Element row) {
-  final inlinePattern = RegExp(
-    r'Favorited\s*:[\s\S]{0,64}?(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})',
+  final brOrBlockPattern = RegExp(
+    r'<br\s*/?>|</(?:p|div|span|li)\s*>',
     caseSensitive: false,
   );
-  final datePattern = RegExp(r'(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})');
+  final dateTimePattern = RegExp(r'(\d{4}-\d{2}-\d{2})\s*(\d{2}:\d{2})');
+  final pureDateTimePattern =
+      RegExp(r'^\s*(\d{4}-\d{2}-\d{2})\s*(\d{2}:\d{2})\s*$');
+  final inlineLabelPattern = RegExp(
+    r'Favorited\s*:[\s\S]{0,64}?(\d{4}-\d{2}-\d{2})\s*(\d{2}:\d{2})',
+    caseSensitive: false,
+  );
+  final postedIdPattern = RegExp(r'^posted_\d+$');
 
-  int? parseStrictUtc(String raw) {
-    final normalized = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
-    final parts = RegExp(
-      r'^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$',
-    ).firstMatch(normalized);
-    if (parts == null) {
+  String extractNormalizedText(dom.Element element) {
+    final withSpaces = element.innerHtml.replaceAll(brOrBlockPattern, ' ');
+    return (parseFragment(withSpaces).text ?? '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  bool isPostedNodeOrContainsPosted(dom.Element element) {
+    if (postedIdPattern.hasMatch(element.id) ||
+        element.classes.contains('gl2c')) {
+      return true;
+    }
+    for (final child in element.querySelectorAll('[id]')) {
+      if (postedIdPattern.hasMatch(child.id)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  int? parseStrictUtcParts(String datePart, String timePart) {
+    final dateMatch = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(datePart);
+    final timeMatch = RegExp(r'^(\d{2}):(\d{2})$').firstMatch(timePart);
+    if (dateMatch == null || timeMatch == null) {
       return null;
     }
-    final year = int.parse(parts.group(1)!);
-    final month = int.parse(parts.group(2)!);
-    final day = int.parse(parts.group(3)!);
-    final hour = int.parse(parts.group(4)!);
-    final minute = int.parse(parts.group(5)!);
+    final year = int.parse(dateMatch.group(1)!);
+    final month = int.parse(dateMatch.group(2)!);
+    final day = int.parse(dateMatch.group(3)!);
+    final hour = int.parse(timeMatch.group(1)!);
+    final minute = int.parse(timeMatch.group(2)!);
     if (month < 1 ||
         month > 12 ||
         day < 1 ||
@@ -271,6 +299,23 @@ int? parseFavoriteTimeMs(dom.Element row) {
     return dt.millisecondsSinceEpoch;
   }
 
+  // 1) 主路径：真实 /favorites.php Compact & Extended 收藏时间列（无 "Favorited:" 前缀，日期与时间间常为 <br>）。
+  for (final cell
+      in row.querySelectorAll('td.glfav, .glfav, td.glfc, td.glf2c')) {
+    if (isPostedNodeOrContainsPosted(cell)) {
+      continue;
+    }
+    final normalized = extractNormalizedText(cell);
+    final match = dateTimePattern.firstMatch(normalized);
+    if (match != null) {
+      final ms = parseStrictUtcParts(match.group(1)!, match.group(2)!);
+      if (ms != null) {
+        return ms;
+      }
+    }
+  }
+
+  // 2) 次级兼容：带显式 "Favorited:" 标签的节点或相邻节点。
   final nodesWithLabel = <dom.Element>[];
   for (final element in row.querySelectorAll('*')) {
     if (element.text.toLowerCase().contains('favorited:')) {
@@ -279,19 +324,23 @@ int? parseFavoriteTimeMs(dom.Element row) {
   }
   // 从最深层叶子节点开始匹配，避免误捕获行内其他日期（如 posted 时间）。
   for (final node in nodesWithLabel.reversed) {
-    final selfMatch = inlinePattern.firstMatch(node.text);
+    final selfMatch = inlineLabelPattern.firstMatch(extractNormalizedText(node));
     if (selfMatch != null) {
-      final ms = parseStrictUtc(selfMatch.group(1)!);
+      final ms = parseStrictUtcParts(selfMatch.group(1)!, selfMatch.group(2)!);
       if (ms != null) {
         return ms;
       }
     }
-    final siblingText = node.nextElementSibling?.text ?? '';
-    final siblingMatch = datePattern.firstMatch(siblingText);
-    if (siblingMatch != null) {
-      final ms = parseStrictUtc(siblingMatch.group(1)!);
-      if (ms != null) {
-        return ms;
+    final sibling = node.nextElementSibling;
+    if (sibling != null && !isPostedNodeOrContainsPosted(sibling)) {
+      final siblingMatch =
+          dateTimePattern.firstMatch(extractNormalizedText(sibling));
+      if (siblingMatch != null) {
+        final ms =
+            parseStrictUtcParts(siblingMatch.group(1)!, siblingMatch.group(2)!);
+        if (ms != null) {
+          return ms;
+        }
       }
     }
     dom.Element? container = node.parent;
@@ -300,17 +349,53 @@ int? parseFavoriteTimeMs(dom.Element row) {
         container.localName != 'td') {
       container = container.parent;
     }
-    if (container != null && container != row) {
-      final containerMatch = inlinePattern.firstMatch(container.text);
+    if (container != null &&
+        container != row &&
+        !isPostedNodeOrContainsPosted(container)) {
+      final containerMatch =
+          inlineLabelPattern.firstMatch(extractNormalizedText(container));
       if (containerMatch != null) {
-        final ms = parseStrictUtc(containerMatch.group(1)!);
+        final ms = parseStrictUtcParts(
+          containerMatch.group(1)!,
+          containerMatch.group(2)!,
+        );
         if (ms != null) {
           return ms;
         }
       }
     }
   }
+
+  // 3) 末列兜底：跳过含 #posted_\d+ / gl2c / .ir / .glink 的列，仅匹配纯粹日期时间单元格。
+  for (final td in row.querySelectorAll('td').reversed) {
+    if (isPostedNodeOrContainsPosted(td) ||
+        td.querySelector('.ir') != null ||
+        td.querySelector('.glink') != null) {
+      continue;
+    }
+    final normalized = extractNormalizedText(td);
+    final match = pureDateTimePattern.firstMatch(normalized);
+    if (match != null) {
+      final ms = parseStrictUtcParts(match.group(1)!, match.group(2)!);
+      if (ms != null) {
+        return ms;
+      }
+    }
+  }
   return null;
+}
+
+String? _extractCursorParam(String? href, String paramName) {
+  if (href == null || href.isEmpty) {
+    return null;
+  }
+  final parsed = Uri.tryParse(href);
+  final fromQuery = parsed?.queryParameters[paramName]?.trim();
+  if (fromQuery != null && fromQuery.isNotEmpty) {
+    return fromQuery;
+  }
+  final fallback = href.split('=').last.trim();
+  return fallback.isEmpty ? null : fallback;
 }
 
 String _extractFavoriteFilecount(dom.Element tr) {
@@ -401,12 +486,12 @@ GalleryList parseGalleryList(
   // prev
   final prevElm = searchnavElm?.querySelector('#uprev');
   final prevHref = prevElm?.attributes['href'];
-  final _prev = prevHref?.split('=').last;
+  final _prev = _extractCursorParam(prevHref, 'prev');
 
   // next
   final nextElm = searchnavElm?.querySelector('#unext');
   final nextHref = nextElm?.attributes['href'];
-  final _next = nextHref?.split('=').last;
+  final _next = _extractCursorParam(nextHref, 'next');
 
   logger.t('parse next:$_next, prev:$_prev');
 

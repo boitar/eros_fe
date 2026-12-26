@@ -1072,5 +1072,73 @@ void main() {
       expect(report.topXpTags.single.translatedName, '过膝袜');
       expect(report.collectionRecap.noteHighlights.single.note, 'isolate ok');
     });
+
+    test('preserves history-favorited XP conversion rate when cloud favorites are empty and hides fake cloud recap', () {
+      final t1 = DateTime(2026, 4, 10, 23, 0).millisecondsSinceEpoch;
+      final t2 = DateTime(2026, 4, 11, 23, 0).millisecondsSinceEpoch;
+
+      final report = AnnualReportAggregator.aggregate(
+        AnnualReportAggregateInput(
+          config: const AnnualReportConfig(
+            year: 2026,
+            mode: AnnualReportDataMode.cloudFused,
+            memberId: 'u_empty_cloud',
+          ),
+          rangeStartMs: DateTime(2026, 1, 1).millisecondsSinceEpoch,
+          rangeEndMs: DateTime(2027, 1, 1).millisecondsSinceEpoch,
+          historyItems: [
+            AnnualReportGalleryItem(
+              gid: '701',
+              englishTitle: '[ArtistZ] Book 1',
+              category: 'Doujinshi',
+              language: 'Chinese',
+              filecount: 32,
+              lastViewTime: t1,
+              favcat: '0',
+              favTitle: 'Favorites 0',
+              hasFullDetailTags: true,
+              tags: const [
+                AnnualReportTagInput(namespace: 'artist', key: 'artistz'),
+                AnnualReportTagInput(namespace: 'female', key: 'big breasts'),
+              ],
+            ),
+            AnnualReportGalleryItem(
+              gid: '702',
+              englishTitle: '[ArtistZ] Book 2',
+              category: 'Doujinshi',
+              language: 'Chinese',
+              filecount: 28,
+              lastViewTime: t2,
+              hasFullDetailTags: true,
+              tags: const [
+                AnnualReportTagInput(namespace: 'artist', key: 'artistz'),
+                AnnualReportTagInput(namespace: 'female', key: 'big breasts'),
+              ],
+            ),
+          ],
+          cloudFavorites: const <AnnualReportCloudFavItem>[],
+          syncMeta: const AnnualReportSyncMetaSnapshot(
+            year: 2026,
+            headFavTime: null,
+            favcatSummaries: <AnnualReportFavcatSummary>[
+              AnnualReportFavcatSummary(
+                favId: '0',
+                favTitle: 'Favorites 0',
+                totNum: 205,
+              ),
+            ],
+          ),
+          generatedAtMs: DateTime(2026, 12, 26).millisecondsSinceEpoch,
+        ),
+      );
+
+      expect(report.collectionRecap.historyFavoritedCount, 1);
+      expect(report.collectionRecap.hasCloudFavorites, isFalse);
+      final xpTag = report.topXpTags.firstWhere((t) => t.key == 'big breasts');
+      expect(xpTag.readCount, 2);
+      expect(xpTag.favCount, 1);
+      expect(xpTag.favConversionRate, closeTo(0.5, 1e-6));
+      expect(report.topCreators.first.favCount, 1);
+    });
   });
 }

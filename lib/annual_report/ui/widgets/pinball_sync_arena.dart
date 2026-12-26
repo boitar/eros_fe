@@ -807,14 +807,28 @@ class _PinballSyncArenaState extends State<PinballSyncArena>
     return Focus(
       focusNode: _focusNode,
       onKeyEvent: _handleKeyEvent,
-      child: Container(
-        color: palette.bg.withValues(alpha: 0.96),
-        padding: layout.safePadding,
-        child: switch (mode) {
-          PinballLayoutMode.split => _buildSplitLayout(),
-          PinballLayoutMode.tabletop => _buildTabletopLayout(),
-          PinballLayoutMode.vertical => _buildVerticalLayout(),
-        },
+      child: ColoredBox(
+        color: palette.bg,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: const Alignment(0.0, -0.55),
+              radius: 1.15,
+              colors: [
+                palette.orbA.withValues(alpha: 0.18),
+                palette.bg,
+              ],
+            ),
+          ),
+          child: Padding(
+            padding: layout.safePadding,
+            child: switch (mode) {
+              PinballLayoutMode.split => _buildSplitLayout(),
+              PinballLayoutMode.tabletop => _buildTabletopLayout(),
+              PinballLayoutMode.vertical => _buildVerticalLayout(),
+            },
+          ),
+        ),
       ),
     );
   }

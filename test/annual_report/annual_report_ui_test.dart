@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:eros_fe/adaptive/adaptive_environment.dart';
 import 'package:eros_fe/annual_report/annual_report.dart';
 import 'package:eros_fe/annual_report/ui/widgets/pinball_sync_arena.dart';
+import 'package:eros_fe/annual_report/ui/widgets/story_slide_viewport.dart';
 import 'package:eros_fe/models/index.dart';
 import 'package:eros_fe/store/db/entity/gallery_task.dart';
 import 'package:flutter/cupertino.dart';
@@ -52,6 +53,7 @@ class _FakeRepository extends AnnualReportRepository {
     required this.reportBuilder,
     required this.seedPreviews,
     this.syncWaves = const <List<CloudFavoritePreviewItem>>[],
+    this.syncMeta,
   }) : super(
           localSource: _EmptyLocalReportSource(),
           store: InMemoryAnnualReportStore(),
@@ -61,6 +63,7 @@ class _FakeRepository extends AnnualReportRepository {
   final AnnualReportData Function(AnnualReportConfig config) reportBuilder;
   final List<CloudFavoritePreviewItem> seedPreviews;
   final List<List<CloudFavoritePreviewItem>> syncWaves;
+  final AnnualReportSyncMetaSnapshot? syncMeta;
   final List<int> years = const <int>[2026, 2025];
 
   int syncCalls = 0;
@@ -75,7 +78,7 @@ class _FakeRepository extends AnnualReportRepository {
     required String memberId,
     int? year,
   }) async {
-    return null;
+    return syncMeta;
   }
 
   @override
@@ -899,6 +902,84 @@ void main() {
       await tester.tap(find.text('+ 落球'));
       await tester.pump(const Duration(milliseconds: 120));
 
+      controller.onClose();
+    });
+
+    testWidgets('StorySlideViewport renders strictly 1 slide when settled (zero ghosting across deck/flip/curtain)', (tester) async {
+      const env = AdaptiveEnvironmentSnapshot(
+        size: Size(393, 852),
+        safeArea: EdgeInsets.only(top: 59, bottom: 34),
+      );
+      final layout = AnnualReportLayoutSpec.resolve(env, env.size);
+
+      for (final motion in AnnualReportMotionStyle.values) {
+        final viewportController = StorySlideViewportController();
+        final summaryScrollController = ScrollController();
+
+        await tester.pumpWidget(
+          CupertinoApp(
+            home: StorySlideViewport(
+              key: ValueKey<AnnualReportMotionStyle>(motion),
+              slides: List<Widget>.generate(
+                9,
+                (i) => Center(child: Text('SLIDE_MARKER_$i')),
+              ),
+              layout: layout,
+              palette: AnnualReportPalette.crimson,
+              motionStyle: motion,
+              controller: viewportController,
+              summaryScrollController: summaryScrollController,
+              onSettledChanged: (_) {},
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 60));
+
+        // 静止在第 0 页：第 1 页不在渲染树中
+        expect(find.text('SLIDE_MARKER_0'), findsOneWidget);
+        expect(find.text('SLIDE_MARKER_1'), findsNothing);
+
+        // 跳到第 1 页并等待阻尼动画完全静止：第 0 页彻底卸载，绝不穿透
+        viewportController.snapTo(1);
+        for (var k = 0; k < 60; k++) {
+          await tester.pump(const Duration(milliseconds: 24));
+        }
+        expect(find.text('SLIDE_MARKER_1'), findsOneWidget, reason: '$motion');
+        expect(find.text('SLIDE_MARKER_0'), findsNothing, reason: '$motion');
+        expect(find.text('SLIDE_MARKER_2'), findsNothing, reason: '$motion');
+
+        // 跳到第 6 页并等待静止：第 5 页与第 7 页均完全卸载
+        viewportController.snapTo(6);
+        for (var k = 0; k < 80; k++) {
+          await tester.pump(const Duration(milliseconds: 24));
+        }
+        expect(find.text('SLIDE_MARKER_6'), findsOneWidget, reason: '$motion');
+        expect(find.text('SLIDE_MARKER_5'), findsNothing, reason: '$motion');
+        expect(find.text('SLIDE_MARKER_7'), findsNothing, reason: '$motion');
+
+        summaryScrollController.dispose();
+      }
+    });
+
+    test('loadReportForSelectedYear stays offline when stale syncMeta has headFavTime == null', () async {
+      final repo = _FakeRepository(
+        reportBuilder: (cfg) => _buildSampleReport(config: cfg),
+        seedPreviews: const <CloudFavoritePreviewItem>[],
+        syncMeta: const AnnualReportSyncMetaSnapshot(
+          year: 2026,
+          headFavTime: null,
+        ),
+      );
+      final controller = AnnualReportController(
+        repository: repo,
+        initialYear: 2026,
+        isLoggedInOverride: true,
+        memberIdOverride: '42',
+        autoLoad: false,
+      )..onInit();
+
+      await controller.loadReportForSelectedYear();
+      expect(controller.activeDataMode.value, AnnualReportDataMode.offline);
       controller.onClose();
     });
   });

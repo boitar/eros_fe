@@ -428,7 +428,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
                   ),
                 ),
 
-                // 3D 翻页内容层（仅渲染邻近 ±1.25 页，按 zIndex 排序）
+                // 3D 翻页内容层（严格裁剪已离场页，静止时仅渲染当前 1 页，避免背景重影）
                 ..._buildTransformedSlides(size, horiz),
 
                 // 章节拖拽指示条（横屏底部居中横向条 / 竖屏右侧安全区内竖向条）
@@ -475,7 +475,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
     for (var i = 0; i < widget.slides.length; i++) {
       final offset = i - _pos;
       final abs = offset.abs();
-      if (abs > 1.25) {
+      if (abs >= 0.995) {
         continue;
       }
 
@@ -531,7 +531,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
           matrix.rotateX(prog * 0.12);
         }
         matrix.scaleByDouble(scale, scale, 1.0, 1.0);
-        opacity = math.max(0.0, 1.0 - prog * 0.72);
+        opacity = (1.0 - prog * 1.35).clamp(0.0, 1.0);
         borderRadius = prog * 22;
       } else {
         final prog = math.min(1.0, offset);
@@ -544,7 +544,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
         matrix.scaleByDouble(scale, scale, 1.0, 1.0);
         opacity = math.max(0.0, 1.0 - math.max(0.0, prog - 0.85) * 6.0);
         borderRadius = prog * 28;
-        sheetBgOpacity = prog > 0.01 ? 0.96 : 0.0;
+        sheetBgOpacity = (prog / 0.14).clamp(0.0, 1.0);
       }
     } else if (motion == AnnualReportMotionStyle.flip) {
       final clamped = offset.clamp(-1.0, 1.0);
@@ -555,9 +555,9 @@ class _StorySlideViewportState extends State<StorySlideViewport>
         matrix.translateByDouble(0.0, clamped * h * 0.34, 0.0, 1.0);
         matrix.rotateX(-clamped * 1.28);
       }
-      opacity = math.max(0.0, 1.0 - abs * 1.12);
+      opacity = (1.0 - abs * 2.0).clamp(0.0, 1.0);
       glareOpacity = math.min(0.55, abs * 0.68);
-      sheetBgOpacity = abs > 0.015 ? 0.94 : 0.0;
+      sheetBgOpacity = (abs / 0.15).clamp(0.0, 1.0);
     } else {
       // curtain 幕帘视差
       if (offset < 0) {
@@ -569,7 +569,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
           matrix.translateByDouble(0.0, -prog * h * 0.28, 0.0, 1.0);
         }
         matrix.scaleByDouble(scale, scale, 1.0, 1.0);
-        opacity = math.max(0.0, 1.0 - prog * 0.85);
+        opacity = (1.0 - prog * 1.35).clamp(0.0, 1.0);
       } else {
         final prog = math.min(1.0, offset);
         if (horiz) {
@@ -580,7 +580,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
           clipRect = Rect.fromLTWH(0, prog * h, w, h * (1 - prog));
         }
         borderRadius = prog * 36;
-        sheetBgOpacity = prog > 0.01 ? 0.96 : 0.0;
+        sheetBgOpacity = (prog / 0.14).clamp(0.0, 1.0);
       }
     }
 

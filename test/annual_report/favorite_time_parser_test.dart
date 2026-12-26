@@ -148,6 +148,39 @@ void main() {
         DateTime.utc(2026, 3, 4, 5, 6).millisecondsSinceEpoch,
       );
     });
+
+    test('parses real E-Hentai/ExHentai glfav <p>date<br>time</p> and br/no-space variants', () {
+      final expected =
+          DateTime.utc(2026, 12, 20, 15, 32).millisecondsSinceEpoch;
+      final realVariants = <String>[
+        '<td class="glfav"><p>2026-12-20<br>15:32</p></td>',
+        '<td class="glfav">2026-12-20<br/>15:32</td>',
+        '<td class="glfav"><div>2026-12-20</div><div>15:32</div></td>',
+        '<td class="glfav">2026-12-2015:32</td>',
+        '<td class="glfc"><p>2026-12-20<br />15:32</p></td>',
+        '<td class="glf2c">2026-12-20 15:32</td>',
+        '<td><p>2026-12-20<br>15:32</p></td>',
+      ];
+      for (final cell in realVariants) {
+        final list = parseGalleryListOfFav(
+          _favoritesCompactHtml(favTimeCell: cell),
+        );
+        expect(list.gallerys, hasLength(1), reason: 'cell=$cell');
+        expect(list.gallerys!.single.favTime, expected, reason: 'cell=$cell');
+      }
+    });
+
+    test('extracts next cursor from multi-query URL and supports HTML5 boolean selected', () {
+      final html = _favoritesCompactHtml(
+        favTimeCell: '<td class="glfav"><p>2026-12-20<br>15:32</p></td>',
+        nextHref:
+            'https://exhentai.org/favorites.php?next=1001-2026&inline_set=fs_f',
+      ).replaceAll('selected="selected"', 'selected');
+
+      expect(isFavoriteOrder(html), isTrue);
+      final list = parseGalleryListOfFav(html);
+      expect(list.nextGid, '1001-2026');
+    });
   });
 
   group('GalleryProvider favTime & localFavTime backwards compatibility', () {

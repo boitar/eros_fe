@@ -532,7 +532,7 @@ class CoverStorySlide extends StatelessWidget {
                         const SizedBox(height: 2),
                         Text(
                           canSyncCloud
-                              ? '同步期间会自动保护远端排序，还能顺手玩一把弹射台'
+                              ? '同步今年秘密收藏夹与备注，等待时还能玩一把弹射台'
                               : '登录后可同步云端收藏',
                           style: TextStyle(
                             fontSize: 11,
