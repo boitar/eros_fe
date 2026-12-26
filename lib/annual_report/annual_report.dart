@@ -9,3 +9,7 @@ export 'domain/annual_report_commentary.dart';
 export 'domain/annual_report_tag_rules.dart';
 export 'domain/annual_report_title_generator.dart';
 export 'models/annual_report_models.dart';
+export 'ui/annual_report_adaptive.dart';
+export 'ui/annual_report_controller.dart';
+export 'ui/annual_report_page.dart';
+export 'ui/annual_report_theme.dart';
