@@ -9,6 +9,8 @@ import 'data/cloud_favorite_sync_service.dart';
 import 'data/entities/annual_report_entities.dart';
 import 'data/local_report_source.dart';
 import 'domain/annual_report_aggregator.dart';
+import 'domain/annual_report_commentary.dart';
+import 'domain/annual_report_tag_rules.dart';
 import 'models/annual_report_models.dart';
 
 /// 可选年份探测结果，供 UI 层渲染年份选择器。
@@ -130,6 +132,116 @@ class AnnualReportRepository {
       maxPages: maxPages,
       cancelToken: cancelToken,
       onProgress: onProgress,
+    );
+  }
+
+  /// 极轻量本地种子预览抽样：从本机历史与本地收藏中快速抽样最多 [limit] 条带封面与非噪声标签的预览，
+  /// 确保「弹射世界」等待台在 0% 阶段即可立刻落首批真实球。
+  Future<List<CloudFavoritePreviewItem>> loadPinballSeedPreviews(
+    int year, {
+    int limit = 10,
+  }) async {
+    if (limit <= 0) {
+      return const <CloudFavoritePreviewItem>[];
+    }
+    final (startMs, endMs) = resolveTimeRange(year);
+    final candidates = <GalleryProvider>[];
+    final seenGids = <String>{};
+
+    void appendUnique(Iterable<GalleryProvider> source) {
+      for (final item in source) {
+        final gid = item.gid?.trim() ?? '';
+        if (gid.isEmpty || !seenGids.add(gid)) {
+          continue;
+        }
+        candidates.add(item);
+      }
+    }
+
+    // 优先使用目标年份本地历史，再补充本地收藏；若仍不足则回退最近全量历史。
+    appendUnique(await localSource.getHistoryInRange(startMs, endMs));
+    appendUnique(localSource.getLocalFavorites());
+    if (candidates.length < limit) {
+      appendUnique(await localSource.getHistoryInRange(null, null));
+    }
+
+    final withCoverAndTags = <_SeedCandidate>[];
+    final withCoverOnly = <_SeedCandidate>[];
+
+    for (final provider in candidates) {
+      final imgUrl = provider.imgUrl?.trim() ?? '';
+      if (imgUrl.isEmpty) {
+        continue;
+      }
+      final mapped = AnnualReportInputMapper.fromGalleryProvider(provider);
+      final title = mapped.displayTitle;
+      if (title.isEmpty) {
+        continue;
+      }
+      final eligibleTags = mapped.tags
+          .where((t) => AnnualReportTagRules.isPreviewEligibleTag(t.namespace, t.key))
+          .toList(growable: false);
+      final entry = _SeedCandidate(
+        gid: mapped.gid,
+        title: title,
+        imgUrl: imgUrl,
+        category: mapped.category.isEmpty ? null : mapped.category,
+        favcat: int.tryParse(mapped.favcat),
+        tags: eligibleTags,
+      );
+      if (eligibleTags.isNotEmpty) {
+        withCoverAndTags.add(entry);
+      } else {
+        withCoverOnly.add(entry);
+      }
+      if (withCoverAndTags.length >= limit) {
+        break;
+      }
+    }
+
+    final selected = <_SeedCandidate>[
+      ...withCoverAndTags.take(limit),
+      if (withCoverAndTags.length < limit)
+        ...withCoverOnly.take(limit - withCoverAndTags.length),
+    ];
+    if (selected.isEmpty) {
+      return const <CloudFavoritePreviewItem>[];
+    }
+
+    final pairs = <(String, String)>{};
+    for (final item in selected) {
+      for (final t in item.tags.take(6)) {
+        final ns = AnnualReportTagRules.normalizeNamespace(t.namespace);
+        final key = AnnualReportTagRules.normalizeTagKey(t.key);
+        if (ns.isNotEmpty && key.isNotEmpty) {
+          pairs.add((ns, key));
+        }
+      }
+    }
+    final translations = pairs.isNotEmpty
+        ? await localSource.findTagTranslationsBatch(pairs)
+        : const <String, String>{};
+
+    return List<CloudFavoritePreviewItem>.unmodifiable(
+      selected.map(
+        (item) => CloudFavoritePreviewItem(
+          gid: item.gid,
+          title: item.title,
+          imgUrl: item.imgUrl,
+          category: item.category,
+          favcat: item.favcat,
+          previewTags: AnnualReportTagRules.extractPreviewTags(
+            item.tags.map(
+              (t) => (
+                namespace: t.namespace,
+                key: t.key,
+                translated: t.translatedName,
+              ),
+            ),
+            translations: translations,
+          ),
+        ),
+      ),
     );
   }
 
@@ -259,10 +371,178 @@ class AnnualReportRepository {
       generatedAtMs: _clock().millisecondsSinceEpoch,
     );
 
-    if (runInIsolate) {
-      return Isolate.run(() => AnnualReportAggregator.aggregate(input));
+    final baseReport = runInIsolate
+        ? await Isolate.run(() => AnnualReportAggregator.aggregate(input))
+        : AnnualReportAggregator.aggregate(input);
+
+    return _enrichReportWithTagIntrosAndCommentary(baseReport);
+  }
+
+  /// 仅针对最终排出的头部画师/社团/原作/角色/XP 标签与对比洞察命中项（约 25–40 个词条）
+  /// 做一次批量 `findTagInfoBatch` 查询，清洗 `intro` 并回填离线锐评。
+  Future<AnnualReportData> _enrichReportWithTagIntrosAndCommentary(
+    AnnualReportData report,
+  ) async {
+    final pairs = <(String, String)>{};
+
+    String creatorLookupNs(CreatorRankItem item) {
+      final explicit =
+          AnnualReportTagRules.normalizeNamespace(item.namespace ?? '');
+      if (explicit.isNotEmpty) {
+        return explicit;
+      }
+      return switch (item.role) {
+        'group' => 'group',
+        'cosplayer' => 'cosplayer',
+        _ => 'artist',
+      };
     }
-    return AnnualReportAggregator.aggregate(input);
+
+    void addPair(String ns, String key) {
+      final normNs = AnnualReportTagRules.normalizeNamespace(ns);
+      final normKey = AnnualReportTagRules.normalizeTagKey(key);
+      if (normNs.isNotEmpty && normKey.isNotEmpty) {
+        pairs.add((normNs, normKey));
+      }
+    }
+
+    for (final c in report.topCreators) {
+      addPair(creatorLookupNs(c), c.canonicalKey);
+    }
+    for (final t in report.topParodies) {
+      addPair(t.namespace, t.key);
+    }
+    for (final t in report.topCharacters) {
+      addPair(t.namespace, t.key);
+    }
+    for (final t in report.topXpTags) {
+      addPair(t.namespace, t.key);
+    }
+    final fatal = report.xpContrastInsights.fatalSwitchTag;
+    if (fatal != null) {
+      addPair(fatal.namespace, fatal.key);
+    }
+    final secret = report.xpContrastInsights.secretCravingTag;
+    if (secret != null) {
+      addPair(secret.namespace, secret.key);
+    }
+
+    final infoMap = pairs.isNotEmpty
+        ? await localSource.findTagInfoBatch(pairs)
+        : const <String, ({String? name, String? intro})>{};
+
+    String? resolveIntro(String ns, String key) {
+      final normNs = AnnualReportTagRules.normalizeNamespace(ns);
+      final normKey = AnnualReportTagRules.normalizeTagKey(key);
+      final hit = infoMap['$normNs:$normKey'];
+      return cleanTagIntro(hit?.intro);
+    }
+
+    final enrichedCreators = report.topCreators
+        .map((item) {
+          final ns = creatorLookupNs(item);
+          final intro = resolveIntro(ns, item.canonicalKey);
+          final rep = item.representative;
+          final singleCompletionRate =
+              (item.readCount == 1 && rep != null && rep.completed) ? 1.0 : null;
+          final notes = buildCreatorCommentary(
+            name: item.name,
+            role: item.role,
+            readCount: item.readCount,
+            favCount: item.favCount,
+            totalCount: item.totalCount,
+            completionRate: singleCompletionRate,
+            representativeSessionCount: rep?.sessionCount,
+            representativeDurationSec: rep?.totalDurationSec,
+            intro: intro,
+          );
+          return item.copyWith(
+            intro: intro,
+            commentary: notes.commentary,
+            safeCommentary: notes.safeCommentary,
+          );
+        })
+        .toList(growable: false);
+
+    TagRankItem enrichEntityTag(TagRankItem item) {
+      final intro = resolveIntro(item.namespace, item.key);
+      final rep = item.representative;
+      final singleCompletionRate =
+          (item.readCount == 1 && rep != null && rep.completed) ? 1.0 : null;
+      final notes = buildCreatorCommentary(
+        name: item.translatedName.isNotEmpty ? item.translatedName : item.key,
+        role: item.namespace,
+        readCount: item.readCount,
+        favCount: item.favCount,
+        totalCount: item.totalCount,
+        completionRate: singleCompletionRate,
+        representativeSessionCount: rep?.sessionCount,
+        representativeDurationSec: rep?.totalDurationSec,
+        intro: intro,
+      );
+      return item.copyWith(
+        intro: intro,
+        commentary: notes.commentary,
+        safeCommentary: notes.safeCommentary,
+      );
+    }
+
+    bool matchesTag(TagRankItem a, TagRankItem? b) =>
+        b != null && a.namespace == b.namespace && a.key == b.key;
+
+    TagRankItem enrichXpTag(
+      TagRankItem item, {
+      required bool isFatal,
+      required bool isSecret,
+    }) {
+      final intro = resolveIntro(item.namespace, item.key);
+      final notes = buildTagCommentary(
+        label: item.translatedName.isNotEmpty ? item.translatedName : item.key,
+        namespace: item.namespace,
+        readCount: item.readCount,
+        favCount: item.favCount,
+        favConversionRate: item.favConversionRate,
+        isFatalSwitch: isFatal,
+        isSecretCraving: isSecret,
+        intro: intro,
+      );
+      return item.copyWith(
+        intro: intro,
+        commentary: notes.commentary,
+        safeCommentary: notes.safeCommentary,
+      );
+    }
+
+    final enrichedParodies =
+        report.topParodies.map(enrichEntityTag).toList(growable: false);
+    final enrichedCharacters =
+        report.topCharacters.map(enrichEntityTag).toList(growable: false);
+    final enrichedXpTags = report.topXpTags
+        .map(
+          (item) => enrichXpTag(
+            item,
+            isFatal: matchesTag(item, fatal),
+            isSecret: matchesTag(item, secret),
+          ),
+        )
+        .toList(growable: false);
+
+    final enrichedInsights = XpContrastInsights(
+      fatalSwitchTag: fatal == null
+          ? null
+          : enrichXpTag(fatal, isFatal: true, isSecret: false),
+      secretCravingTag: secret == null
+          ? null
+          : enrichXpTag(secret, isFatal: false, isSecret: true),
+    );
+
+    return report.copyWith(
+      topCreators: List<CreatorRankItem>.unmodifiable(enrichedCreators),
+      topParodies: List<TagRankItem>.unmodifiable(enrichedParodies),
+      topCharacters: List<TagRankItem>.unmodifiable(enrichedCharacters),
+      topXpTags: List<TagRankItem>.unmodifiable(enrichedXpTags),
+      xpContrastInsights: enrichedInsights,
+    );
   }
 
   /// 清理指定账号的云端收藏同步快照与断点。
@@ -278,4 +558,22 @@ class AnnualReportRepository {
       await store.clearSyncMeta(trimmed, year: year);
     }
   }
+}
+
+class _SeedCandidate {
+  const _SeedCandidate({
+    required this.gid,
+    required this.title,
+    required this.imgUrl,
+    required this.category,
+    required this.favcat,
+    required this.tags,
+  });
+
+  final String gid;
+  final String title;
+  final String imgUrl;
+  final String? category;
+  final int? favcat;
+  final List<AnnualReportTagInput> tags;
 }

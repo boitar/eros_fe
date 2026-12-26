@@ -140,11 +140,19 @@ void main() {
             namespace: 'female',
             key: 'stockings',
             name: '长筒袜 ![img](https://example.com/a.png)',
+            intro: '![preview](https://example.com/p.jpg) **长筒袜**是覆盖小腿与大腿的织物。',
           ),
           TagTranslat(
             namespace: 'parody',
             key: 'blue archive',
             name: '蔚蓝档案',
+            intro: '<p>Nexon Games 开发的[校园战术RPG](https://example.com/ba)。</p>',
+          ),
+          TagTranslat(
+            namespace: 'artist',
+            key: 'alpha',
+            name: 'Alpha',
+            intro: '日本同人漫画家，以细腻的校园恋爱题材见长。',
           ),
         ]);
         final translated = await helper.findTagTranslationsBatch(const [
@@ -156,6 +164,35 @@ void main() {
           'female:stockings': '长筒袜',
           'parody:blue archive': '蔚蓝档案',
         });
+
+        // 批量一次查回 name 与 intro，且对空输入与未初始化 helper 安全兜底
+        final infoMap = await helper.findTagInfoBatch(const [
+          ('female', 'stockings'),
+          ('PARODY', 'Blue Archive'),
+          ('artist', 'alpha'),
+          ('female', 'missing'),
+        ]);
+        expect(infoMap.keys.toSet(), {
+          'female:stockings',
+          'parody:blue archive',
+          'artist:alpha',
+        });
+        expect(infoMap['female:stockings']?.name, '长筒袜');
+        expect(infoMap['female:stockings']?.intro, contains('覆盖小腿与大腿'));
+        expect(infoMap['parody:blue archive']?.intro, contains('校园战术RPG'));
+        expect(infoMap['artist:alpha']?.intro, contains('日本同人漫画家'));
+
+        expect(await helper.findTagInfoBatch(const []), isEmpty);
+        final uninitialized = IsarHelper();
+        expect(
+          await uninitialized.findTagInfoBatch(const [('female', 'stockings')]),
+          isEmpty,
+        );
+        expect(
+          await uninitialized
+              .findTagTranslationsBatch(const [('female', 'stockings')]),
+          isEmpty,
+        );
       });
 
       test('IsarAnnualReportStore persists CloudFavoriteRecord, SyncMeta, and ReadingSessionEvent', () async {

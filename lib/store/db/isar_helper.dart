@@ -100,6 +100,32 @@ class IsarHelper {
   Future<Map<String, String>> findTagTranslationsBatch(
     Iterable<(String namespace, String key)> pairs,
   ) async {
+    if (!isInitialized) {
+      return const <String, String>{};
+    }
+    final infoMap = await findTagInfoBatch(pairs);
+    if (infoMap.isEmpty) {
+      return const <String, String>{};
+    }
+    final result = <String, String>{};
+    for (final entry in infoMap.entries) {
+      final name = entry.value.name;
+      if (name != null && name.isNotEmpty) {
+        result[entry.key] = name;
+      }
+    }
+    return result;
+  }
+
+  /// 批量一次查回本地 `TagTranslat` 的中文名（`name`）与词条简介（`intro`），避免 N+1 查询。
+  ///
+  /// 键格式为小写标准化的 `'$namespace:$key'`；对未初始化数据库或空输入安全返回空映射。
+  Future<Map<String, ({String? name, String? intro})>> findTagInfoBatch(
+    Iterable<(String namespace, String key)> pairs,
+  ) async {
+    if (!isInitialized) {
+      return const <String, ({String? name, String? intro})>{};
+    }
     final uniquePairs = <String, (String namespace, String key)>{};
     for (final pair in pairs) {
       final ns = pair.$1.trim().toLowerCase();
@@ -110,7 +136,7 @@ class IsarHelper {
       uniquePairs.putIfAbsent('$ns:$key', () => (ns, key));
     }
     if (uniquePairs.isEmpty) {
-      return const <String, String>{};
+      return const <String, ({String? name, String? intro})>{};
     }
 
     final ordered = uniquePairs.entries.toList(growable: false);
@@ -118,17 +144,24 @@ class IsarHelper {
     final namespaces = ordered.map((e) => e.value.$1).toList(growable: false);
     final rows = await isar.tagTranslats.getAllByKeyNamespace(keys, namespaces);
 
-    final result = <String, String>{};
+    final result = <String, ({String? name, String? intro})>{};
     for (var i = 0; i < rows.length; i++) {
       final row = rows[i];
-      final rawName = row?.name;
-      if (rawName == null || rawName.isEmpty) {
+      if (row == null) {
         continue;
       }
-      final cleaned = FavRuleMatcher.cleanTranslation(rawName).trim();
-      if (cleaned.isNotEmpty) {
-        result[ordered[i].key] = cleaned;
+      final rawName = row.name;
+      final cleanedName = rawName != null && rawName.isNotEmpty
+          ? FavRuleMatcher.cleanTranslation(rawName).trim()
+          : '';
+      final rawIntro = row.intro?.trim() ?? '';
+      if (cleanedName.isEmpty && rawIntro.isEmpty) {
+        continue;
       }
+      result[ordered[i].key] = (
+        name: cleanedName.isEmpty ? null : cleanedName,
+        intro: rawIntro.isEmpty ? null : rawIntro,
+      );
     }
     return result;
   }

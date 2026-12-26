@@ -15,9 +15,11 @@ import 'package:eros_fe/network/favorite_mutation.dart';
 import 'package:eros_fe/utils/logger.dart';
 import 'package:synchronized/synchronized.dart';
 
+import '../domain/annual_report_tag_rules.dart';
 import '../models/annual_report_models.dart';
 import 'annual_report_store.dart';
 import 'entities/annual_report_entities.dart';
+import 'local_report_source.dart';
 
 /// 云端收藏同步最终状态。
 enum CloudFavoriteSyncStatus {
@@ -70,6 +72,7 @@ class CloudFavoriteSyncProgress {
     this.oldestFavTimeMs,
     this.status,
     this.message,
+    this.newlyDiscoveredPreviews = const <CloudFavoritePreviewItem>[],
   });
 
   final CloudFavoriteSyncPhase phase;
@@ -81,6 +84,9 @@ class CloudFavoriteSyncProgress {
   final int? oldestFavTimeMs;
   final CloudFavoriteSyncStatus? status;
   final String? message;
+
+  /// 本页新发现并命中目标年份的轻量预览卡片（最多 6 条，跨页去重；无命中时为空列表）。
+  final List<CloudFavoritePreviewItem> newlyDiscoveredPreviews;
 }
 
 /// 同步结果对象。
@@ -220,6 +226,7 @@ class CloudFavoriteSyncService {
 
   final Lock _syncLock = Lock();
 
+  static const int _maxPreviewsPerPage = 6;
   static final math.Random _random = math.Random();
 
   static Future<void> _defaultPageDelay(
@@ -244,6 +251,25 @@ class CloudFavoriteSyncService {
       );
     }
     await completer.future;
+  }
+
+  /// 针对指定年份执行云端收藏增量同步的语义化入口（[syncFavorites] 便捷封装）。
+  Future<CloudFavoriteSyncResult> syncYear({
+    required String memberId,
+    required int year,
+    bool forceFullSync = false,
+    int? maxPages,
+    CancelToken? cancelToken,
+    void Function(CloudFavoriteSyncProgress progress)? onProgress,
+  }) {
+    return syncFavorites(
+      memberId: memberId,
+      year: year,
+      forceFullSync: forceFullSync,
+      maxPages: maxPages,
+      cancelToken: cancelToken,
+      onProgress: onProgress,
+    );
   }
 
   /// 执行一次针对 [memberId] 与目标 [year]（`null` 表示全量/全部时间，meta 键使用 `0`）的同步。
@@ -348,6 +374,7 @@ class CloudFavoriteSyncService {
         AnnualReportFavcatSummary.decodeList(existingMeta?.favcatSummaryJson);
     bool yearSealed = !forceFullSync && (existingMeta?.yearSealed ?? false);
     String? nextCursorToPersist = activeCursor;
+    final Set<String> emittedPreviewGids = <String>{};
 
     CloudFavoriteSyncStatus finalStatus = CloudFavoriteSyncStatus.completed;
     String? errorMessage;
@@ -356,6 +383,8 @@ class CloudFavoriteSyncService {
       CloudFavoriteSyncPhase phase, {
       CloudFavoriteSyncStatus? status,
       String? message,
+      List<CloudFavoritePreviewItem> newlyDiscoveredPreviews =
+          const <CloudFavoritePreviewItem>[],
     }) {
       onProgress?.call(
         CloudFavoriteSyncProgress(
@@ -368,6 +397,7 @@ class CloudFavoriteSyncService {
           oldestFavTimeMs: oldestFavTimeMs,
           status: status,
           message: message,
+          newlyDiscoveredPreviews: newlyDiscoveredPreviews,
         ),
       );
     }
@@ -485,11 +515,13 @@ class CloudFavoriteSyncService {
         final providers = galleryList.gallerys ?? const <GalleryProvider>[];
         final syncNowMs = _clock().millisecondsSinceEpoch;
         final pageRecords = <CloudFavoriteRecord>[];
+        final providerByGid = <String, GalleryProvider>{};
         for (final provider in providers) {
           final gid = provider.gid?.trim() ?? '';
           if (gid.isEmpty) {
             continue;
           }
+          providerByGid.putIfAbsent(gid, () => provider);
           final favTime = provider.favTime ?? 0;
           final tagsJson = jsonEncode(
             (provider.simpleTags ?? const <SimpleTag>[])
@@ -560,7 +592,9 @@ class CloudFavoriteSyncService {
         }
 
         int? pageMinFavTime;
+        final pagePreviews = <CloudFavoritePreviewItem>[];
         for (final rec in pageRecords) {
+          var matchedTargetYear = false;
           if (rec.favTime > 0) {
             if (newestFavTimeMs == null || rec.favTime > newestFavTimeMs) {
               newestFavTimeMs = rec.favTime;
@@ -575,11 +609,60 @@ class CloudFavoriteSyncService {
             if (yearStartMs == null ||
                 (rec.favTime >= yearStartMs && rec.favTime < yearEndMs!)) {
               targetYearMatchedCount += 1;
+              matchedTargetYear = true;
             }
           } else if (yearStartMs == null) {
             targetYearMatchedCount += 1;
+            matchedTargetYear = true;
+          }
+
+          if (matchedTargetYear &&
+              pagePreviews.length < _maxPreviewsPerPage &&
+              emittedPreviewGids.add(rec.gid)) {
+            final sourceProvider = providerByGid[rec.gid];
+            final tagInputs = sourceProvider?.simpleTags != null
+                ? AnnualReportInputMapper.fromSimpleTags(
+                    sourceProvider!.simpleTags!,
+                  )
+                : AnnualReportInputMapper.decodeSimpleTagsJson(
+                    rec.simpleTagsJson,
+                  );
+            final previewTags = AnnualReportTagRules.extractPreviewTags(
+              tagInputs.map(
+                (t) => (
+                  namespace: t.namespace,
+                  key: t.key,
+                  translated: t.translatedName,
+                ),
+              ),
+            );
+            final resolvedTitle =
+                (sourceProvider?.japaneseTitle?.trim().isNotEmpty ?? false)
+                    ? sourceProvider!.japaneseTitle!.trim()
+                    : ((sourceProvider?.englishTitle?.trim().isNotEmpty ??
+                            false)
+                        ? sourceProvider!.englishTitle!.trim()
+                        : rec.title.trim());
+            pagePreviews.add(
+              CloudFavoritePreviewItem(
+                gid: rec.gid,
+                title: resolvedTitle,
+                imgUrl: rec.imgUrl.trim().isEmpty ? null : rec.imgUrl.trim(),
+                category:
+                    rec.category.trim().isEmpty ? null : rec.category.trim(),
+                favcat: int.tryParse(rec.favcat.trim()),
+                previewTags: previewTags,
+              ),
+            );
           }
         }
+
+        emitProgress(
+          CloudFavoriteSyncPhase.fetching,
+          newlyDiscoveredPreviews:
+              List<CloudFavoritePreviewItem>.unmodifiable(pagePreviews),
+          message: '已同步第 $pagesFetched 页',
+        );
 
         final String? nextGid = _extractValidNextCursor(galleryList.nextGid);
         nextCursorToPersist = nextGid;

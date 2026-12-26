@@ -76,6 +76,21 @@ class _FakeLocalReportSource implements LocalReportSource {
     }
     return result;
   }
+
+  @override
+  Future<Map<String, ({String? name, String? intro})>> findTagInfoBatch(
+    Iterable<(String, String)> pairs,
+  ) async {
+    final result = <String, ({String? name, String? intro})>{};
+    for (final pair in pairs) {
+      final key = '${pair.$1.toLowerCase()}:${pair.$2.toLowerCase()}';
+      final hit = translations[key];
+      if (hit != null) {
+        result[key] = (name: hit, intro: null);
+      }
+    }
+    return result;
+  }
 }
 
 void main() {

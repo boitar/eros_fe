@@ -114,6 +114,66 @@ abstract final class AnnualReportTagRules {
     return noiseXpTags.contains(key);
   }
 
+  /// 判断任意标签是否属于适合用于实时预览/弹射球的非噪声展示标签。
+  static bool isPreviewEligibleTag(String namespace, String rawKey) {
+    final ns = normalizeNamespace(namespace);
+    final key = normalizeTagKey(rawKey);
+    if (key.isEmpty) {
+      return false;
+    }
+    if (ns == 'language' || ns == 'reclass' || ns == 'temp' || ns == 'misc') {
+      return false;
+    }
+    if (noiseXpTags.contains(key)) {
+      return false;
+    }
+    return ns.isEmpty ||
+        xpNamespaces.contains(ns) ||
+        ns == 'parody' ||
+        ns == 'character';
+  }
+
+  /// 从标准化的 `(namespace, key, inlineTranslated)` 列表中提取最多 [maxCount] 个
+  /// 过滤噪声后的短预览标签（优先返回较短的非噪声词条，便于弹射台展示 `#tag` 球）。
+  static List<String> extractPreviewTags(
+    Iterable<({String namespace, String key, String? translated})> tags, {
+    Map<String, String> translations = const <String, String>{},
+    int maxCount = 3,
+    int maxTagLength = 18,
+  }) {
+    if (maxCount <= 0) {
+      return const <String>[];
+    }
+    final picked = <String>[];
+    final seen = <String>{};
+    for (final tag in tags) {
+      final ns = normalizeNamespace(tag.namespace);
+      final key = normalizeTagKey(tag.key);
+      if (!isPreviewEligibleTag(ns, key)) {
+        continue;
+      }
+      final batchTrans = ns.isNotEmpty ? translations['$ns:$key'] : null;
+      final inlineTrans =
+          tag.translated != null ? cleanTranslation(tag.translated!) : '';
+      final rawDisplay = (batchTrans != null && batchTrans.trim().isNotEmpty)
+          ? cleanTranslation(batchTrans)
+          : (inlineTrans.isNotEmpty && inlineTrans.toLowerCase() != key
+              ? inlineTrans
+              : key);
+      final display = rawDisplay.trim();
+      if (display.isEmpty || display.length > maxTagLength) {
+        continue;
+      }
+      if (seen.add(display.toLowerCase())) {
+        picked.add(display);
+        if (picked.length >= maxCount) {
+          break;
+        }
+      }
+    }
+    return List<String>.unmodifiable(picked);
+  }
+
   static String normalizeNamespace(String raw) {
     final lower = raw.trim().toLowerCase();
     return prefixToNamespace[lower] ?? lower;

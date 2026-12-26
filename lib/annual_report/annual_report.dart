@@ -5,6 +5,7 @@ export 'data/entities/annual_report_entities.dart';
 export 'data/local_report_source.dart';
 export 'data/reading_session_tracker.dart';
 export 'domain/annual_report_aggregator.dart';
+export 'domain/annual_report_commentary.dart';
 export 'domain/annual_report_tag_rules.dart';
 export 'domain/annual_report_title_generator.dart';
 export 'models/annual_report_models.dart';

@@ -28,6 +28,11 @@ abstract class LocalReportSource {
   Future<Map<String, String>> findTagTranslationsBatch(
     Iterable<(String namespace, String key)> pairs,
   );
+
+  /// 批量查回本地词条的中文名与简介（供报告后置简介清洗与锐评回填）。
+  Future<Map<String, ({String? name, String? intro})>> findTagInfoBatch(
+    Iterable<(String namespace, String key)> pairs,
+  );
 }
 
 /// 生产环境本地数据源实现：桥接 [IsarHelper]、[HiveHelper] 与 [Global.profile]。
@@ -86,6 +91,13 @@ class DefaultLocalReportSource implements LocalReportSource {
     Iterable<(String namespace, String key)> pairs,
   ) {
     return _isarHelper.findTagTranslationsBatch(pairs);
+  }
+
+  @override
+  Future<Map<String, ({String? name, String? intro})>> findTagInfoBatch(
+    Iterable<(String namespace, String key)> pairs,
+  ) {
+    return _isarHelper.findTagInfoBatch(pairs);
   }
 }
 

@@ -358,6 +358,27 @@ class LanguageStat {
   final double favReadDeltaRatio;
 }
 
+/// 同步阶段与「弹射世界」等待台使用的轻量预览卡片数据。
+class CloudFavoritePreviewItem {
+  const CloudFavoritePreviewItem({
+    required this.gid,
+    required this.title,
+    this.imgUrl,
+    this.category,
+    this.favcat,
+    this.previewTags = const <String>[],
+  });
+
+  final String gid;
+  final String title;
+  final String? imgUrl;
+  final String? category;
+  final int? favcat;
+
+  /// 过滤噪声标签后的最多 3 个短标签，用于弹射等待台生成 `#tag` 球。
+  final List<String> previewTags;
+}
+
 /// Top 画师 / 社团 / Coser 榜单条目。
 class CreatorRankItem {
   const CreatorRankItem({
@@ -369,6 +390,9 @@ class CreatorRankItem {
     required this.favCount,
     required this.totalCount,
     this.representative,
+    this.intro,
+    this.commentary,
+    this.safeCommentary,
   });
 
   final String name;
@@ -384,6 +408,44 @@ class CreatorRankItem {
   final int totalCount;
 
   final GalleryHighlight? representative;
+
+  /// 清洗后的本地 EhTagTranslation 词条简介（无记录或过短时为 `null`）。
+  final String? intro;
+
+  /// 普通模式离线锐评。
+  final String? commentary;
+
+  /// 防社死模式中性克制点评。
+  final String? safeCommentary;
+
+  CreatorRankItem copyWith({
+    String? name,
+    String? canonicalKey,
+    String? role,
+    String? namespace,
+    int? readCount,
+    int? favCount,
+    int? totalCount,
+    GalleryHighlight? representative,
+    String? intro,
+    bool clearIntro = false,
+    String? commentary,
+    String? safeCommentary,
+  }) {
+    return CreatorRankItem(
+      name: name ?? this.name,
+      canonicalKey: canonicalKey ?? this.canonicalKey,
+      role: role ?? this.role,
+      namespace: namespace ?? this.namespace,
+      readCount: readCount ?? this.readCount,
+      favCount: favCount ?? this.favCount,
+      totalCount: totalCount ?? this.totalCount,
+      representative: representative ?? this.representative,
+      intro: clearIntro ? null : (intro ?? this.intro),
+      commentary: commentary ?? this.commentary,
+      safeCommentary: safeCommentary ?? this.safeCommentary,
+    );
+  }
 }
 
 /// Top 原作 / 角色 / 核心 XP 标签榜单条目。
@@ -397,6 +459,9 @@ class TagRankItem {
     required this.totalCount,
     required this.favConversionRate,
     this.representative,
+    this.intro,
+    this.commentary,
+    this.safeCommentary,
   });
 
   final String namespace;
@@ -411,6 +476,44 @@ class TagRankItem {
 
   /// 最能代表该原作/角色/标签的作品摘要（含智能选作依据）。
   final GalleryHighlight? representative;
+
+  /// 清洗后的本地 EhTagTranslation 词条简介（无记录或过短时为 `null`）。
+  final String? intro;
+
+  /// 普通模式离线锐评。
+  final String? commentary;
+
+  /// 防社死模式中性克制点评。
+  final String? safeCommentary;
+
+  TagRankItem copyWith({
+    String? namespace,
+    String? key,
+    String? translatedName,
+    int? readCount,
+    int? favCount,
+    int? totalCount,
+    double? favConversionRate,
+    GalleryHighlight? representative,
+    String? intro,
+    bool clearIntro = false,
+    String? commentary,
+    String? safeCommentary,
+  }) {
+    return TagRankItem(
+      namespace: namespace ?? this.namespace,
+      key: key ?? this.key,
+      translatedName: translatedName ?? this.translatedName,
+      readCount: readCount ?? this.readCount,
+      favCount: favCount ?? this.favCount,
+      totalCount: totalCount ?? this.totalCount,
+      favConversionRate: favConversionRate ?? this.favConversionRate,
+      representative: representative ?? this.representative,
+      intro: clearIntro ? null : (intro ?? this.intro),
+      commentary: commentary ?? this.commentary,
+      safeCommentary: safeCommentary ?? this.safeCommentary,
+    );
+  }
 }
 
 /// 「身体很诚实」XP 对比洞察：致命开关 vs 嘴上不收偷偷在刷。
@@ -664,6 +767,44 @@ class AnnualReportData {
       overview.totalBrowsed == 0 &&
       collectionRecap.cloudFavYearAddedCount == 0 &&
       !sessionTelemetry.hasSessionTelemetry;
+
+  AnnualReportData copyWith({
+    AnnualReportConfig? config,
+    int? generatedAtMs,
+    AnnualReportOverview? overview,
+    MonthlyStats? monthlyStats,
+    HourlyStats? hourlyStats,
+    List<CategoryStat>? categories,
+    List<LanguageStat>? languages,
+    List<CreatorRankItem>? topCreators,
+    List<TagRankItem>? topParodies,
+    List<TagRankItem>? topCharacters,
+    List<TagRankItem>? topXpTags,
+    XpContrastInsights? xpContrastInsights,
+    AnnualTitlePair? titles,
+    CollectionRecap? collectionRecap,
+    SessionTelemetryStats? sessionTelemetry,
+    DataCoverageInfo? coverage,
+  }) {
+    return AnnualReportData(
+      config: config ?? this.config,
+      generatedAtMs: generatedAtMs ?? this.generatedAtMs,
+      overview: overview ?? this.overview,
+      monthlyStats: monthlyStats ?? this.monthlyStats,
+      hourlyStats: hourlyStats ?? this.hourlyStats,
+      categories: categories ?? this.categories,
+      languages: languages ?? this.languages,
+      topCreators: topCreators ?? this.topCreators,
+      topParodies: topParodies ?? this.topParodies,
+      topCharacters: topCharacters ?? this.topCharacters,
+      topXpTags: topXpTags ?? this.topXpTags,
+      xpContrastInsights: xpContrastInsights ?? this.xpContrastInsights,
+      titles: titles ?? this.titles,
+      collectionRecap: collectionRecap ?? this.collectionRecap,
+      sessionTelemetry: sessionTelemetry ?? this.sessionTelemetry,
+      coverage: coverage ?? this.coverage,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
