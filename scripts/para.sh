@@ -4,7 +4,7 @@ export dev_bundle_identifier='dev2.cn.honjow.fehv'
 
 export pub_output_path="$HOME/Public/fehv";
 
-export macos_archiver_path="${scripts_path}/../build/macos/Build/Products/Release/fehviewer.app";
+export macos_archiver_path="${scripts_path}/../build/macos/Build/Products/Release/Eros-FE.app";
 
 export ios_archiver_path="${scripts_path}/../build/ios/archive/fehviewer.xcarchive/Products/Applications/FEhViewer.app"
 

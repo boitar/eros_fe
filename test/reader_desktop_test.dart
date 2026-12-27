@@ -624,6 +624,66 @@ void main() {
         expect(backRect.left, lessThanOrEqualTo(24));
         expect(tester.takeException(), isNull);
       });
+
+      testWidgets(
+        'fullscreen macOS glass=$glass keeps top bar unobstructed and flush with safe top',
+        (tester) async {
+          MacOSWindowChrome.controls.value = const MacOSWindowControls(
+            bounds: Rect.zero,
+            systemSafeTop: 0,
+          );
+          MacOSWindowChrome.fullscreen.value = true;
+          addTearDown(() {
+            MacOSWindowChrome.controls.value =
+                const MacOSWindowControls.unknown();
+            MacOSWindowChrome.fullscreen.value = false;
+          });
+          await pump(
+            tester,
+            glass: glass,
+            host: TargetPlatform.macOS,
+            size: const Size(1280, 800),
+            configure: (s) => s.pageState = _GalleryState(),
+          );
+          final topBarFinder = find.byKey(
+            const ValueKey('reader-desktop-topbar'),
+          );
+          expect(tester.getTopLeft(topBarFinder).dy, 0);
+          expect(
+            tester
+                .getRect(
+                  find.byKey(ValueKey('reader-desktop-${L10n.current.back}')),
+                )
+                .left,
+            lessThanOrEqualTo(24),
+          );
+
+          // Hiding chrome gives pages the entire fullscreen surface with no top strip.
+          state.showBar = false;
+          reader.update([idViewBar]);
+          await tester.pumpAndSettle();
+          expect(pages(tester), const Rect.fromLTWH(0, 0, 1280, 800));
+
+          // Re-showing chrome places the top bar back at y=0 (or notch safeTop).
+          state.showBar = true;
+          reader.update([idViewBar]);
+          await tester.pumpAndSettle();
+          expect(tester.getTopLeft(topBarFinder).dy, 0);
+
+          // Hardware notch inset offsets only the top bar, never leaves blank chrome when hidden.
+          MacOSWindowChrome.controls.value = const MacOSWindowControls(
+            bounds: Rect.zero,
+            systemSafeTop: 38,
+          );
+          await tester.pump();
+          expect(tester.getTopLeft(topBarFinder).dy, 38);
+          state.showBar = false;
+          reader.update([idViewBar]);
+          await tester.pumpAndSettle();
+          expect(pages(tester), const Rect.fromLTWH(0, 0, 1280, 800));
+          expect(tester.takeException(), isNull);
+        },
+      );
     }
   });
 

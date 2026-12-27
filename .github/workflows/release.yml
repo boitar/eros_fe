@@ -450,13 +450,13 @@ jobs:
             --dart-define=APP_CHANNEL="${release_channel}" \
             --dart-define=APP_COMMIT_SHA="${short_sha}" \
             --dart-define=APP_BUILD_DATE="${build_date}"
-          app_src="build/macos/Build/Products/Release/fehviewer.app"
+          app_src="build/macos/Build/Products/Release/Eros-FE.app"
           test -d "$app_src"
 
           staging="build/macos/dmg_staging"
           rm -rf "$staging"
           mkdir -p "$staging"
-          app_dst="${staging}/fehviewer.app"
+          app_dst="${staging}/Eros-FE.app"
           ditto "$app_src" "$app_dst"
 
           # Ensure encrypted GoogleService-Info.plist is never bundled
@@ -517,7 +517,7 @@ jobs:
           SPARKLE_TOOLS="${RUNNER_TEMP}/sparkle-sdk/bin" \
           SPARKLE_FEED_URL="$release_download_url" \
             scripts/package_macos_sparkle.sh \
-              "build/macos/dmg_staging/fehviewer.app" \
+              "build/macos/dmg_staging/Eros-FE.app" \
               "$app_version" "$package_output"
           cp "$package_output/Eros-FE_${app_version}-macos.zip" "$out_dir/"
           mv "$package_output/appcast.xml" "$out_dir/Eros-FE_${app_version}-macos-appcast.xml"

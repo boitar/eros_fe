@@ -334,15 +334,29 @@ private final class MacOSWindowChromePlugin: NSObject, FlutterPlugin {
   init(host: NSView?, channel: FlutterMethodChannel) {
     self.host = host; self.channel = channel
     super.init()
+    let fullscreenNotifications: Set<Notification.Name> = [
+      NSWindow.didEnterFullScreenNotification,
+      NSWindow.didExitFullScreenNotification,
+    ]
     for name in [NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
                  NSWindow.didMoveNotification,
                  NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification,
+                 MainFlutterWindow.desktopChromeDidRestoreNotification,
                  NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
                  NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification] {
       observers.append(NotificationCenter.default.addObserver(forName:name,object:nil,queue:.main) { [weak self] note in
         guard let self, let window = note.object as? NSWindow, window === self.host?.window else { return }
         (window as? MainFlutterWindow)?.positionTrafficLights()
         self.publishGeometryIfChanged()
+        if fullscreenNotifications.contains(note.name) {
+          // Re-measure on the next main-queue turn after MainFlutterWindow finishes
+          // detaching/restoring its unified toolbar and AppKit commits titlebar layout.
+          DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window, window === self.host?.window else { return }
+            (window as? MainFlutterWindow)?.positionTrafficLights()
+            self.publishGeometryIfChanged()
+          }
+        }
       })
     }
   }
@@ -394,10 +408,14 @@ private final class MacOSWindowChromePlugin: NSObject, FlutterPlugin {
     guard let host, let window = host.window else { return ["buttons":[]] }
     let fullscreen = window.styleMask.contains(.fullScreen)
     var buttons: [[String:Any]] = []
-    for kind in [NSWindow.ButtonType.closeButton,.miniaturizeButton,.zoomButton] {
-        guard let button = window.standardWindowButton(kind), !button.isHiddenOrHasHiddenAncestor else { continue }
+    if !fullscreen {
+      for kind in [NSWindow.ButtonType.closeButton,.miniaturizeButton,.zoomButton] {
+        guard let button = window.standardWindowButton(kind),
+              button.window === window,
+              !button.isHiddenOrHasHiddenAncestor else { continue }
         let frame = button.convert(button.bounds,to:host)
         buttons.append(["x":frame.minX,"y":host.isFlipped ? frame.minY : host.bounds.height-frame.maxY,"width":frame.width,"height":frame.height])
+      }
     }
     // Safe-area insets include camera housing in fullscreen on supported hosts.
     // Standard controls remain native; their union is window-local logical pt.

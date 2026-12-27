@@ -1,6 +1,6 @@
 
-/* Class = "NSMenuItem"; title = "APP_NAME"; ObjectID = "1Xt-HY-uBw"; */
-"1Xt-HY-uBw.title" = "APP_NAME";
+/* Class = "NSMenuItem"; title = "Eros-FE"; ObjectID = "1Xt-HY-uBw"; */
+"1Xt-HY-uBw.title" = "Eros-FE";
 
 /* Class = "NSMenu"; title = "Find"; ObjectID = "1b7-l0-nxx"; */
 "1b7-l0-nxx.title" = "Find";
@@ -20,14 +20,14 @@
 /* Class = "NSMenuItem"; title = "Enter Full Screen"; ObjectID = "4J7-dP-txa"; */
 "4J7-dP-txa.title" = "Enter Full Screen";
 
-/* Class = "NSMenuItem"; title = "Quit APP_NAME"; ObjectID = "4sb-4s-VLi"; */
-"4sb-4s-VLi.title" = "Quit APP_NAME";
+/* Class = "NSMenuItem"; title = "Quit Eros-FE"; ObjectID = "4sb-4s-VLi"; */
+"4sb-4s-VLi.title" = "Quit Eros-FE";
 
 /* Class = "NSMenuItem"; title = "Edit"; ObjectID = "5QF-Oa-p0T"; */
 "5QF-Oa-p0T.title" = "Edit";
 
-/* Class = "NSMenuItem"; title = "About APP_NAME"; ObjectID = "5kV-Vb-QxS"; */
-"5kV-Vb-QxS.title" = "About APP_NAME";
+/* Class = "NSMenuItem"; title = "About Eros-FE"; ObjectID = "5kV-Vb-QxS"; */
+"5kV-Vb-QxS.title" = "About Eros-FE";
 
 /* Class = "NSMenuItem"; title = "Redo"; ObjectID = "6dh-zS-Vam"; */
 "6dh-zS-Vam.title" = "Redo";
@@ -77,8 +77,8 @@
 /* Class = "NSMenuItem"; title = "Minimize"; ObjectID = "OY7-WF-poV"; */
 "OY7-WF-poV.title" = "Minimize";
 
-/* Class = "NSMenuItem"; title = "Hide APP_NAME"; ObjectID = "Olw-nP-bQN"; */
-"Olw-nP-bQN.title" = "Hide APP_NAME";
+/* Class = "NSMenuItem"; title = "Hide Eros-FE"; ObjectID = "Olw-nP-bQN"; */
+"Olw-nP-bQN.title" = "Hide Eros-FE";
 
 /* Class = "NSMenuItem"; title = "Find Previous"; ObjectID = "OwM-mh-QMV"; */
 "OwM-mh-QMV.title" = "Find Previous";
@@ -86,8 +86,8 @@
 /* Class = "NSMenuItem"; title = "Stop Speaking"; ObjectID = "Oyz-dy-DGm"; */
 "Oyz-dy-DGm.title" = "Stop Speaking";
 
-/* Class = "NSWindow"; title = "APP_NAME"; ObjectID = "QvC-M9-y7g"; */
-"QvC-M9-y7g.title" = "APP_NAME";
+/* Class = "NSWindow"; title = "Eros-FE"; ObjectID = "QvC-M9-y7g"; */
+"QvC-M9-y7g.title" = "Eros-FE";
 
 /* Class = "NSMenuItem"; title = "Zoom"; ObjectID = "R4o-n2-Eq4"; */
 "R4o-n2-Eq4.title" = "Zoom";
@@ -170,8 +170,8 @@
 /* Class = "NSMenuItem"; title = "Data Detectors"; ObjectID = "tRr-pd-1PS"; */
 "tRr-pd-1PS.title" = "Data Detectors";
 
-/* Class = "NSMenu"; title = "APP_NAME"; ObjectID = "uQy-DD-JDr"; */
-"uQy-DD-JDr.title" = "APP_NAME";
+/* Class = "NSMenu"; title = "Eros-FE"; ObjectID = "uQy-DD-JDr"; */
+"uQy-DD-JDr.title" = "Eros-FE";
 
 /* Class = "NSMenuItem"; title = "Cut"; ObjectID = "uRl-iY-unG"; */
 "uRl-iY-unG.title" = "Cut";

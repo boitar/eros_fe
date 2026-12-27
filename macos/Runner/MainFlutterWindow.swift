@@ -3,17 +3,26 @@ import FlutterMacOS
 import bitsdojo_window_macos
 
 class MainFlutterWindow: BitsdojoWindow {
+  static let desktopChromeDidRestoreNotification = Notification.Name(
+    "ErosDesktopChromeDidRestoreNotification"
+  )
   private static let trafficLightLeft: CGFloat = 22.0
   private static let trafficLightCenterY: CGFloat = 32.0
   private var updateChannel: SparkleUpdateChannel?
   private var appIconChannel: FlutterMethodChannel?
   private var appliedAppIconImage: NSImage?
   private var didFinishLaunchingObserver: NSObjectProtocol?
+  private var desktopToolbar: NSToolbar?
+  private var isEnteringFullScreen = false
+  private var enterFullScreenFallbackWorkItem: DispatchWorkItem?
+  private var fullScreenObservers: [NSObjectProtocol] = []
 
   deinit {
+    enterFullScreenFallbackWorkItem?.cancel()
     if let observer = didFinishLaunchingObserver {
       NotificationCenter.default.removeObserver(observer)
     }
+    fullScreenObservers.forEach { NotificationCenter.default.removeObserver($0) }
   }
 
   override func bitsdojo_window_configure() -> UInt {
@@ -31,9 +40,11 @@ class MainFlutterWindow: BitsdojoWindow {
       // traffic lights fit cleanly inside the floating sidebar header without clipping.
       let toolbar = NSToolbar(identifier: "ErosDesktopTitlebar")
       toolbar.showsBaselineSeparator = false
-      self.toolbar = toolbar
-      self.toolbarStyle = .unified
-      self.titlebarSeparatorStyle = .none
+      desktopToolbar = toolbar
+      attachDesktopToolbar()
+      // Observe fullscreen transitions before registering MacOSWindowChromePlugin so
+      // the toolbar is detached/restored before chrome geometry is re-measured.
+      registerFullScreenObservers()
     }
 
     RegisterGeneratedPlugins(registry: flutterViewController)
@@ -76,8 +87,118 @@ class MainFlutterWindow: BitsdojoWindow {
     positionTrafficLights()
   }
 
+  @available(macOS 11.0, *)
+  private func registerFullScreenObservers() {
+    let center = NotificationCenter.default
+    let handlers: [(Notification.Name, (MainFlutterWindow) -> Void)] = [
+      (NSWindow.willEnterFullScreenNotification, { $0.handleWillEnterFullScreen() }),
+      (NSWindow.didEnterFullScreenNotification, { $0.handleDidEnterFullScreen() }),
+      (NSWindow.willExitFullScreenNotification, { $0.handleWillExitFullScreen() }),
+      (NSWindow.didExitFullScreenNotification, { $0.handleDidExitFullScreen() }),
+    ]
+    fullScreenObservers = handlers.map { name, action in
+      center.addObserver(forName: name, object: self, queue: .main) { [weak self] _ in
+        guard let self else { return }
+        action(self)
+      }
+    }
+  }
+
+  @available(macOS 11.0, *)
+  private func applyTransparentTitlebarStyle() {
+    if !styleMask.contains(.fullSizeContentView) {
+      styleMask.insert(.fullSizeContentView)
+    }
+    titlebarAppearsTransparent = true
+    titleVisibility = .hidden
+  }
+
+  @available(macOS 11.0, *)
+  private func attachDesktopToolbar() {
+    guard !styleMask.contains(.fullScreen), !isEnteringFullScreen else { return }
+    applyTransparentTitlebarStyle()
+    guard let toolbar = desktopToolbar else { return }
+    if self.toolbar !== toolbar {
+      self.toolbar = toolbar
+    }
+    self.toolbarStyle = .unified
+    self.titlebarSeparatorStyle = .none
+  }
+
+  @available(macOS 11.0, *)
+  private func detachDesktopToolbar() {
+    if self.toolbar != nil {
+      self.toolbar = nil
+    }
+    applyTransparentTitlebarStyle()
+  }
+
+  @available(macOS 11.0, *)
+  private func restoreDesktopToolbarAndTrafficLights() {
+    attachDesktopToolbar()
+    layoutIfNeeded()
+    positionTrafficLights()
+    NotificationCenter.default.post(name: Self.desktopChromeDidRestoreNotification, object: self)
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.attachDesktopToolbar()
+      self.positionTrafficLights()
+      NotificationCenter.default.post(name: Self.desktopChromeDidRestoreNotification, object: self)
+    }
+  }
+
+  @available(macOS 11.0, *)
+  func handleWillEnterFullScreen() {
+    isEnteringFullScreen = true
+    detachDesktopToolbar()
+    // AppKit reports failed fullscreen entry via NSWindowDelegate rather than
+    // a notification, and BitsdojoWindowController owns window.delegate.
+    // Recover the windowed toolbar if the window never enters .fullScreen.
+    enterFullScreenFallbackWorkItem?.cancel()
+    let workItem = DispatchWorkItem { [weak self] in
+      guard let self, self.isEnteringFullScreen, !self.styleMask.contains(.fullScreen) else {
+        return
+      }
+      self.handleDidFailToEnterFullScreen()
+    }
+    enterFullScreenFallbackWorkItem = workItem
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: workItem)
+  }
+
+  @available(macOS 11.0, *)
+  func handleDidEnterFullScreen() {
+    enterFullScreenFallbackWorkItem?.cancel()
+    enterFullScreenFallbackWorkItem = nil
+    isEnteringFullScreen = false
+    detachDesktopToolbar()
+  }
+
+  @available(macOS 11.0, *)
+  func handleDidFailToEnterFullScreen() {
+    enterFullScreenFallbackWorkItem?.cancel()
+    enterFullScreenFallbackWorkItem = nil
+    isEnteringFullScreen = false
+    restoreDesktopToolbarAndTrafficLights()
+  }
+
+  @available(macOS 11.0, *)
+  func handleWillExitFullScreen() {
+    // Keep the toolbar detached while exiting fullscreen so AppKit does not flash
+    // a fullscreen toolbar strip during the zoom-out transition.
+    detachDesktopToolbar()
+  }
+
+  @available(macOS 11.0, *)
+  func handleDidExitFullScreen() {
+    enterFullScreenFallbackWorkItem?.cancel()
+    enterFullScreenFallbackWorkItem = nil
+    isEnteringFullScreen = false
+    restoreDesktopToolbarAndTrafficLights()
+  }
+
   func positionTrafficLights() {
-    guard !styleMask.contains(.fullScreen),
+    guard !isEnteringFullScreen,
+          !styleMask.contains(.fullScreen),
           let contentView,
           let close = standardWindowButton(.closeButton),
           let mini = standardWindowButton(.miniaturizeButton),
