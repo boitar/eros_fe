@@ -5,7 +5,7 @@
 
 本仓库是 [erosTeam/eros_fe](https://github.com/erosTeam/eros_fe) 的个人深度增强 fork。`custom` 分支围绕现代液态玻璃视觉体系、多端原生交互、内置网络直连、收藏与画廊全链路管理、账号资产与配额体验以及双渠道自动化发布进行了系统重构。
 
-- **当前正式版（Stable）**：[`v1.13.1`](https://github.com/boitar/eros_fe/releases/latest)
+- **当前正式版（Stable）**：[`v1.13.2`](https://github.com/boitar/eros_fe/releases/latest)
 - **最新预览版（Nightly）**：见 [GitHub Releases](https://github.com/boitar/eros_fe/releases)（可在应用内「设置 › 关于」切换接收 Nightly 更新）
 - **iOS Bundle ID**：`cn.honjow.fehv`
 
@@ -71,6 +71,7 @@
 
 | 版本 | 日期 | 核心迭代内容 |
 | --- | --- | --- |
+| [**v1.13.2**](https://github.com/boitar/eros_fe/releases/tag/v1.13.2) | 2026-12-28 | 修复二次搜索清空与软键盘残留并补齐搜索页全屏右滑返回（修复 #44、#45，#49）；修复阅读器翻译按钮隐藏开关并新增韩语图片翻译（修复 #46，#48）；将「单点收藏」与「规则收藏」拆分为独立设置选项（修复 #47，#50） |
 | [**v1.13.1**](https://github.com/boitar/eros_fe/releases/tag/v1.13.1) | 2026-12-25 | 全屏右滑返回扩展至垂直阅读、画廊详情页及全部 4 个子页，缩短阅读器滑出阈值并新增轻甩/反向取消（修复 #39，#40）；修复竖屏收藏框偏左及居中浮层底部安全区与键盘避让（#41） |
 | [**v1.13.0**](https://github.com/boitar/eros_fe/releases/tag/v1.13.0) | 2026-12-16 | 阅读器漫画图片 AI 翻译（本地气泡检测/OCR、无痕擦字与竖/横排嵌字、多翻译源与隐私保护、双页顺序显示，#38）；Apple 端最低系统要求提升至 iOS/iPadOS 16.0+、macOS 14.0+（旧系统保留 `v1.12.2` 与 `archive/v1.12-legacy-ios15` 存档） |
 | [**v1.12.2**](https://github.com/boitar/eros_fe/releases/tag/v1.12.2) | 2026-12-06 | Android / macOS / Windows 应用内下载安装更新、详情页上拉缩略图续滚对齐修复（#33）、iOS 多页点击状态栏回顶修复（#34）、iPhone Duo 分组完成按钮避让与画廊作者 4 级解析/零结果兜底 |
@@ -81,6 +82,14 @@
 | [**v1.10.1**](https://github.com/boitar/eros_fe/releases/tag/v1.10.1) | 2026-11-11 | 新增「显示完整标题」模式，分行展示活动/社团前缀、主标题与副标题 |
 | **v1.10.0-nightly** | 2026-11-10 | 整套新版 UI 与液态玻璃架构首次跨平台落地 Android 与桌面端（macOS / Windows） |
 | **v1.9.2+566 (custom)** | 2026-10-16 ~ 11-03 | 从上游 `master` 起步整合 11 个基础修复模块，完成 iOS 27.1 原生壳、iPhone Duo 与 UI P1–P5 重构 |
+
+### 2026-12-28：v1.13.2，搜索稳定性与全屏滑动返回、图片翻译开关修复与韩语支持、单点收藏与规则收藏拆分
+
+Tag：`v1.13.2`（[Release](https://github.com/boitar/eros_fe/releases/tag/v1.13.2)）。
+
+- **图片翻译开关修复与韩语支持（修复 [#46](https://github.com/boitar/eros_fe/issues/46)，[#48](https://github.com/boitar/eros_fe/pull/48)）：** 关闭「在阅读器里显示『译』」后在所有语言画廊内立即彻底隐藏翻译按钮与状态浮层，且不再触发后台预热或自动翻译；「目标语言」新增韩语（한국어）支持（含系统离线翻译、DeepL、Google、OpenAI 兼容接口等及自动语言识别），并针对韩文气泡优化横排默认排版、按词边界折行与混排字距。
+- **搜索稳定性修复与搜索页全屏滑动返回（修复 [#45](https://github.com/boitar/eros_fe/issues/45)、[#44](https://github.com/boitar/eros_fe/issues/44)，[#49](https://github.com/boitar/eros_fe/pull/49)）：** 修复连续多次搜索时输入框文本异常清空与软键盘跨画廊详情/阅读页/首页残留的问题，清空按钮即时回到初始页并取消旧搜索，拖动列表、提交搜索或跳转页面时自动收起键盘；开启「拖动返回」后，搜索初始页、标签建议页及搜索结果页均支持全屏右滑返回（起滑自动收起键盘，收藏多选与大屏分栏空详情页自动避让）。
+- **「单点收藏」与「规则收藏」拆分为独立选项（修复 [#47](https://github.com/boitar/eros_fe/issues/47)，[#50](https://github.com/boitar/eros_fe/pull/50)）：** 在「E·H 设置」中将两项能力拆分为独立开关：仅开「单点收藏」时单击静默收藏至上次分类（无「新建规则」提示），长按呼出纯净收藏夹选择器；两项同时开启时支持协同与清晰的多语言优先级说明，此前自动迁移且未设规则的用户升级后自动还原为「单点收藏」开启，已有自定义规则原样保留。
 
 ### 2026-12-25：v1.13.1，全屏滑动返回扩展、阅读器滑出阈值优化与竖屏浮层安全区修复
 
