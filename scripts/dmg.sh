@@ -37,4 +37,4 @@ cp -a $macos_archiver_path $maco_temp_path
 
 cd $version_dir || exit
 echo "cd $version_dir"
-dmg $maco_temp_path "fehviewer" $macos_temp_file_name
+dmg $maco_temp_path "Eros-FE" $macos_temp_file_name

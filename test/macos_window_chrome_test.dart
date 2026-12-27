@@ -309,19 +309,25 @@ void main() {
         tester.getTopLeft(find.byKey(const ValueKey('geometry-header'))).dy,
         0,
       );
-      await send({'buttons': [], 'fullscreen': true});
+      await send({'buttons': [], 'fullscreen': true, 'safeTop': 38});
       expect(notifications, 1);
+      expect(MacOSWindowChrome.fullscreen.value, isTrue);
+      expect(MacOSWindowChrome.controls.value.bounds, Rect.zero);
+      expect(MacOSWindowChrome.controls.value.systemSafeTop, 38);
       expect(builds, greaterThan(initialBuilds));
       expect(
         tester.getTopLeft(find.byKey(const ValueKey('geometry-header'))).dy,
         0,
       );
       final fullscreenBuilds = builds;
-      await send({'buttons': [], 'fullscreen': true});
+      await send({'buttons': [], 'fullscreen': true, 'safeTop': 38});
       expect(notifications, 1);
       expect(builds, fullscreenBuilds);
-      await send(message);
+      await send({...message, 'fullscreen': false, 'safeTop': 0});
       expect(notifications, 2);
+      expect(MacOSWindowChrome.fullscreen.value, isFalse);
+      expect(MacOSWindowChrome.controls.value.systemSafeTop, 0);
+      expect(MacOSWindowChrome.controls.value.bounds, isNot(Rect.zero));
       expect(
         tester.getTopLeft(find.byKey(const ValueKey('geometry-header'))).dy,
         0,
