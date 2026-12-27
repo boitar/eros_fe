@@ -5,7 +5,7 @@ A cross-platform unofficial E-Hentai / ExHentai client built with Flutter, nativ
 
 This repository is a deeply reworked personal fork of [erosTeam/eros_fe](https://github.com/erosTeam/eros_fe). The `custom` branch systematically rebuilds the app around a modern Liquid Glass design system, native multi-platform interactions, built-in Direct Connection (SNI bypass / DoH), end-to-end favorites & gallery management, account assets & quota UX, and dual-channel automated releases.
 
-- **Current Stable Release:** [`v1.13.1`](https://github.com/boitar/eros_fe/releases/latest)
+- **Current Stable Release:** [`v1.13.2`](https://github.com/boitar/eros_fe/releases/latest)
 - **Latest Nightly Build:** [GitHub Releases](https://github.com/boitar/eros_fe/releases) (switch channels anytime in **Settings › About**)
 - **iOS Bundle ID:** `cn.honjow.fehv`
 
@@ -74,6 +74,7 @@ The native vertical bars sit on the right edge.
 
 | Version | Date | Key Highlights |
 | --- | --- | --- |
+| [**v1.13.2**](https://github.com/boitar/eros_fe/releases/tag/v1.13.2) | 2026-12-28 | Fixes repeated search text loss & stuck keyboard and adds full-screen back swipe in search (Fixes #44, #45, #49); fixes reader translate button hide toggle & adds Korean image translation (Fixes #46, #48); splits One-Step Favorite & Rule Favorite into independent settings (Fixes #47, #50) |
 | [**v1.13.1**](https://github.com/boitar/eros_fe/releases/tag/v1.13.1) | 2026-12-25 | Full-screen right-swipe back for vertical reading, gallery details & all 4 sub-pages, shorter reader slide-out threshold with fling/reverse cancel (Fixes #39, #40); portrait favorite sheet & centered overlay safe-area and keyboard spacing fix (#41) |
 | [**v1.13.0**](https://github.com/boitar/eros_fe/releases/tag/v1.13.0) | 2026-12-16 | Reader AI manga image translation (on-device detection/OCR, seamless erasure & vertical/horizontal typesetting, multi-provider & privacy controls, reading-order spreads, #38); raises Apple minimum OS to iOS/iPadOS 16.0+ & macOS 14.0+ (`v1.12.2` & `archive/v1.12-legacy-ios15` archived) |
 | [**v1.12.2**](https://github.com/boitar/eros_fe/releases/tag/v1.12.2) | 2026-12-06 | In-app update download/install (Android / macOS / Windows), All Thumbnails pull-up continuation fix (#33), iOS status bar tap-to-top fix (#34), iPhone Duo group button safe-area fix & 4-stage gallery byline parsing |
@@ -84,6 +85,14 @@ The native vertical bars sit on the right edge.
 | [**v1.10.1**](https://github.com/boitar/eros_fe/releases/tag/v1.10.1) | 2026-11-11 | "Show Full Title" mode displaying event/circle prefix, main title, and subtitle on separate lines |
 | **v1.10.0-nightly** | 2026-11-10 | First cross-platform launch of the redesigned UI & Liquid Glass system on Android and desktop (macOS / Windows) |
 | **v1.9.2+566 (custom)** | 2026-10-16 – 11-03 | Integrated 11 foundational fix modules from upstream `master`, built iOS 27.1 native shell, iPhone Duo adaptive layout & UI P1–P5 redesign |
+
+### 2026-12-28: v1.13.2, search stability & full-screen back swipe, image translation toggle fix & Korean support, and separate one-step & rule favorites
+
+Tag: `v1.13.2` ([release](https://github.com/boitar/eros_fe/releases/tag/v1.13.2)).
+
+- **Image translation toggle fix & Korean support (Fixes [#46](https://github.com/boitar/eros_fe/issues/46), [#48](https://github.com/boitar/eros_fe/pull/48)):** Turning off **Show Translate Button in Reader** now reliably hides the button and status overlay across all galleries regardless of source language, prevents background prewarming or auto-translation, and takes effect immediately in open readers; adds Korean (`한국어`) as a target language across settings, preview rendering, auto-translation detection, and supported providers (system offline translation, DeepL, Google, OpenAI-compatible services) with Korean-friendly horizontal default layout, word-boundary wrapping, and balanced mixed-script spacing.
+- **Search stability & full-screen back swipe (Fixes [#45](https://github.com/boitar/eros_fe/issues/45), [#44](https://github.com/boitar/eros_fe/issues/44), [#49](https://github.com/boitar/eros_fe/pull/49)):** Fixes repeated searches unexpectedly clearing input text and leaving the on-screen keyboard stuck across gallery details, reader pages, and home screens; clearing returns to the initial search view and cancels in-flight queries, while scrolling, submitting, or navigating cleanly dismisses the keyboard. With **Slide Out Page** enabled, the initial search screen, tag suggestions, and search results all support full-screen right-swipe back (dismissing the keyboard on gesture start while staying safe during favorite multi-selection and split-view layouts).
+- **Separate One-Step Favorite & Rule Favorite (Fixes [#47](https://github.com/boitar/eros_fe/issues/47), [#50](https://github.com/boitar/eros_fe/pull/50)):** Splits **One-Step Favorite** and **Rule Favorite** into independent options under **E·H Settings**. Using One-Step Favorite alone silently saves to the last used category without **New Rule** prompts while long-press opens the clean category picker; both can coexist with clear priority hints across all six UI languages, seamlessly restoring One-Step Favorite for previously auto-migrated users with no rules while leaving existing custom rules untouched.
 
 ### 2026-12-25: v1.13.1, full-screen back swipe expansion, faster reader slide-out & portrait overlay safe-area fix
 
