@@ -11698,6 +11698,66 @@ class L10n {
       args: [],
     );
   }
+
+  /// `Your {year} Annual Reading Zine is Ready`
+  String annual_report_invite_title(Object year) {
+    return Intl.message(
+      'Your $year Annual Reading Zine is Ready',
+      name: 'annual_report_invite_title',
+      desc: '',
+      args: [year],
+    );
+  }
+
+  /// `{count} reading memories archived — tap to open`
+  String annual_report_invite_subtitle(Object count) {
+    return Intl.message(
+      '$count reading memories archived — tap to open',
+      name: 'annual_report_invite_subtitle',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `Open`
+  String get annual_report_invite_open {
+    return Intl.message(
+      'Open',
+      name: 'annual_report_invite_open',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{year} Annual Reading Zine · Archive`
+  String annual_report_history_banner_title(Object year) {
+    return Intl.message(
+      '$year Annual Reading Zine · Archive',
+      name: 'annual_report_history_banner_title',
+      desc: '',
+      args: [year],
+    );
+  }
+
+  /// `Explore midnight rhythms, top artists & signature tags`
+  String get annual_report_history_banner_subtitle {
+    return Intl.message(
+      'Explore midnight rhythms, top artists & signature tags',
+      name: 'annual_report_history_banner_subtitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Open Zine →`
+  String get annual_report_history_banner_cta {
+    return Intl.message(
+      'Open Zine →',
+      name: 'annual_report_history_banner_cta',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<L10n> {

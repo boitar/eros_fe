@@ -1,9 +1,12 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/generated/l10n.dart';
+import 'package:eros_fe/widget/image/eh_network_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show Colors;
+import 'package:get/get.dart';
 
 import '../../models/annual_report_models.dart';
 import '../annual_report_adaptive.dart';
@@ -80,6 +83,7 @@ class ReportSpreadScaffold extends StatelessWidget {
     required this.secondary,
     this.swapInTabletop = false,
     this.topChromeHeight = 58,
+    this.watermark,
   });
 
   final AnnualReportLayoutSpec layout;
@@ -91,6 +95,49 @@ class ReportSpreadScaffold extends StatelessWidget {
   final bool swapInTabletop;
   final double topChromeHeight;
 
+  /// 方向 A · 暗房杂志特刊压边超大水印字（极低透明度，零干扰阅读）。
+  final String? watermark;
+
+  Widget _wrapWatermark(Widget content) {
+    final wm = watermark?.trim();
+    if (wm == null || wm.isEmpty) {
+      return content;
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        IgnorePointer(
+          child: Align(
+            alignment: Alignment.topRight,
+            child: Padding(
+              padding: EdgeInsets.only(
+                top: layout.safePadding.top + 26,
+                right: layout.safePadding.right + 12,
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.topRight,
+                child: Text(
+                  wm,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: layout.isTwoColumnSpread ? 148 : 112,
+                    fontWeight: FontWeight.w800,
+                    height: 0.9,
+                    letterSpacing: -4.0,
+                    color: palette.watermarkColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        content,
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pad = layout.safePadding;
@@ -99,52 +146,56 @@ class ReportSpreadScaffold extends StatelessWidget {
     if (layout.isTabletop) {
       final topWidget = swapInTabletop ? secondary : primary;
       final bottomWidget = swapInTabletop ? primary : secondary;
+      const bottomMargin = 8.0;
       final topUsable = math.max(80.0, layout.topPaneHeight - topChromeHeight);
-      final bottomUsable = math.max(80.0, layout.bottomPaneHeight);
+      final bottomUsable =
+          math.max(80.0, layout.bottomPaneHeight - bottomMargin);
 
-      return Padding(
-        padding: EdgeInsets.fromLTRB(
-          pad.left + 16,
-          pad.top + topChromeHeight,
-          pad.right + 28,
-          pad.bottom + 8,
-        ),
-        child: Column(
-          children: [
-            SizedBox(
-              height: topUsable,
-              child: SingleChildScrollView(
-                physics: const ClampingScrollPhysics(),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: topUsable),
-                  child: Center(child: topWidget),
-                ),
-              ),
-            ),
-            SizedBox(
-              height: layout.horizontalHingeGap,
-              child: Center(
-                child: Container(
-                  height: 1.5,
-                  width: 96,
-                  decoration: BoxDecoration(
-                    color: palette.hingeTint,
-                    borderRadius: BorderRadius.circular(99),
+      return _wrapWatermark(
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            pad.left + 16,
+            pad.top + topChromeHeight,
+            pad.right + 28,
+            pad.bottom + bottomMargin,
+          ),
+          child: Column(
+            children: [
+              SizedBox(
+                height: topUsable,
+                child: SingleChildScrollView(
+                  physics: const ClampingScrollPhysics(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: topUsable),
+                    child: Center(child: topWidget),
                   ),
                 ),
               ),
-            ),
-            SizedBox(
-              height: bottomUsable,
-              child: SingleChildScrollView(
-                physics: const ClampingScrollPhysics(),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: bottomUsable),
-                  child: Center(child: bottomWidget),
+              SizedBox(
+                height: layout.horizontalHingeGap,
+                child: Center(
+                  child: Container(
+                    height: 1.5,
+                    width: 96,
+                    decoration: BoxDecoration(
+                      color: palette.hingeTint,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ],
+              SizedBox(
+                height: bottomUsable,
+                child: SingleChildScrollView(
+                  physics: const ClampingScrollPhysics(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: bottomUsable),
+                    child: Center(child: bottomWidget),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -157,97 +208,311 @@ class ReportSpreadScaffold extends StatelessWidget {
       final gap = layout.verticalHingeGap;
       final bottomReserve = pad.bottom + 36;
 
-      return Padding(
-        padding: EdgeInsets.fromLTRB(
-          pad.left + horizMargin,
-          pad.top + topChromeHeight,
-          pad.right + horizMargin,
-          bottomReserve,
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              width: leftW,
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: layout.isBookFolded ? 16 : 6,
-                ),
-                child: LayoutBuilder(
-                  builder: (_, c) => SingleChildScrollView(
-                    physics: const ClampingScrollPhysics(),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: c.maxHeight),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: primary,
-                      ),
-                    ),
+      return _wrapWatermark(
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            pad.left + horizMargin,
+            pad.top + topChromeHeight,
+            pad.right + horizMargin,
+            bottomReserve,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: leftW,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: layout.isBookFolded ? 16 : 6,
                   ),
-                ),
-              ),
-            ),
-            SizedBox(
-              width: gap,
-              child: layout.isBookFolded
-                  ? Center(
-                      child: Container(
-                        width: 1.5,
-                        height: 84,
-                        decoration: BoxDecoration(
-                          color: palette.hingeTint,
-                          borderRadius: BorderRadius.circular(99),
+                  child: LayoutBuilder(
+                    builder: (_, c) => SingleChildScrollView(
+                      physics: const ClampingScrollPhysics(),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minHeight: c.maxHeight),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: primary,
                         ),
                       ),
-                    )
-                  : null,
-            ),
-            SizedBox(
-              width: rightW,
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: layout.isBookFolded ? 16 : 6,
-                ),
-                child: LayoutBuilder(
-                  builder: (_, c) => SingleChildScrollView(
-                    physics: const ClampingScrollPhysics(),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: c.maxHeight),
-                      child: Center(child: secondary),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+              SizedBox(
+                width: gap,
+                child: layout.isBookFolded
+                    ? Center(
+                        child: Container(
+                          width: 1.5,
+                          height: 84,
+                          decoration: BoxDecoration(
+                            color: palette.hingeTint,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+              SizedBox(
+                width: rightW,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: layout.isBookFolded ? 16 : 6,
+                  ),
+                  child: LayoutBuilder(
+                    builder: (_, c) => SingleChildScrollView(
+                      physics: const ClampingScrollPhysics(),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minHeight: c.maxHeight),
+                        child: Center(child: secondary),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
 
     // 3) 手机竖屏 / iPhone Duo 外屏（单栏，保留非对称安全区并避开右侧章节条）
     final compactGap = layout.isCompactHeight ? 12.0 : 18.0;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        pad.left + 16,
-        pad.top + topChromeHeight,
-        pad.right + 28,
-        pad.bottom + 14,
-      ),
-      child: LayoutBuilder(
-        builder: (_, c) => SingleChildScrollView(
-          physics: const ClampingScrollPhysics(),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: c.maxHeight),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                primary,
-                SizedBox(height: compactGap),
-                secondary,
-              ],
+    return _wrapWatermark(
+      Padding(
+        padding: EdgeInsets.fromLTRB(
+          pad.left + 16,
+          pad.top + topChromeHeight,
+          pad.right + 28,
+          pad.bottom + 14,
+        ),
+        child: LayoutBuilder(
+          builder: (_, c) => SingleChildScrollView(
+            physics: const ClampingScrollPhysics(),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: c.maxHeight),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  primary,
+                  SizedBox(height: compactGap),
+                  secondary,
+                ],
+              ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 方向 A 斜角朱红特刊印章胶囊。
+class _ZineSealStamp extends StatelessWidget {
+  const _ZineSealStamp({
+    required this.text,
+    required this.palette,
+    this.angle = -0.05,
+    this.color,
+  });
+
+  final String text;
+  final AnnualReportPalette palette;
+  final double angle;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = color ?? palette.stampColor;
+    return Transform.rotate(
+      angle: angle,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+        decoration: BoxDecoration(
+          color: c.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(color: c.withValues(alpha: 0.72), width: 1.2),
+        ),
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.8,
+            color: c,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 方向 A 满版全出血画展卡片（代表作封面全出血铺底 + 暗调渐变遮罩 + 顶部轻磨砂角标）。
+class _FullBleedExhibitionCard extends StatelessWidget {
+  const _FullBleedExhibitionCard({
+    super.key,
+    required this.imageUrl,
+    required this.palette,
+    required this.privacyLevel,
+    required this.height,
+    required this.topBadges,
+    required this.bottomContent,
+    this.fallbackMotif = 'ARCHIVE',
+  });
+
+  final String? imageUrl;
+  final AnnualReportPalette palette;
+  final AnnualReportPrivacyLevel privacyLevel;
+  final double height;
+  final Widget topBadges;
+  final Widget bottomContent;
+  final String fallbackMotif;
+
+  Widget _buildBackgroundArt() {
+    final url = imageUrl?.trim() ?? '';
+    final isStrict = privacyLevel == AnnualReportPrivacyLevel.strict;
+    final isSoft = privacyLevel == AnnualReportPrivacyLevel.soft;
+
+    Widget fallback = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[
+            palette.bgRaised,
+            palette.accent.withValues(alpha: 0.34),
+            palette.bgCard,
+          ],
+        ),
+      ),
+      child: Align(
+        alignment: Alignment.topRight,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Text(
+            fallbackMotif,
+            style: TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.w700,
+              color: palette.watermarkColor,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (isStrict || url.isEmpty || !Get.isRegistered<EhSettingService>()) {
+      return fallback;
+    }
+
+    Widget img = EhNetworkImage(
+      imageUrl: url,
+      fit: BoxFit.cover,
+      placeholder: (_, _) => fallback,
+      errorWidget: (_, _, _) => fallback,
+    );
+    if (isSoft) {
+      img = ImageFiltered(
+        imageFilter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        child: Transform.scale(scale: 1.12, child: img),
+      );
+    }
+    return img;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(18);
+    return Container(
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        color: palette.bgCard,
+        border: Border.all(
+          color: palette.posterBorder.withValues(alpha: 0.65),
+          width: 1.1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: palette.isLight ? 0.14 : 0.42),
+            blurRadius: 22,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _buildBackgroundArt(),
+            // 顶部到低部暗房渐变遮罩，保证高对比可读且不糊主体
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: <Color>[
+                    palette.scrimStart,
+                    palette.scrimMid,
+                    palette.scrimEnd,
+                  ],
+                  stops: const <double>[0.0, 0.48, 1.0],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  topBadges,
+                  bottomContent,
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FrostedPillBadge extends StatelessWidget {
+  const _FrostedPillBadge({
+    required this.text,
+    required this.accent,
+    this.textColor = const Color(0xFFFAF6F2),
+  });
+
+  final String text;
+  final Color accent;
+  final Color textColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xB80C0A0C),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: accent.withValues(alpha: 0.62)),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: textColor,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
     );
@@ -369,6 +634,7 @@ class CoverStorySlide extends StatelessWidget {
     required this.allowCloudSync,
     required this.onToggleAllowCloudSync,
     required this.onOpenArchive,
+    this.onAmbientTintChanged,
   });
 
   final int year;
@@ -381,6 +647,7 @@ class CoverStorySlide extends StatelessWidget {
   final bool allowCloudSync;
   final VoidCallback onToggleAllowCloudSync;
   final VoidCallback onOpenArchive;
+  final ValueChanged<Color?>? onAmbientTintChanged;
 
   List<GalleryHighlight> _pickCoverHighlights() {
     final result = <GalleryHighlight>[];
@@ -411,53 +678,50 @@ class CoverStorySlide extends StatelessWidget {
     final covers = _pickCoverHighlights();
     final isStrict = privacyLevel == AnnualReportPrivacyLevel.strict;
     final compact = layout.isCompactHeight;
+    final issueNo = (year % 100).toString().padLeft(2, '0');
 
     final primary = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: palette.accentSoft,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: palette.accent.withValues(alpha: 0.35)),
-          ),
-          child: Text(
-            'FEHVIEWER · ANNUAL ARCHIVE',
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 1.0,
-              color: palette.accent,
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _ZineSealStamp(
+              text: '极密档案 · NO.$issueNo',
+              palette: palette,
+              angle: -0.04,
             ),
-          ),
+            const SizedBox(width: 8),
+            Text(
+              'DARKROOM ZINE',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 1.2,
+                color: palette.text3,
+              ),
+            ),
+          ],
         ),
         SizedBox(height: compact ? 8 : 12),
-        ShaderMask(
-          shaderCallback: (bounds) => LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [palette.text1, palette.accent],
-          ).createShader(bounds),
-          child: Text(
-            '$year',
-            style: TextStyle(
-              fontSize: compact ? 52 : (layout.isTwoColumnSpread ? 74 : 64),
-              fontWeight: FontWeight.w900,
-              height: 0.96,
-              letterSpacing: -2.0,
-              color: Colors.white,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+        Text(
+          '$year',
+          style: TextStyle(
+            fontSize: compact ? 52 : (layout.isTwoColumnSpread ? 74 : 64),
+            fontWeight: FontWeight.w800,
+            height: 0.96,
+            letterSpacing: -2.0,
+            color: palette.text1,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
         const SizedBox(height: 6),
         Text(
-          isStrict ? '年度阅读档案' : '$userName 的深夜翻阅与私藏记忆',
+          isStrict ? '年度阅读特刊档案' : '$userName 的深夜暗房阅读特刊',
           style: TextStyle(
             fontSize: compact ? 15 : 18,
-            fontWeight: FontWeight.w700,
+            fontWeight: FontWeight.w600,
             color: palette.text1,
             height: 1.3,
           ),
@@ -471,9 +735,9 @@ class CoverStorySlide extends StatelessWidget {
             height: 1.45,
           ),
         ),
-        SizedBox(height: compact ? 12 : 18),
+        SizedBox(height: compact ? 12 : 16),
 
-        // 简洁的云端收藏同步勾选框（无干巴巴工程术语）
+        // 简洁的云端收藏同步勾选框（暗房实体拨动开关）
         GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: canSyncCloud ? onToggleAllowCloudSync : null,
@@ -483,29 +747,29 @@ class CoverStorySlide extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
                 color: palette.bgElev,
-                borderRadius: BorderRadius.circular(13),
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(
                   color: allowCloudSync && canSyncCloud
-                      ? palette.accent.withValues(alpha: 0.50)
+                      ? palette.accent.withValues(alpha: 0.55)
                       : palette.hairline,
                 ),
               ),
               child: Row(
                 children: [
                   AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    width: 20,
-                    height: 20,
+                    duration: const Duration(milliseconds: 180),
+                    width: 22,
+                    height: 22,
                     decoration: BoxDecoration(
                       color: allowCloudSync && canSyncCloud
                           ? palette.accent
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(6),
+                          : palette.bgRaised,
+                      borderRadius: BorderRadius.circular(7),
                       border: Border.all(
                         color: allowCloudSync && canSyncCloud
                             ? palette.accent
                             : palette.text3,
-                        width: 1.6,
+                        width: 1.4,
                       ),
                     ),
                     child: allowCloudSync && canSyncCloud
@@ -525,7 +789,7 @@ class CoverStorySlide extends StatelessWidget {
                           '允许同步云端收藏记录',
                           style: TextStyle(
                             fontSize: 13,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
                             color: palette.text1,
                           ),
                         ),
@@ -535,7 +799,7 @@ class CoverStorySlide extends StatelessWidget {
                               ? '同步今年秘密收藏夹与备注，等待时还能玩一把弹射台'
                               : '登录后可同步云端收藏',
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 12,
                             color: palette.text3,
                           ),
                         ),
@@ -549,20 +813,20 @@ class CoverStorySlide extends StatelessWidget {
         ),
         SizedBox(height: compact ? 12 : 16),
 
-        // 主按钮
+        // 方向 A 主墨高反差按钮
         SizedBox(
           width: double.infinity,
           child: CupertinoButton(
             padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 18),
             borderRadius: BorderRadius.circular(14),
-            color: palette.accent,
+            color: palette.primary,
             onPressed: onOpenArchive,
             child: Text(
               '翻开我的 $year 档案 →',
               style: TextStyle(
                 fontSize: 15,
-                fontWeight: FontWeight.w800,
-                color: palette.btnInk,
+                fontWeight: FontWeight.w700,
+                color: palette.onPrimary,
               ),
             ),
           ),
@@ -580,7 +844,7 @@ class CoverStorySlide extends StatelessWidget {
             const SizedBox(width: 6),
             Text(
               layout.isHorizontalNav ? '左右滑动或滚轮翻页' : '上滑翻开下一章',
-              style: TextStyle(fontSize: 11, color: palette.text3),
+              style: TextStyle(fontSize: 12, color: palette.text3),
             ),
           ],
         ),
@@ -594,11 +858,12 @@ class CoverStorySlide extends StatelessWidget {
             totalBrowsed: report.overview.totalBrowsed,
             compact: compact,
           )
-        : _CoverFanShowcase(
+        : _InteractiveCoverFanDeck(
             covers: covers,
             palette: palette,
             privacyLevel: privacyLevel,
             compact: compact || layout.isTabletop,
+            onAmbientTintChanged: onAmbientTintChanged,
           );
 
     return ReportSpreadScaffold(
@@ -607,74 +872,145 @@ class CoverStorySlide extends StatelessWidget {
       primary: primary,
       secondary: secondary,
       swapInTabletop: true,
+      watermark: '$year',
     );
   }
 }
 
-class _CoverFanShowcase extends StatelessWidget {
-  const _CoverFanShowcase({
+/// 方向 A 交互式 3D 扇形实体藏书卡堆：轻点左右封面顺滑抽牌切至居中并联动氛围晕染。
+class _InteractiveCoverFanDeck extends StatefulWidget {
+  const _InteractiveCoverFanDeck({
     required this.covers,
     required this.palette,
     required this.privacyLevel,
     required this.compact,
+    this.onAmbientTintChanged,
   });
 
   final List<GalleryHighlight> covers;
   final AnnualReportPalette palette;
   final AnnualReportPrivacyLevel privacyLevel;
   final bool compact;
+  final ValueChanged<Color?>? onAmbientTintChanged;
+
+  @override
+  State<_InteractiveCoverFanDeck> createState() =>
+      _InteractiveCoverFanDeckState();
+}
+
+class _InteractiveCoverFanDeckState extends State<_InteractiveCoverFanDeck> {
+  int _activeIndex = 1;
+
+  static const List<Color> _coverAmbientSwatches = <Color>[
+    Color(0xFFE53D58),
+    Color(0xFFE5B769),
+    Color(0xFF8C52FF),
+  ];
+
+  void _selectCard(int index) {
+    if (_activeIndex == index) {
+      return;
+    }
+    setState(() => _activeIndex = index);
+    widget.onAmbientTintChanged?.call(
+      _coverAmbientSwatches[index % _coverAmbientSwatches.length],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final cardW = compact ? 86.0 : 114.0;
-    final cardH = compact ? 120.0 : 158.0;
+    final cardW = widget.compact ? 92.0 : 122.0;
+    final cardH = widget.compact ? 128.0 : 168.0;
     final slots = List<GalleryHighlight?>.generate(
       3,
-      (i) => i < covers.length ? covers[i] : null,
+      (i) => i < widget.covers.length ? widget.covers[i] : null,
     );
 
-    Widget buildSlot(int index, double angle, Offset offset, double scale) {
-      final item = slots[index];
-      final badge = switch (index) {
+    // 将三张卡片按「左、右、中（置顶）」排入绘制顺序
+    final leftIdx = (_activeIndex + 2) % 3;
+    final rightIdx = (_activeIndex + 1) % 3;
+    final centerIdx = _activeIndex % 3;
+
+    final deckW = cardW * 2.65;
+    final deckH = cardH + (widget.compact ? 26.0 : 38.0);
+    final centerLeft = (deckW - cardW) / 2;
+
+    Widget buildCard(int slotIdx, int visualSlot) {
+      // visualSlot: -1 左, 0 中, 1 右
+      final item = slots[slotIdx];
+      final isCenter = visualSlot == 0;
+      final leftPos = centerLeft + visualSlot * cardW * 0.72;
+      final topPos = isCenter ? 6.0 : 18.0;
+      final angle = visualSlot * 0.14;
+      final scale = isCenter ? 1.04 : 0.90;
+      final badge = switch (slotIdx) {
         0 => 'TOP 1',
-        1 => item != null ? formatPickReasonBadge(item) : '精选',
+        1 => item != null ? formatPickReasonBadge(item) : '特刊封面',
         _ => item?.category.isNotEmpty == true ? item!.category : '私藏',
       };
-      return Transform.translate(
-        offset: offset,
-        child: Transform.rotate(
-          angle: angle,
-          child: Transform.scale(
-            scale: scale,
-            child: EhReportCoverCard(
-              imageUrl: item?.imgUrl,
-              palette: palette,
-              privacyLevel: privacyLevel,
-              width: cardW,
-              height: cardH,
-              badge: badge,
-              badgeHot: index == 1,
-              caption: item?.title,
-              motif: '0${index + 1}',
+
+      return AnimatedPositioned(
+        key: ValueKey<String>('cover-fan-card-$slotIdx'),
+        duration: const Duration(milliseconds: 340),
+        curve: Curves.easeOutCubic,
+        left: leftPos,
+        top: topPos,
+        width: cardW,
+        height: cardH,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 340),
+          curve: Curves.easeOutCubic,
+          transformAlignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, 0.0014)
+            ..rotateZ(angle)
+            ..scaleByDouble(scale, scale, 1.0, 1.0),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _selectCard(slotIdx),
+            child: Opacity(
+              opacity: isCenter ? 1.0 : 0.86,
+              child: EhReportCoverCard(
+                imageUrl: item?.imgUrl,
+                palette: widget.palette,
+                privacyLevel: widget.privacyLevel,
+                width: cardW,
+                height: cardH,
+                badge: badge,
+                badgeHot: isCenter,
+                caption: item?.title,
+                motif: '0${slotIdx + 1}',
+                enableHoverTilt: isCenter,
+              ),
             ),
           ),
         ),
       );
     }
 
-    return SizedBox(
-      height: cardH + (compact ? 22 : 34),
-      child: Center(
-        child: Stack(
-          alignment: Alignment.center,
-          clipBehavior: Clip.none,
-          children: [
-            buildSlot(0, -0.15, Offset(-cardW * 0.62, 10), 0.92),
-            buildSlot(2, 0.15, Offset(cardW * 0.62, 10), 0.92),
-            buildSlot(1, 0.0, Offset.zero, 1.03),
-          ],
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Center(
+          child: SizedBox(
+            width: deckW,
+            height: deckH,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                buildCard(leftIdx, -1),
+                buildCard(rightIdx, 1),
+                buildCard(centerIdx, 0),
+              ],
+            ),
+          ),
         ),
-      ),
+        const SizedBox(height: 4),
+        Text(
+          '轻点左右藏书切换陈列',
+          style: TextStyle(fontSize: 12, color: widget.palette.text3),
+        ),
+      ],
     );
   }
 }
@@ -757,7 +1093,6 @@ class VolumeStorySlide extends StatelessWidget {
     final ov = report.overview;
     final tele = report.sessionTelemetry;
     final thickest = ov.thickestGallery;
-    final isStrict = privacyLevel == AnnualReportPrivacyLevel.strict;
 
     final primary = Column(
       mainAxisSize: MainAxisSize.min,
@@ -804,6 +1139,15 @@ class VolumeStorySlide extends StatelessWidget {
             Expanded(
               child: _KpiTile(
                 label: '估算翻页',
+                valueWidget: AnimatedCountText(
+                  value: ov.estimatedPagesRead,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: palette.accent,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
                 value: '${ov.estimatedPagesRead}',
                 unit: '页',
                 palette: palette,
@@ -847,120 +1191,161 @@ class VolumeStorySlide extends StatelessWidget {
               if (ov.lastGalleryOfYear?.timestampMs != null)
                 '收官 ${_formatMonthDay(ov.lastGalleryOfYear?.timestampMs)}',
             ].join(' · '),
-            style: TextStyle(fontSize: 11.5, color: palette.text3, height: 1.4),
+            style: TextStyle(fontSize: 12, color: palette.text3, height: 1.4),
           ),
         ],
       ],
     );
+
+    final sinceDateText = tele.earliestSessionTimeMs != null
+        ? '自 ${_formatMonthDay(tele.earliestSessionTimeMs)} 启用'
+        : '本地计时';
+    final rereadGallery = tele.mostRereadGallery;
 
     final secondary = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (thickest != null)
-          _ReportCard(
+          _FullBleedExhibitionCard(
+            imageUrl: thickest.imgUrl,
             palette: palette,
-            highlighted: true,
-            child: Row(
+            privacyLevel: privacyLevel,
+            height: layout.isCompactHeight ? 136 : 164,
+            fallbackMotif: '${thickest.filecount}P',
+            topBadges: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                if (!isStrict) ...[
-                  EhReportCoverCard(
-                    imageUrl: thickest.imgUrl,
-                    palette: palette,
-                    privacyLevel: privacyLevel,
-                    width: 68,
-                    height: 94,
-                    badge: '${thickest.filecount}P',
-                    badgeHot: true,
-                    enableHoverTilt: false,
+                _FrostedPillBadge(
+                  text: '年度最厚持久战',
+                  accent: palette.amber,
+                  textColor: palette.amber,
+                ),
+                _FrostedPillBadge(
+                  text: '${thickest.filecount}P',
+                  accent: palette.accent,
+                ),
+              ],
+            ),
+            bottomContent: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _PrivacyText(
+                  text: thickest.title,
+                  safeFallback: '年度最长篇单本画册',
+                  privacyLevel: privacyLevel,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFFFAF6F2),
+                    height: 1.32,
                   ),
-                  const SizedBox(width: 12),
-                ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '年度最厚持久战',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: palette.amber,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      _PrivacyText(
-                        text: thickest.title,
-                        safeFallback: '年度最长篇单本画册',
-                        privacyLevel: privacyLevel,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: palette.text1,
-                          height: 1.3,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        '全本 ${thickest.filecount} 页 · '
-                        '${thickest.pagesRead > 0 ? "实读 ${thickest.pagesRead} 页" : "已记录在案"}',
-                        style: TextStyle(fontSize: 11.5, color: palette.text2),
-                      ),
-                    ],
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  '全本 ${thickest.filecount} 页 · '
+                  '${thickest.pagesRead > 0 ? "实读 ${thickest.pagesRead} 页" : "已记录在案"}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFFD8CFC8),
                   ),
                 ),
               ],
             ),
           ),
-        const SizedBox(height: 10),
+        if (thickest != null) const SizedBox(height: 12),
+        // 独立分隔的「本机阅读计时」副卡（30 分钟同本自动合并口径透明标注）
         _ReportCard(
           palette: palette,
-          child: Row(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: palette.accentSoft,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  tele.hasSessionTelemetry
-                      ? CupertinoIcons.timer_fill
-                      : CupertinoIcons.sparkles,
-                  size: 18,
-                  color: palette.accent,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
+              Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: palette.accentSoft,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
                       tele.hasSessionTelemetry
-                          ? '实测阅读时长 ${_formatDurationText(tele.totalDurationSec)}'
-                          : '持续记录阅读时长与重刷',
+                          ? CupertinoIcons.timer_fill
+                          : CupertinoIcons.sparkles,
+                      size: 15,
+                      color: palette.accent,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '本机阅读计时',
                       style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
                         color: palette.text1,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      tele.hasSessionTelemetry
-                          ? '共记录 ${tele.sessionCount} 次阅读会话'
-                              '${tele.topRereads.isNotEmpty ? " · 最高重刷 ${tele.topRereads.first.sessionCount} 次" : ""}'
-                              '${tele.longestStreakDays >= 2 ? " · 最长连续 ${tele.longestStreakDays} 天" : ""}'
-                          : '此后每次打开阅读器都会在本地自动累计阅读时长与重刷榜。',
-                      style: TextStyle(fontSize: 11, color: palette.text2, height: 1.35),
-                    ),
-                  ],
-                ),
+                  ),
+                  _ZineSealStamp(
+                    text: sinceDateText,
+                    palette: palette,
+                    angle: 0.0,
+                    color: palette.amber,
+                  ),
+                ],
               ),
+              const SizedBox(height: 8),
+              if (tele.hasSessionTelemetry) ...[
+                Text(
+                  '实测累计 ${_formatDurationText(tele.totalDurationSec)} · ${tele.sessionCount} 次完整阅读'
+                  '${tele.longestStreakDays >= 2 ? " · 最长连续 ${tele.longestStreakDays} 天" : ""}',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: palette.text1,
+                    height: 1.38,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                if (rereadGallery != null) ...[
+                  const SizedBox(height: 4),
+                  _PrivacyText(
+                    text: '跨时段真重刷冠军：《${rereadGallery.title}》（${rereadGallery.sessionCount} 次）',
+                    safeFallback: '跨时段真重刷冠军：单本累计 ${rereadGallery.sessionCount} 次重温',
+                    privacyLevel: privacyLevel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: palette.amber,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 4),
+                Text(
+                  '30 分钟内锁屏或切后台自动合并为同一次阅读，避免虚计重刷。',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: palette.text3,
+                    height: 1.35,
+                  ),
+                ),
+              ] else
+                Text(
+                  '此后每次打开阅读器都会在本地自动累计真实阅读时长与跨时段重刷（30 分钟内锁屏或切后台自动合并）。',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: palette.text2,
+                    height: 1.4,
+                  ),
+                ),
             ],
           ),
         ),
@@ -973,6 +1358,7 @@ class VolumeStorySlide extends StatelessWidget {
       primary: primary,
       secondary: secondary,
       swapInTabletop: false,
+      watermark: '${ov.totalBrowsed}',
     );
   }
 }
@@ -984,6 +1370,7 @@ class _KpiTile extends StatelessWidget {
     required this.unit,
     required this.palette,
     required this.accentColor,
+    this.valueWidget,
   });
 
   final String label;
@@ -991,6 +1378,7 @@ class _KpiTile extends StatelessWidget {
   final String unit;
   final AnnualReportPalette palette;
   final Color accentColor;
+  final Widget? valueWidget;
 
   @override
   Widget build(BuildContext context) {
@@ -1006,21 +1394,22 @@ class _KpiTile extends StatelessWidget {
         children: [
           Text(
             label,
-            style: TextStyle(fontSize: 10.5, color: palette.text3),
+            style: TextStyle(fontSize: 12, color: palette.text3),
           ),
           const SizedBox(height: 4),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w900,
-              color: accentColor,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
+          valueWidget ??
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: accentColor,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
           Text(
             unit,
-            style: TextStyle(fontSize: 10, color: palette.text2),
+            style: TextStyle(fontSize: 12, color: palette.text2),
           ),
         ],
       ),
@@ -1137,6 +1526,7 @@ class RhythmStorySlide extends StatelessWidget {
       primary: primary,
       secondary: secondary,
       swapInTabletop: true,
+      watermark: hourly.peakHour != null ? peakHourStr : '24H',
     );
   }
 }
@@ -1264,7 +1654,7 @@ class CategoryLanguageSlide extends StatelessWidget {
                     ? '有趣反差：${report.collectionRecap.hasCloudFavorites ? '你的云端收藏里' : '你的收藏记录里'}「${rawDelta.displayName}」比整体翻阅占比高出 ${(rawDelta.favReadDeltaRatio * 100).round()}%，好图果然还是得存生肉。'
                     : '有趣反差：平时偶尔啃「${rawDelta.displayName}」，但真正放进收藏夹的还是熟肉居多。',
                 style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 12,
                   color: palette.text1,
                   height: 1.4,
                 ),
@@ -1279,6 +1669,7 @@ class CategoryLanguageSlide extends StatelessWidget {
       palette: palette,
       primary: primary,
       secondary: secondary,
+      watermark: topCat != null ? '${(topCat.readRatio * 100).round()}%' : 'CAT',
     );
   }
 }
@@ -1455,100 +1846,80 @@ class _CreatorsParodiesSlideState extends State<CreatorsParodiesSlide> {
             ),
           )
         else ...[
-          _ReportCard(
-            palette: palette,
-            highlighted: true,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (!isStrict) ...[
-                  EhReportCoverCard(
-                    imageUrl: active.representative?.imgUrl,
-                    palette: palette,
-                    privacyLevel: privacy,
-                    width: widget.layout.isCompactHeight ? 74 : 92,
-                    height: widget.layout.isCompactHeight ? 104 : 128,
-                    badge: formatPickReasonBadge(active.representative),
-                    badgeHot: true,
-                    motif: 'NO.${safeIdx + 1}',
+          // 方向 A 满版代表作画展橱窗（代表作封面全出血铺底 + 暗调渐变 + 轻磨砂排位/选作理由角标）
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 240),
+            child: _FullBleedExhibitionCard(
+              key: ValueKey<String>('creator-exhibit-$_tabIndex-$safeIdx'),
+              imageUrl: active.representative?.imgUrl,
+              palette: palette,
+              privacyLevel: privacy,
+              height: widget.layout.isCompactHeight ? 156 : 192,
+              fallbackMotif: 'NO.${safeIdx + 1}',
+              topBadges: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _FrostedPillBadge(
+                    text: 'NO.${safeIdx + 1}',
+                    accent: palette.accent,
+                    textColor: palette.accent,
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: _FrostedPillBadge(
+                      text: formatPickReasonBadge(active.representative),
+                      accent: palette.amber,
+                      textColor: palette.amber,
+                    ),
+                  ),
                 ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+              ),
+              bottomContent: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _PrivacyText(
+                    text: active.title,
+                    safeFallback: '${active.safeTitle} #${safeIdx + 1}',
+                    privacyLevel: privacy,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFFFAF6F2),
+                      height: 1.24,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Row(
                     children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: palette.accentSoft,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              'NO.${safeIdx + 1}',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                color: palette.accent,
-                              ),
-                            ),
+                      Expanded(
+                        child: Text(
+                          active.countText,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFFD8CFC8),
+                            fontFeatures: [FontFeature.tabularFigures()],
                           ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              formatPickReasonBadge(active.representative),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                color: palette.amber,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      _PrivacyText(
-                        text: active.title,
-                        safeFallback: '${active.safeTitle} #${safeIdx + 1}',
-                        privacyLevel: privacy,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w900,
-                          color: palette.text1,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        active.countText,
-                        style: TextStyle(fontSize: 11.5, color: palette.text2),
-                      ),
-                      if (!isStrict && widget.onTapCreator != null) ...[
-                        const SizedBox(height: 8),
+                      if (!isStrict && widget.onTapCreator != null)
                         GestureDetector(
                           onTap: () => widget.onTapCreator!(active.query),
                           child: Text(
-                            '去搜索 TA 的全部作品 →',
+                            '去搜索作品 →',
                             style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: palette.accent,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: palette.amber,
                             ),
                           ),
                         ),
-                      ],
                     ],
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -1655,6 +2026,7 @@ class _CreatorsParodiesSlideState extends State<CreatorsParodiesSlide> {
       palette: palette,
       primary: primary,
       secondary: secondary,
+      watermark: 'TOP1',
     );
   }
 }
@@ -1738,12 +2110,14 @@ class _CommentaryBox extends StatelessWidget {
     required this.commentary,
     required this.palette,
     required this.badgeLabel,
+    this.trailingAction,
   });
 
   final String? intro;
   final String commentary;
   final AnnualReportPalette palette;
   final String badgeLabel;
+  final Widget? trailingAction;
 
   @override
   Widget build(BuildContext context) {
@@ -1760,7 +2134,7 @@ class _CommentaryBox extends StatelessWidget {
           Row(
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                 decoration: BoxDecoration(
                   color: palette.amberSoft,
                   borderRadius: BorderRadius.circular(5),
@@ -1768,8 +2142,8 @@ class _CommentaryBox extends StatelessWidget {
                 child: Text(
                   badgeLabel,
                   style: TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
                     color: palette.amber,
                   ),
                 ),
@@ -1778,9 +2152,11 @@ class _CommentaryBox extends StatelessWidget {
                 const SizedBox(width: 6),
                 Text(
                   '含本地词条释义',
-                  style: TextStyle(fontSize: 10, color: palette.text3),
+                  style: TextStyle(fontSize: 10.5, color: palette.text3),
                 ),
               ],
+              const Spacer(),
+              if (trailingAction != null) trailingAction!,
             ],
           ),
           if (intro != null && intro!.isNotEmpty) ...[
@@ -1790,7 +2166,7 @@ class _CommentaryBox extends StatelessWidget {
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 11.5,
+                fontSize: 12,
                 color: palette.text2,
                 height: 1.4,
               ),
@@ -1801,9 +2177,9 @@ class _CommentaryBox extends StatelessWidget {
             commentary,
             style: TextStyle(
               fontSize: 12.5,
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w500,
               color: palette.text1,
-              height: 1.45,
+              height: 1.48,
             ),
           ),
         ],
@@ -1835,7 +2211,11 @@ class XpPersonaSlide extends StatefulWidget {
 }
 
 class _XpPersonaSlideState extends State<XpPersonaSlide> {
-  int _selectedTagIndex = 0;
+  /// `-1` 表示默认展示「综合前五 XP 鉴定结论」，`>= 0` 表示选中单个 XP 标签查看词条释义。
+  int _selectedTagIndex = -1;
+
+  /// `0` 致命开关 Top 5，`1` 偷刷 Top 3。
+  int _contrastTab = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -1843,20 +2223,51 @@ class _XpPersonaSlideState extends State<XpPersonaSlide> {
     final privacy = widget.privacyLevel;
     final isStrict = privacy == AnnualReportPrivacyLevel.strict;
     final tags = widget.report.topXpTags.take(10).toList(growable: false);
-    final safeIdx = tags.isEmpty ? 0 : _selectedTagIndex.clamp(0, tags.length - 1);
-    final selectedTag = tags.isNotEmpty ? tags[safeIdx] : null;
+    final selectedTag = (_selectedTagIndex >= 0 && _selectedTagIndex < tags.length)
+        ? tags[_selectedTagIndex]
+        : null;
     final contrast = widget.report.xpContrastInsights;
     final annualTitle = isStrict
         ? widget.report.titles.safe
         : widget.report.titles.normal;
+    final fatalList = contrast.topFatalSwitches.isNotEmpty
+        ? contrast.topFatalSwitches
+        : (contrast.fatalSwitchTag != null
+            ? <TagRankItem>[contrast.fatalSwitchTag!]
+            : const <TagRankItem>[]);
+    final secretList = contrast.topSecretCravings.isNotEmpty
+        ? contrast.topSecretCravings
+        : (contrast.secretCravingTag != null
+            ? <TagRankItem>[contrast.secretCravingTag!]
+            : const <TagRankItem>[]);
+    final activeRankList = _contrastTab == 0 ? fatalList : secretList;
 
     final primary = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _SectionKicker(
-          text: isStrict ? '05 / 年度阅读画像' : '05 / XP 公开处刑',
-          palette: palette,
+        Row(
+          children: [
+            _SectionKicker(
+              text: isStrict ? '05 / 年度阅读画像' : '05 / XP 公开处刑',
+              palette: palette,
+            ),
+            if (!isStrict) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: palette.bgRaised,
+                  borderRadius: BorderRadius.circular(5),
+                  border: Border.all(color: palette.hairline),
+                ),
+                child: Text(
+                  '已排除泛用标签',
+                  style: TextStyle(fontSize: 10.5, color: palette.text3),
+                ),
+              ),
+            ],
+          ],
         ),
         const SizedBox(height: 8),
         if (isStrict)
@@ -1869,16 +2280,18 @@ class _XpPersonaSlideState extends State<XpPersonaSlide> {
                   '偏好词云已隐藏（社死防护中）',
                   style: TextStyle(
                     fontSize: 14,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                     color: palette.text1,
                   ),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '你今年共触达 ${widget.report.topXpTags.length} 个核心细分题材，'
-                  '偏好集中度清晰，已切换为体面版本年度画像展示。',
+                  contrast.safeCompositeCommentary.isNotEmpty
+                      ? contrast.safeCompositeCommentary
+                      : '你今年共触达 ${widget.report.topXpTags.length} 个核心细分题材，'
+                          '偏好集中度清晰，已切换为体面版本年度画像展示。',
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 12.5,
                     color: palette.text2,
                     height: 1.45,
                   ),
@@ -1893,7 +2306,9 @@ class _XpPersonaSlideState extends State<XpPersonaSlide> {
             children: [
               for (var i = 0; i < tags.length; i++)
                 GestureDetector(
-                  onTap: () => setState(() => _selectedTagIndex = i),
+                  onTap: () => setState(() {
+                    _selectedTagIndex = _selectedTagIndex == i ? -1 : i;
+                  }),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 160),
                     padding: const EdgeInsets.symmetric(
@@ -1901,184 +2316,222 @@ class _XpPersonaSlideState extends State<XpPersonaSlide> {
                       vertical: 6,
                     ),
                     decoration: BoxDecoration(
-                      color: i == safeIdx
+                      color: i == _selectedTagIndex
                           ? palette.accent
                           : palette.bgElev,
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(
-                        color: i == safeIdx
+                        color: i == _selectedTagIndex
                             ? palette.accent
-                            : palette.hairline,
+                            : (i < 3
+                                ? palette.amber.withValues(alpha: 0.45)
+                                : palette.hairline),
                       ),
                     ),
                     child: Text(
                       '#${tags[i].translatedName} · ${tags[i].readCount}',
                       style: TextStyle(
-                        fontSize: i < 3 ? 12.5 : 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: i == safeIdx ? palette.btnInk : palette.text1,
+                        fontSize: i < 3 ? 12.5 : 12,
+                        fontWeight: FontWeight.w600,
+                        color: i == _selectedTagIndex
+                            ? palette.btnInk
+                            : palette.text1,
                       ),
                     ),
                   ),
                 ),
             ],
           ),
-          if (selectedTag != null) ...[
-            const SizedBox(height: 10),
+          const SizedBox(height: 10),
+          if (selectedTag == null)
             _CommentaryBox(
-              intro: selectedTag.intro,
-              commentary: selectedTag.commentary ??
-                  selectedTag.safeCommentary ??
-                  '今年被你翻牌 ${selectedTag.readCount} 次的核心口味。',
+              intro: null,
+              commentary: contrast.compositeCommentary.isNotEmpty
+                  ? contrast.compositeCommentary
+                  : '点击上方任意标签，即可查看本地词条释义与专属口味点评。',
               palette: palette,
-              badgeLabel: '#${selectedTag.translatedName} 点评',
-            ),
-          ],
-          if (contrast.hasAny) ...[
-            const SizedBox(height: 10),
-            Row(
+              badgeLabel: '综合前五 XP 鉴定结论',
+            )
+          else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (contrast.fatalSwitchTag != null)
-                  Expanded(
-                    child: _ContrastMiniCard(
-                      kicker: '致命开关 · 见一本收一本',
-                      tagName: '#${contrast.fatalSwitchTag!.translatedName}',
-                      detail:
-                          '收藏率 ${(contrast.fatalSwitchTag!.favConversionRate * 100).round()}%',
-                      palette: palette,
-                      accent: palette.accent,
+                _CommentaryBox(
+                  intro: selectedTag.intro,
+                  commentary: selectedTag.commentary ??
+                      selectedTag.safeCommentary ??
+                      '今年被你翻牌 ${selectedTag.readCount} 次的核心口味。',
+                  palette: palette,
+                  badgeLabel: '#${selectedTag.translatedName} 点评',
+                  trailingAction: GestureDetector(
+                    onTap: () => setState(() => _selectedTagIndex = -1),
+                    child: Text(
+                      '回到综合点评',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: palette.accent,
+                      ),
                     ),
                   ),
-                if (contrast.fatalSwitchTag != null &&
-                    contrast.secretCravingTag != null)
-                  const SizedBox(width: 8),
-                if (contrast.secretCravingTag != null)
-                  Expanded(
-                    child: _ContrastMiniCard(
-                      kicker: '嘴上不收 · 偷偷在刷',
-                      tagName: '#${contrast.secretCravingTag!.translatedName}',
-                      detail:
-                          '刷了 ${contrast.secretCravingTag!.readCount} 本 · 仅收 ${(contrast.secretCravingTag!.favConversionRate * 100).round()}%',
-                      palette: palette,
-                      accent: palette.violet,
-                    ),
-                  ),
+                ),
               ],
             ),
-          ],
         ],
       ],
     );
 
-    final secondary = TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 1.18, end: 1.0),
-      duration: const Duration(milliseconds: 520),
-      curve: Curves.elasticOut,
-      builder: (_, stampScale, child) {
-        return _ReportCard(
-          palette: palette,
-          highlighted: true,
-          padding: const EdgeInsets.all(16),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '年度鉴定称号',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                      color: palette.accent,
+    final secondary = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!isStrict && (fatalList.isNotEmpty || secretList.isNotEmpty)) ...[
+          _ReportCard(
+            palette: palette,
+            padding: const EdgeInsets.all(13),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _contrastTab == 0 ? '致命开关 · 见一本收一本' : '嘴上不收 · 偷偷在刷',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: _contrastTab == 0
+                              ? palette.accent
+                              : palette.amber,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    annualTitle.title,
-                    style: TextStyle(
-                      fontSize: widget.layout.isCompactHeight ? 20 : 24,
-                      fontWeight: FontWeight.w900,
-                      color: palette.text1,
-                      height: 1.2,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    annualTitle.subtitle,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: palette.text2,
-                      height: 1.5,
-                    ),
-                  ),
-                  if (annualTitle.badges.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final b in annualTitle.badges)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: palette.accentSoft,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              b,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                color: palette.accent,
-                              ),
-                            ),
-                          ),
-                      ],
+                    const SizedBox(width: 8),
+                    _MiniSegmentedControl(
+                      labels: const ['致命 Top 5', '偷刷 Top 3'],
+                      selectedIndex: _contrastTab,
+                      palette: palette,
+                      onChanged: (idx) => setState(() => _contrastTab = idx),
                     ),
                   ],
-                ],
-              ),
-              Positioned(
-                right: -4,
-                top: -8,
-                child: Transform.rotate(
-                  angle: -0.22,
-                  child: Transform.scale(
-                    scale: stampScale,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: palette.stampColor.withValues(alpha: 0.78),
-                          width: 1.8,
-                        ),
-                      ),
-                      child: Text(
-                        isStrict ? 'ARCHIVED' : 'CERTIFIED',
+                ),
+                const SizedBox(height: 10),
+                if (activeRankList.isEmpty)
+                  Text(
+                    _contrastTab == 0
+                        ? '本年度暂无足够样本的致命开关标签。'
+                        : '你的收藏非常诚实，没有嘴上不收的高频偷刷项。',
+                    style: TextStyle(fontSize: 12, color: palette.text3),
+                  )
+                else
+                  for (var i = 0; i < activeRankList.length; i++) ...[
+                    _XpRankBarRow(
+                      rank: i + 1,
+                      item: activeRankList[i],
+                      isFatal: _contrastTab == 0,
+                      palette: palette,
+                    ),
+                    if (i != activeRankList.length - 1)
+                      const SizedBox(height: 7),
+                  ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+        TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 1.16, end: 1.0),
+          duration: const Duration(milliseconds: 500),
+          curve: Curves.elasticOut,
+          builder: (_, stampScale, _) {
+            return _ReportCard(
+              palette: palette,
+              highlighted: true,
+              padding: const EdgeInsets.all(15),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '年度鉴定称号',
                         style: TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 1.1,
-                          color: palette.stampColor,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: palette.accent,
                         ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        annualTitle.title,
+                        style: TextStyle(
+                          fontSize: widget.layout.isCompactHeight ? 19 : 22,
+                          fontWeight: FontWeight.w800,
+                          color: palette.text1,
+                          height: 1.22,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        annualTitle.subtitle,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: palette.text2,
+                          height: 1.48,
+                        ),
+                      ),
+                      if (annualTitle.badges.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final b in annualTitle.badges)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: palette.accentSoft,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  b,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: palette.accent,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                  Positioned(
+                    right: -2,
+                    top: -6,
+                    child: Transform.scale(
+                      scale: stampScale,
+                      child: _ZineSealStamp(
+                        text: isStrict ? 'ARCHIVED' : 'CERTIFIED',
+                        palette: palette,
+                        angle: -0.18,
                       ),
                     ),
                   ),
-                ),
+                ],
               ),
-            ],
-          ),
-        );
-      },
+            );
+          },
+        ),
+      ],
     );
 
     return ReportSpreadScaffold(
@@ -2087,65 +2540,92 @@ class _XpPersonaSlideState extends State<XpPersonaSlide> {
       primary: primary,
       secondary: secondary,
       swapInTabletop: true,
+      watermark: 'XP',
     );
   }
 }
 
-class _ContrastMiniCard extends StatelessWidget {
-  const _ContrastMiniCard({
-    required this.kicker,
-    required this.tagName,
-    required this.detail,
+class _XpRankBarRow extends StatelessWidget {
+  const _XpRankBarRow({
+    required this.rank,
+    required this.item,
+    required this.isFatal,
     required this.palette,
-    required this.accent,
   });
 
-  final String kicker;
-  final String tagName;
-  final String detail;
+  final int rank;
+  final TagRankItem item;
+  final bool isFatal;
   final AnnualReportPalette palette;
-  final Color accent;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: palette.bgElev,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: accent.withValues(alpha: 0.42)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            kicker,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w800,
-              color: accent,
+    final pct = (item.favConversionRate * 100).round();
+    final barColor = isFatal ? palette.accent : palette.amber;
+    final fillRatio = isFatal
+        ? item.favConversionRate.clamp(0.08, 1.0)
+        : (1.0 - item.favConversionRate).clamp(0.18, 1.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            SizedBox(
+              width: 22,
+              child: Text(
+                '0$rank',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: rank == 1 ? barColor : palette.text3,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            Expanded(
+              child: Text(
+                '#${item.translatedName}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: palette.text1,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              isFatal
+                  ? '收 $pct% · ${item.readCount}本'
+                  : '刷 ${item.readCount}本 · 仅收 $pct%',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: palette.text2,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(99),
+          child: SizedBox(
+            height: 5,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(color: palette.hairline),
+                FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: fillRatio,
+                  child: ColoredBox(color: barColor),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            tagName,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w800,
-              color: palette.text1,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            detail,
-            style: TextStyle(fontSize: 10.5, color: palette.text2),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -2418,13 +2898,117 @@ class StashStorySlide extends StatelessWidget {
       palette: palette,
       primary: primary,
       secondary: secondary,
+      watermark: 'STASH',
     );
   }
 }
 
 // ============================================================================
-// Slide 8：精简鉴定书海报卡片（预留 GlobalKey 供 Stage B2 导出）
+// Slide 8：精简鉴定书海报卡片（方向 A 3D 透视倾斜 + 赤金箔扫光）
 // ============================================================================
+
+class _InteractiveFoilCard extends StatefulWidget {
+  const _InteractiveFoilCard({
+    required this.palette,
+    required this.child,
+  });
+
+  final AnnualReportPalette palette;
+  final Widget child;
+
+  @override
+  State<_InteractiveFoilCard> createState() => _InteractiveFoilCardState();
+}
+
+class _InteractiveFoilCardState extends State<_InteractiveFoilCard> {
+  Offset _norm = Offset.zero;
+  bool _active = false;
+
+  void _updatePosition(Offset local, Size size) {
+    if (size.width <= 0 || size.height <= 0) {
+      return;
+    }
+    final nx = ((local.dx / size.width) * 2.0 - 1.0).clamp(-1.0, 1.0);
+    final ny = ((local.dy / size.height) * 2.0 - 1.0).clamp(-1.0, 1.0);
+    setState(() {
+      _norm = Offset(nx, ny);
+      _active = true;
+    });
+  }
+
+  void _reset() {
+    if (!_active && _norm == Offset.zero) {
+      return;
+    }
+    setState(() {
+      _active = false;
+      _norm = Offset.zero;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tiltX = -_norm.dy * 0.10;
+    final tiltY = _norm.dx * 0.12;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = Size(
+          constraints.maxWidth.isFinite ? constraints.maxWidth : 340,
+          constraints.maxHeight.isFinite ? constraints.maxHeight : 360,
+        );
+        return MouseRegion(
+          onHover: (e) => _updatePosition(e.localPosition, size),
+          onExit: (_) => _reset(),
+          child: Listener(
+            onPointerDown: (e) => _updatePosition(e.localPosition, size),
+            onPointerMove: (e) => _updatePosition(e.localPosition, size),
+            onPointerUp: (_) => _reset(),
+            onPointerCancel: (_) => _reset(),
+            child: AnimatedContainer(
+              duration: Duration(milliseconds: _active ? 60 : 280),
+              curve: Curves.easeOutCubic,
+              transformAlignment: Alignment.center,
+              transform: Matrix4.identity()
+                ..setEntry(3, 2, 0.0016)
+                ..rotateX(tiltX)
+                ..rotateY(tiltY),
+              child: Stack(
+                children: [
+                  widget.child,
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: AnimatedOpacity(
+                        duration: const Duration(milliseconds: 180),
+                        opacity: _active ? 1.0 : 0.28,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(20),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: RadialGradient(
+                                center: Alignment(_norm.dx * 0.8, _norm.dy * 0.8),
+                                radius: 0.95,
+                                colors: <Color>[
+                                  widget.palette.amber.withValues(alpha: 0.20),
+                                  widget.palette.accent.withValues(alpha: 0.08),
+                                  Colors.transparent,
+                                ],
+                                stops: const <double>[0.0, 0.42, 1.0],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
 
 class PosterCardSlide extends StatelessWidget {
   const PosterCardSlide({
@@ -2466,44 +3050,48 @@ class PosterCardSlide extends StatelessWidget {
         .toList(growable: false);
     final xpTags = report.topXpTags.take(4).toList(growable: false);
 
-    final posterCard = RepaintBoundary(
-      key: posterBoundaryKey,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: palette.posterBg,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: palette.posterBorder, width: 1.2),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: palette.isLight ? 0.14 : 0.44),
-              blurRadius: 28,
-              offset: const Offset(0, 14),
-            ),
-          ],
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'FEHVIEWER · $year 鉴定书',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1.0,
+    final posterCard = _InteractiveFoilCard(
+      palette: palette,
+      child: RepaintBoundary(
+        key: posterBoundaryKey,
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: palette.posterBg,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: palette.posterBorder, width: 1.3),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: palette.isLight ? 0.14 : 0.48),
+                blurRadius: 28,
+                offset: const Offset(0, 14),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'EX-LIBRIS · $year 鉴定书',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.1,
+                      color: palette.amber,
+                    ),
+                  ),
+                  _ZineSealStamp(
+                    text: isStrict ? 'ARCHIVED' : userName,
+                    palette: palette,
+                    angle: 0.0,
                     color: palette.accent,
                   ),
-                ),
-                Text(
-                  isStrict ? 'PRIVACY SAFE' : userName,
-                  style: TextStyle(fontSize: 11, color: palette.text3),
-                ),
-              ],
-            ),
+                ],
+              ),
             const SizedBox(height: 8),
             Text(
               title.title,
@@ -2604,7 +3192,8 @@ class PosterCardSlide extends StatelessWidget {
                 ),
               ],
             ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -2697,9 +3286,10 @@ class PosterCardSlide extends StatelessWidget {
     return ReportSpreadScaffold(
       layout: layout,
       palette: palette,
-      primary: layout.isTwoColumnSpread ? posterCard : posterCard,
+      primary: posterCard,
       secondary: actionPanel,
       swapInTabletop: false,
+      watermark: 'CARD',
     );
   }
 }
@@ -2934,32 +3524,47 @@ class FullYearSummarySlide extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 10),
-      // 05 XP 摘要
+      // 05 XP 致命开关 Top 5 与综合锐评
       _ReportCard(
         palette: palette,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              isStrict ? '05 / 阅读口味摘要' : '05 / XP 关键词与身体很诚实',
+              isStrict ? '05 / 阅读口味摘要' : '05 / 致命开关 Top 5 & 综合锐评',
               style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
                 color: palette.accent,
               ),
             ),
             const SizedBox(height: 8),
             if (isStrict)
               Text(
-                '社死防护模式下隐藏细分偏好标签，仅保留阅读结构统计。',
-                style: TextStyle(fontSize: 12, color: palette.text2),
+                report.xpContrastInsights.safeCompositeCommentary.isNotEmpty
+                    ? report.xpContrastInsights.safeCompositeCommentary
+                    : '社死防护模式下隐藏细分偏好标签，仅保留阅读结构统计。',
+                style: TextStyle(fontSize: 12, color: palette.text2, height: 1.45),
               )
-            else
+            else ...[
+              if (report.xpContrastInsights.compositeCommentary.isNotEmpty) ...[
+                Text(
+                  report.xpContrastInsights.compositeCommentary,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: palette.text1,
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  for (final t in report.topXpTags.take(8))
+                  for (final t in (report.xpContrastInsights.topFatalSwitches.isNotEmpty
+                          ? report.xpContrastInsights.topFatalSwitches
+                          : report.topXpTags.take(5)))
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
@@ -2970,16 +3575,17 @@ class FullYearSummarySlide extends StatelessWidget {
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        '#${t.translatedName} (${t.readCount})',
+                        '#${t.translatedName} (${(t.favConversionRate * 100).round()}%)',
                         style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
                           color: palette.accent,
                         ),
                       ),
                     ),
                 ],
               ),
+            ],
           ],
         ),
       ),

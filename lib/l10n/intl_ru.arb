@@ -1301,5 +1301,11 @@
   "annual_report_export_failed": "Не удалось экспортировать изображение",
   "annual_report_empty_title": "За {year} год пока нет записей о чтении",
   "annual_report_view_full_summary": "Смотреть полный итог года →",
-  "annual_report_replay": "Вернуться к обложке"
+  "annual_report_replay": "Вернуться к обложке",
+  "annual_report_invite_title": "Ваш спецвыпуск чтения за {year} год готов",
+  "annual_report_invite_subtitle": "Собрано {count} записей — нажмите, чтобы открыть",
+  "annual_report_invite_open": "Открыть",
+  "annual_report_history_banner_title": "Спецвыпуск {year} · Секретный архив",
+  "annual_report_history_banner_subtitle": "Ночные ритмы, любимые авторы и разбор предпочтений",
+  "annual_report_history_banner_cta": "Открыть →"
 }

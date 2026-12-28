@@ -27,6 +27,11 @@ abstract final class AnnualReportTitleGenerator {
     final secretCraving = xpContrastInsights.secretCravingTag;
 
     final xpLabel = _formatTagLabel(fatalSwitch ?? topXp);
+    final xpComboLabel = _buildXpComboLabel(
+      topFatalSwitches: xpContrastInsights.topFatalSwitches,
+      topXpTags: topXpTags,
+    );
+    final headlineXp = xpComboLabel.isNotEmpty ? xpComboLabel : xpLabel;
     final fatalLabel = _formatTagLabel(fatalSwitch);
     final secretLabel = _formatTagLabel(secretCraving);
 
@@ -97,8 +102,8 @@ abstract final class AnnualReportTitleGenerator {
     if (hourlyStats.lateNightRatio >= 0.45 && hourlyStats.lateNightCount >= 5) {
       final lateHourText = _lateNightHourLabel(hourlyStats.peakHour);
       final lateRatioPct = (hourlyStats.lateNightRatio * 100).round();
-      final normalTitle = xpLabel.isNotEmpty
-          ? '$lateHourText的「$xpLabel」老司机'
+      final normalTitle = headlineXp.isNotEmpty
+          ? '$lateHourText专狙「$headlineXp」的老司机'
           : '$lateHourText的深夜鉴赏家';
       final xpTail = fatalLabel.isNotEmpty
           ? '，一碰上「$fatalLabel」更是直接按进收藏夹'
@@ -237,8 +242,8 @@ abstract final class AnnualReportTitleGenerator {
 
     // 8) 超大阅览量 / 资深老司机
     if (totalBrowsed >= 150 || overview.estimatedPagesRead >= 5000) {
-      final normalTitle = xpLabel.isNotEmpty
-          ? '阅本无数的「$xpLabel」秘境大贤者'
+      final normalTitle = headlineXp.isNotEmpty
+          ? '阅本无数的「$headlineXp」秘境大贤者'
           : '阅本无数的秘境大贤者';
       final creatorTail =
           topCreator != null ? '，头号常驻画师是「${topCreator.name}」' : '';
@@ -285,8 +290,8 @@ abstract final class AnnualReportTitleGenerator {
     }
 
     // 10) 默认均衡型
-    final normalTitle = xpLabel.isNotEmpty
-        ? '专挑「$xpLabel」品鉴的绅士旅人'
+    final normalTitle = headlineXp.isNotEmpty
+        ? '专挑「$headlineXp」品鉴的绅士旅人'
         : '随心逛本的绅士旅人';
     final xpSuffix = xpLabel.isNotEmpty ? '，最常点开的关键词是「$xpLabel」' : '';
     return AnnualTitlePair(
@@ -303,6 +308,35 @@ abstract final class AnnualReportTitleGenerator {
         badges: safeBadges.take(4).toList(growable: false),
       ),
     );
+  }
+
+  static String _buildXpComboLabel({
+    required List<TagRankItem> topFatalSwitches,
+    required List<TagRankItem> topXpTags,
+  }) {
+    final labels = <String>[];
+    final seen = <String>{};
+    void collect(List<TagRankItem> source) {
+      for (final item in source) {
+        final label = _formatTagLabel(item);
+        if (label.isNotEmpty && seen.add(label)) {
+          labels.add(label);
+          if (labels.length >= 3) {
+            return;
+          }
+        }
+      }
+    }
+
+    collect(topFatalSwitches);
+    if (labels.length < 3) {
+      collect(topXpTags);
+    }
+    if (labels.length <= 1) {
+      return labels.firstOrNull ?? '';
+    }
+    final picked = labels.take(labels.length >= 3 && labels.take(3).join(' × ').length <= 16 ? 3 : 2);
+    return picked.join(' × ');
   }
 
   static String _formatTagLabel(TagRankItem? item) {

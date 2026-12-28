@@ -496,9 +496,18 @@ void main() {
   group('AnnualReportTheme', () {
     test('provides 4 distinct presets and cycles 3 privacy levels', () {
       expect(AnnualReportThemePreset.values.length, 4);
-      expect(AnnualReportThemePreset.paper.palette.isLight, isTrue);
+      expect(AnnualReportThemePreset.washi.palette.isLight, isTrue);
+      expect(AnnualReportThemePreset.gallery.palette.isLight, isTrue);
       expect(AnnualReportThemePreset.crimson.palette.isLight, isFalse);
-      expect(AnnualReportThemePreset.oled.palette.bg, const Color(0xFF000000));
+      expect(AnnualReportThemePreset.midnight.palette.isLight, isFalse);
+      expect(
+        AnnualReportThemePreset.crimson.palette.bg,
+        const Color(0xFF0C0A0C),
+      );
+      expect(
+        AnnualReportThemePreset.gallery.palette.bg,
+        const Color(0xFFFFFFFF),
+      );
 
       expect(
         AnnualReportPrivacyLevel.normal.next,

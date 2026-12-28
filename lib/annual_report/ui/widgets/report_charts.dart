@@ -328,13 +328,13 @@ class AnimatedCountText extends StatelessWidget {
   }
 }
 
-/// 24 小时午夜雷达时钟（CustomPainter + 缓慢旋转扫描光束 + 高峰射线高亮）。
+/// 24 小时精密深夜环形表盘（00:00–05:59 午夜扇区高亮 + 峰值点柔和脉冲光环 + 时刻标注）。
 class MidnightRadarClock extends StatefulWidget {
   const MidnightRadarClock({
     super.key,
     required this.hourlyStats,
     required this.palette,
-    this.size = 136,
+    this.size = 144,
   });
 
   final HourlyStats hourlyStats;
@@ -347,20 +347,20 @@ class MidnightRadarClock extends StatefulWidget {
 
 class _MidnightRadarClockState extends State<MidnightRadarClock>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _sweepController;
+  late final AnimationController _pulseController;
 
   @override
   void initState() {
     super.initState();
-    _sweepController = AnimationController(
+    _pulseController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 8500),
-    )..repeat();
+      duration: const Duration(milliseconds: 2400),
+    )..repeat(reverse: true);
   }
 
   @override
   void dispose() {
-    _sweepController.dispose();
+    _pulseController.dispose();
     super.dispose();
   }
 
@@ -370,13 +370,13 @@ class _MidnightRadarClockState extends State<MidnightRadarClock>
       width: widget.size,
       height: widget.size,
       child: AnimatedBuilder(
-        animation: _sweepController,
+        animation: _pulseController,
         builder: (_, _) {
           return CustomPaint(
             painter: _MidnightRadarPainter(
               hourCounts: widget.hourlyStats.hourCounts,
               peakHour: widget.hourlyStats.peakHour,
-              sweepAngle: _sweepController.value * math.pi * 2,
+              pulsePhase: Curves.easeInOut.transform(_pulseController.value),
               palette: widget.palette,
             ),
           );
@@ -390,59 +390,83 @@ class _MidnightRadarPainter extends CustomPainter {
   const _MidnightRadarPainter({
     required this.hourCounts,
     required this.peakHour,
-    required this.sweepAngle,
+    required this.pulsePhase,
     required this.palette,
   });
 
   final List<int> hourCounts;
   final int? peakHour;
-  final double sweepAngle;
+  final double pulsePhase;
   final AnnualReportPalette palette;
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = math.min(size.width, size.height) * 0.41;
-    final innerRadius = radius * 0.46;
+    final radius = math.min(size.width, size.height) * 0.40;
+    final midRadius = radius * 0.72;
+    final innerRadius = radius * 0.44;
 
-    // 外圈与内圈网格
-    final gridPaint = Paint()
+    // 1) 00:00–05:59 午夜高能扇区高亮（顶部 12 点钟 -> 右侧 3 点钟）
+    final midnightPath = Path()
+      ..moveTo(center.dx, center.dy - radius)
+      ..arcTo(
+        Rect.fromCircle(center: center, radius: radius),
+        -math.pi / 2,
+        math.pi / 2,
+        false,
+      )
+      ..lineTo(center.dx + innerRadius, center.dy)
+      ..arcTo(
+        Rect.fromCircle(center: center, radius: innerRadius),
+        0,
+        -math.pi / 2,
+        false,
+      )
+      ..close();
+    canvas.drawPath(
+      midnightPath,
+      Paint()..color = palette.accent.withValues(alpha: 0.14),
+    );
+
+    // 2) 精密表盘同心刻度圈（外圈虚线感 + 中圈细线 + 内圈）
+    final ringPaint = Paint()
       ..color = palette.hairline
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0;
-    canvas.drawCircle(center, radius, gridPaint);
-    canvas.drawCircle(center, innerRadius, gridPaint);
+    final strongRingPaint = Paint()
+      ..color = palette.glassBorder.withValues(alpha: 0.55)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+    canvas.drawCircle(center, midRadius, ringPaint);
+    canvas.drawCircle(center, innerRadius, strongRingPaint);
 
-    // 旋转雷达扫描扇形光束
-    final sweepRect = Rect.fromCircle(center: center, radius: radius - 1);
-    final sweepPaint = Paint()
-      ..shader = SweepGradient(
-        startAngle: 0,
-        endAngle: math.pi * 0.42,
-        colors: [
-          palette.accent.withValues(alpha: 0.0),
-          palette.accent.withValues(alpha: 0.34),
-        ],
-        transform: GradientRotation(sweepAngle - math.pi / 2),
-      ).createShader(sweepRect);
-    canvas.drawArc(
-      sweepRect,
-      sweepAngle - math.pi / 2,
-      math.pi * 0.42,
-      true,
-      sweepPaint,
-    );
+    // 外圈 48 段微虚线刻痕
+    const dashCount = 48;
+    const step = (math.pi * 2) / dashCount;
+    for (var i = 0; i < dashCount; i++) {
+      final start = i * step;
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        start,
+        step * 0.52,
+        false,
+        strongRingPaint,
+      );
+    }
 
-    // 24 条小时射线
+    // 3) 24 条小时射线（峰值小时暖赤金脉冲 + 午夜小时绯红高亮 + 白天克制灰墨）
     final maxCount = hourCounts.fold<int>(0, (prev, v) => math.max(prev, v));
     final safeMax = maxCount > 0 ? maxCount : 1;
+    Offset? peakTip;
+
     for (var h = 0; h < 24 && h < hourCounts.length; h++) {
       final val = hourCounts[h];
       final angle = (h / 24) * math.pi * 2 - math.pi / 2;
-      final isPeak = peakHour != null &&
-          (h == peakHour ||
-              (val >= safeMax * 0.8 && val > 0));
-      final rayLen = innerRadius + (val / safeMax) * (radius - innerRadius);
+      final isNight = h >= 0 && h <= 5;
+      final isPeak = peakHour != null && h == peakHour && val > 0;
+      final rayLen = innerRadius +
+          (val > 0 ? math.max(0.12, val / safeMax) : 0.04) *
+              (radius - innerRadius);
       final p0 = Offset(
         center.dx + math.cos(angle) * innerRadius,
         center.dy + math.sin(angle) * innerRadius,
@@ -451,19 +475,56 @@ class _MidnightRadarPainter extends CustomPainter {
         center.dx + math.cos(angle) * rayLen,
         center.dy + math.sin(angle) * rayLen,
       );
-      final rayPaint = Paint()
-        ..color = isPeak
-            ? palette.amber
-            : palette.accent.withValues(alpha: val > 0 ? 0.42 : 0.14)
-        ..strokeWidth = isPeak ? 3.8 : 2.5
-        ..strokeCap = StrokeCap.round;
-      canvas.drawLine(p0, p1, rayPaint);
+      if (isPeak) {
+        peakTip = p1;
+      }
+      final rayColor = isPeak
+          ? palette.amber
+          : (isNight
+              ? palette.accent.withValues(alpha: val > 0 ? 0.88 : 0.25)
+              : palette.text3.withValues(alpha: val > 0 ? 0.45 : 0.16));
+      canvas.drawLine(
+        p0,
+        p1,
+        Paint()
+          ..color = rayColor
+          ..strokeWidth = isPeak ? 4.0 : (isNight ? 2.8 : 1.9)
+          ..strokeCap = StrokeCap.round,
+      );
     }
 
-    // 中心圆徽章与巅峰小时读数
-    final hubRadius = innerRadius * 0.68;
+    // 4) 峰值点柔和脉冲光环
+    if (peakTip != null) {
+      canvas.drawCircle(
+        peakTip,
+        4.0 + pulsePhase * 4.5,
+        Paint()
+          ..color = palette.amber.withValues(alpha: 0.48 * (1 - pulsePhase * 0.65))
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4,
+      );
+      canvas.drawCircle(peakTip, 2.8, Paint()..color = palette.amber);
+    }
+
+    // 5) 中心脉冲圈 + 实底圆徽章 + 巅峰小时读数
+    final hubRadius = innerRadius * 0.72;
+    canvas.drawCircle(
+      center,
+      hubRadius + 3.2,
+      Paint()
+        ..color = palette.accent.withValues(alpha: 0.28 + pulsePhase * 0.50)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4,
+    );
     canvas.drawCircle(center, hubRadius, Paint()..color = palette.bg);
-    canvas.drawCircle(center, hubRadius, gridPaint);
+    canvas.drawCircle(
+      center,
+      hubRadius,
+      Paint()
+        ..color = palette.accent.withValues(alpha: 0.46)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
 
     final label = peakHour != null
         ? '${peakHour.toString().padLeft(2, '0')}h'
@@ -473,29 +534,45 @@ class _MidnightRadarPainter extends CustomPainter {
       label,
       center,
       TextStyle(
-        color: palette.amber,
-        fontSize: math.max(9.5, size.width * 0.085),
-        fontWeight: FontWeight.w800,
+        color: palette.accent,
+        fontSize: math.max(11.0, size.width * 0.088),
+        fontWeight: FontWeight.w600,
         fontFeatures: const [FontFeature.tabularFigures()],
       ),
     );
 
-    // 00 / 06 / 12 / 18 方位刻度
-    final labelOffset = radius + math.max(9, size.width * 0.068);
+    // 6) 00 / 06 / 12 / 18 时刻方位刻度
+    final labelOffset = radius + math.max(10.0, size.width * 0.072);
     final tickStyle = TextStyle(
       color: palette.text3,
-      fontSize: math.max(8.5, size.width * 0.068),
-      fontWeight: FontWeight.w600,
+      fontSize: math.max(10.5, size.width * 0.072),
+      fontWeight: FontWeight.w500,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     _drawCenteredText(
-        canvas, '00', Offset(center.dx, center.dy - labelOffset), tickStyle);
+      canvas,
+      '00',
+      Offset(center.dx, center.dy - labelOffset),
+      tickStyle,
+    );
     _drawCenteredText(
-        canvas, '06', Offset(center.dx + labelOffset, center.dy), tickStyle);
+      canvas,
+      '06',
+      Offset(center.dx + labelOffset, center.dy),
+      tickStyle,
+    );
     _drawCenteredText(
-        canvas, '12', Offset(center.dx, center.dy + labelOffset), tickStyle);
+      canvas,
+      '12',
+      Offset(center.dx, center.dy + labelOffset),
+      tickStyle,
+    );
     _drawCenteredText(
-        canvas, '18', Offset(center.dx - labelOffset, center.dy), tickStyle);
+      canvas,
+      '18',
+      Offset(center.dx - labelOffset, center.dy),
+      tickStyle,
+    );
   }
 
   void _drawCenteredText(
@@ -513,7 +590,7 @@ class _MidnightRadarPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _MidnightRadarPainter oldDelegate) {
-    return oldDelegate.sweepAngle != sweepAngle ||
+    return oldDelegate.pulsePhase != pulsePhase ||
         oldDelegate.peakHour != peakHour ||
         oldDelegate.palette != palette ||
         oldDelegate.hourCounts != hourCounts;
@@ -663,14 +740,12 @@ class _MonthlyFirepowerChartState extends State<MonthlyFirepowerChart> {
                                       bucket.month == activeMonth && maxVal > 0;
                                   final barH =
                                       math.max(4.0, widget.barHeight * frac);
-                                  final accentColor = isHighlighted
-                                      ? widget.palette.accent
-                                      : widget.palette.accent
-                                          .withValues(alpha: 0.42);
-                                  final amberColor = isHighlighted
-                                      ? widget.palette.amber
-                                      : widget.palette.amber
-                                          .withValues(alpha: 0.58);
+                                  final localColor = isHighlighted
+                                      ? widget.palette.chartLocal
+                                      : widget.palette.chartLocalDim;
+                                  final cloudColor = isHighlighted
+                                      ? widget.palette.chartCloud
+                                      : widget.palette.chartCloudDim;
 
                                   Widget barBody;
                                   if (hasCloudOnly &&
@@ -682,19 +757,19 @@ class _MonthlyFirepowerChartState extends State<MonthlyFirepowerChart> {
                                       children: [
                                         Expanded(
                                           flex: bucket.cloudOnlyCount,
-                                          child: ColoredBox(color: amberColor),
+                                          child: ColoredBox(color: cloudColor),
                                         ),
                                         Expanded(
                                           flex: bucket.browsedCount,
-                                          child: ColoredBox(color: accentColor),
+                                          child: ColoredBox(color: localColor),
                                         ),
                                       ],
                                     );
                                   } else if (hasCloudOnly &&
                                       bucket.cloudOnlyCount > 0) {
-                                    barBody = ColoredBox(color: amberColor);
+                                    barBody = ColoredBox(color: cloudColor);
                                   } else {
-                                    barBody = ColoredBox(color: accentColor);
+                                    barBody = ColoredBox(color: localColor);
                                   }
 
                                   return ClipRRect(
@@ -739,13 +814,13 @@ class _MonthlyFirepowerChartState extends State<MonthlyFirepowerChart> {
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 _MiniLegendDot(
-                  color: widget.palette.accent,
+                  color: widget.palette.chartLocal,
                   label: '本机浏览',
                   textColor: widget.palette.text3,
                 ),
                 const SizedBox(width: 12),
                 _MiniLegendDot(
-                  color: widget.palette.amber,
+                  color: widget.palette.chartCloud,
                   label: '云端补齐',
                   textColor: widget.palette.text3,
                 ),

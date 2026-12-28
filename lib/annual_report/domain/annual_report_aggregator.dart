@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:eros_fe/utils/gallery_title.dart';
 
 import '../models/annual_report_models.dart';
+import 'annual_report_commentary.dart';
 import 'annual_report_tag_rules.dart';
 import 'annual_report_title_generator.dart';
 
@@ -12,6 +13,9 @@ import 'annual_report_title_generator.dart';
 abstract final class AnnualReportAggregator {
   static const int defaultTopLimit = 20;
   static const int xpContrastPoolLimit = 30;
+
+  /// 同一画廊相邻阅读会话在此间隔（30 分钟）内自动合并为单次完整阅读，避免锁屏/切后台虚计重刷。
+  static const int sessionMergeGapMs = 30 * 60 * 1000;
 
   /// 顶层同步入口（便于作为 `Isolate.run(() => AnnualReportAggregator.aggregate(input))` 目标）。
   static AnnualReportData aggregate(AnnualReportAggregateInput input) {
@@ -30,10 +34,11 @@ abstract final class AnnualReportAggregator {
       ...historyByGid,
     };
 
-    // 2) Phase 3 阅读会话按 gid 汇总（有数据时启用）。
-    final sessions = config.includeSessionTelemetry
+    // 2) Phase 3 阅读会话按 gid 执行 30 分钟窗口合并后再汇总（有数据时启用）。
+    final rawSessions = config.includeSessionTelemetry
         ? input.readingSessions
         : const <AnnualReportSessionItem>[];
+    final sessions = _mergeReadingSessions(rawSessions);
     final sessionsByGid = <String, List<AnnualReportSessionItem>>{};
     for (final session in sessions) {
       if (session.gid.isEmpty) {
@@ -431,10 +436,12 @@ abstract final class AnnualReportAggregator {
       useCloud: useCloud,
     );
 
-    // 7.5) 「身体很诚实」XP 对比洞察（致命开关 vs 嘴上不收偷偷在刷，防云端补齐幸存者偏差）。
+    // 7.5) 「身体很诚实」XP 对比洞察（贝叶斯平滑致命开关 Top 5 vs 偷偷在刷 Top 3 + 综合锐评）。
     final xpContrastInsights = _buildXpContrastInsights(
+      topXpTags: tagRanks.xpTags,
       xpPool: tagRanks.xpContrastPool,
       localReadCountByTagKey: tagRanks.localReadCountByTagKey,
+      localFavCountByTagKey: tagRanks.localFavCountByTagKey,
       baselineFavRate: collectionRecap.historyFavConversionRate,
     );
 
@@ -1286,6 +1293,7 @@ abstract final class AnnualReportAggregator {
     List<TagRankItem> xpTags,
     List<TagRankItem> xpContrastPool,
     Map<String, int> localReadCountByTagKey,
+    Map<String, int> localFavCountByTagKey,
   }) _buildTagRankings({
     required List<_ComparableGalleryMeta> readItems,
     required List<_ComparableGalleryMeta> favItems,
@@ -1418,6 +1426,11 @@ abstract final class AnnualReportAggregator {
       for (final entry in xpBuckets.entries)
         entry.key: entry.value.localReadGids.length,
     };
+    final localFavCountByTagKey = <String, int>{
+      for (final entry in xpBuckets.entries)
+        entry.key:
+            entry.value.localReadGids.intersection(entry.value.favGids).length,
+    };
     return (
       parodies: finalize(parodyBuckets, takeLimit: limit),
       characters: finalize(characterBuckets, takeLimit: limit),
@@ -1426,40 +1439,75 @@ abstract final class AnnualReportAggregator {
       localReadCountByTagKey: Map<String, int>.unmodifiable(
         localReadCountByTagKey,
       ),
+      localFavCountByTagKey: Map<String, int>.unmodifiable(
+        localFavCountByTagKey,
+      ),
     );
   }
 
   /// 构建「身体很诚实」XP 对比洞察：
-  /// - 具备本机浏览数据时，优先从有本机分母的标签池中评选（防云端补齐幸存者偏差）；
-  /// - `fatalSwitchTag`：`localReadCount >= 3`（不足兜底 `>= 2`；纯云端退化到 `totalCount`）且 `favConversionRate > 0` 的最高转化率标签；
-  /// - `secretCravingTag`：`localReadCount >= 4`（不足兜底 `>= 3` / `>= 2`；纯云端退化到 `totalCount`）、不与 `fatalSwitchTag` 重复、
-  ///   且 `favConversionRate` 明显偏低（`<= 0.15` 或远低于整体收藏率）的最低转化率高频标签。
+  /// - 致命开关 Top 5：按贝叶斯平滑置信收藏率 `(fav + 4 * baseline) / (denom + 4)` 排序取前 5，
+  ///   样本门槛优先 `localRead >= 5`，不足依次回退 `>= 3` / `>= 2`（整年纯云端退化到 `totalCount`）；
+  /// - 偷偷在刷 Top 3：与致命开关 Top 5 互斥、高浏览低收藏，取前 3；
+  /// - 综合多维锐评：结合前五高频 XP、致命开关 Top 5 与偷刷 Top 3 生成直白与安全双版本文案。
   static XpContrastInsights _buildXpContrastInsights({
+    required List<TagRankItem> topXpTags,
     required List<TagRankItem> xpPool,
     required Map<String, int> localReadCountByTagKey,
+    required Map<String, int> localFavCountByTagKey,
     required double baselineFavRate,
   }) {
     if (xpPool.isEmpty) {
       return XpContrastInsights.empty;
     }
 
+    String tagKeyOf(TagRankItem t) => '${t.namespace}:${t.key}';
+
     int denomOf(TagRankItem t, {required bool useLocal}) {
       if (!useLocal) {
         return t.totalCount;
       }
-      return localReadCountByTagKey['${t.namespace}:${t.key}'] ?? 0;
+      return localReadCountByTagKey[tagKeyOf(t)] ?? 0;
+    }
+
+    int favForBayesOf(TagRankItem t, {required bool useLocal}) {
+      if (!useLocal) {
+        return t.favCount;
+      }
+      return localFavCountByTagKey[tagKeyOf(t)] ?? 0;
     }
 
     final hasAnyLocalReads = localReadCountByTagKey.values.any((c) => c > 0);
+    final effectiveBaseline = baselineFavRate.clamp(0.05, 0.95);
+    const double bayesPriorWeight = 4.0;
 
-    // 1) 致命开关（见一本收一本）
+    double bayesianScore(TagRankItem t) {
+      final denom = denomOf(t, useLocal: hasAnyLocalReads);
+      final fav = favForBayesOf(t, useLocal: hasAnyLocalReads);
+      return (fav + bayesPriorWeight * effectiveBaseline) /
+          (denom + bayesPriorWeight);
+    }
+
+    // 1) 致命开关 Top 5（样本门槛优先 >= 5，不足依次回退 >= 3 / >= 2）
     List<TagRankItem> fatalCandidates = xpPool
         .where(
           (t) =>
-              denomOf(t, useLocal: hasAnyLocalReads) >= 3 &&
+              denomOf(t, useLocal: hasAnyLocalReads) >= 5 &&
               t.favConversionRate > 0,
         )
         .toList(growable: false);
+    if (fatalCandidates.length < 5) {
+      final fallback3 = xpPool
+          .where(
+            (t) =>
+                denomOf(t, useLocal: hasAnyLocalReads) >= 3 &&
+                t.favConversionRate > 0,
+          )
+          .toList(growable: false);
+      if (fallback3.length > fatalCandidates.length) {
+        fatalCandidates = fallback3;
+      }
+    }
     if (fatalCandidates.isEmpty) {
       fatalCandidates = xpPool
           .where(
@@ -1470,28 +1518,32 @@ abstract final class AnnualReportAggregator {
           .toList(growable: false);
     }
 
-    TagRankItem? fatalSwitchTag;
-    if (fatalCandidates.isNotEmpty) {
-      final sorted = List<TagRankItem>.of(fatalCandidates)
-        ..sort((a, b) {
-          final rateDiff = b.favConversionRate - a.favConversionRate;
-          if (rateDiff.abs() > 1e-6) {
-            return rateDiff > 0 ? 1 : -1;
-          }
-          final favCmp = b.favCount.compareTo(a.favCount);
-          if (favCmp != 0) {
-            return favCmp;
-          }
-          final readCmp = b.readCount.compareTo(a.readCount);
-          if (readCmp != 0) {
-            return readCmp;
-          }
-          return a.key.compareTo(b.key);
-        });
-      fatalSwitchTag = sorted.first;
-    }
+    final sortedFatal = List<TagRankItem>.of(fatalCandidates)
+      ..sort((a, b) {
+        final bayesDiff = bayesianScore(b) - bayesianScore(a);
+        if (bayesDiff.abs() > 1e-6) {
+          return bayesDiff > 0 ? 1 : -1;
+        }
+        final rateDiff = b.favConversionRate - a.favConversionRate;
+        if (rateDiff.abs() > 1e-6) {
+          return rateDiff > 0 ? 1 : -1;
+        }
+        final favCmp = b.favCount.compareTo(a.favCount);
+        if (favCmp != 0) {
+          return favCmp;
+        }
+        final readCmp = b.readCount.compareTo(a.readCount);
+        if (readCmp != 0) {
+          return readCmp;
+        }
+        return a.key.compareTo(b.key);
+      });
+    final topFatalSwitches =
+        List<TagRankItem>.unmodifiable(sortedFatal.take(5));
+    final fatalSwitchTag = topFatalSwitches.firstOrNull;
+    final fatalKeySet = topFatalSwitches.map(tagKeyOf).toSet();
 
-    // 2) 嘴上不收、偷偷在刷
+    // 2) 嘴上不收、偷偷在刷 Top 3（与致命开关 Top 5 互斥）
     bool isLowFavRate(TagRankItem t) {
       if (t.favConversionRate <= 0.15) {
         return true;
@@ -1501,63 +1553,93 @@ abstract final class AnnualReportAggregator {
           t.favConversionRate <= baselineFavRate * 0.45;
     }
 
-    bool notSameAsFatal(TagRankItem t) {
-      if (fatalSwitchTag == null) {
-        return true;
-      }
-      return !(t.namespace == fatalSwitchTag.namespace &&
-          t.key == fatalSwitchTag.key);
-    }
+    bool notInFatal(TagRankItem t) => !fatalKeySet.contains(tagKeyOf(t));
 
     List<TagRankItem> secretCandidates = xpPool
         .where(
           (t) =>
-              denomOf(t, useLocal: hasAnyLocalReads) >= 4 &&
-              notSameAsFatal(t) &&
+              denomOf(t, useLocal: hasAnyLocalReads) >= 5 &&
+              notInFatal(t) &&
               isLowFavRate(t),
         )
         .toList(growable: false);
-    if (secretCandidates.isEmpty) {
-      secretCandidates = xpPool
+    if (secretCandidates.length < 3) {
+      final fallback4 = xpPool
           .where(
             (t) =>
-                denomOf(t, useLocal: hasAnyLocalReads) >= 3 &&
-                notSameAsFatal(t) &&
+                denomOf(t, useLocal: hasAnyLocalReads) >= 4 &&
+                notInFatal(t) &&
                 isLowFavRate(t),
           )
           .toList(growable: false);
+      if (fallback4.length > secretCandidates.length) {
+        secretCandidates = fallback4;
+      }
+    }
+    if (secretCandidates.length < 3) {
+      final fallback3 = xpPool
+          .where(
+            (t) =>
+                denomOf(t, useLocal: hasAnyLocalReads) >= 3 &&
+                notInFatal(t) &&
+                isLowFavRate(t),
+          )
+          .toList(growable: false);
+      if (fallback3.length > secretCandidates.length) {
+        secretCandidates = fallback3;
+      }
     }
     if (secretCandidates.isEmpty && hasAnyLocalReads) {
       secretCandidates = xpPool
           .where(
             (t) =>
                 denomOf(t, useLocal: true) >= 2 &&
-                notSameAsFatal(t) &&
+                notInFatal(t) &&
                 isLowFavRate(t),
           )
           .toList(growable: false);
     }
 
-    TagRankItem? secretCravingTag;
-    if (secretCandidates.isNotEmpty) {
-      final sorted = List<TagRankItem>.of(secretCandidates)
-        ..sort((a, b) {
-          final rateDiff = a.favConversionRate - b.favConversionRate;
-          if (rateDiff.abs() > 1e-6) {
-            return rateDiff > 0 ? 1 : -1;
-          }
-          final readCmp = b.readCount.compareTo(a.readCount);
-          if (readCmp != 0) {
-            return readCmp;
-          }
-          return a.key.compareTo(b.key);
-        });
-      secretCravingTag = sorted.first;
-    }
+    final sortedSecret = List<TagRankItem>.of(secretCandidates)
+      ..sort((a, b) {
+        final rateDiff = a.favConversionRate - b.favConversionRate;
+        if (rateDiff.abs() > 1e-6) {
+          return rateDiff > 0 ? 1 : -1;
+        }
+        final readCmp = b.readCount.compareTo(a.readCount);
+        if (readCmp != 0) {
+          return readCmp;
+        }
+        return a.key.compareTo(b.key);
+      });
+    final topSecretCravings =
+        List<TagRankItem>.unmodifiable(sortedSecret.take(3));
+    final secretCravingTag = topSecretCravings.firstOrNull;
+
+    ({String label, int readCount, int favCount, double favRate}) toSummary(
+      TagRankItem t,
+    ) =>
+        (
+          label: t.translatedName.trim().isNotEmpty ? t.translatedName : t.key,
+          readCount: t.readCount,
+          favCount: t.favCount,
+          favRate: t.favConversionRate,
+        );
+
+    final composite = buildXpCompositeCommentary(
+      topXpTags: topXpTags.take(5).map(toSummary).toList(growable: false),
+      topFatalSwitches: topFatalSwitches.map(toSummary).toList(growable: false),
+      topSecretCravings:
+          topSecretCravings.map(toSummary).toList(growable: false),
+    );
 
     return XpContrastInsights(
       fatalSwitchTag: fatalSwitchTag,
       secretCravingTag: secretCravingTag,
+      topFatalSwitches: topFatalSwitches,
+      topSecretCravings: topSecretCravings,
+      compositeCommentary: composite.commentary,
+      safeCompositeCommentary: composite.safeCommentary,
     );
   }
 
@@ -1701,6 +1783,62 @@ abstract final class AnnualReportAggregator {
     );
   }
 
+  /// 按 `gid` 合并相邻且间隔 `<= 30 分钟` 的阅读会话，避免锁屏/切后台将单次阅读虚计成“重刷”。
+  static List<AnnualReportSessionItem> _mergeReadingSessions(
+    List<AnnualReportSessionItem> rawSessions,
+  ) {
+    if (rawSessions.isEmpty) {
+      return const <AnnualReportSessionItem>[];
+    }
+    final byGid = <String, List<AnnualReportSessionItem>>{};
+    final withoutGid = <AnnualReportSessionItem>[];
+    for (final s in rawSessions) {
+      if (s.gid.trim().isEmpty) {
+        withoutGid.add(s);
+      } else {
+        byGid
+            .putIfAbsent(s.gid.trim(), () => <AnnualReportSessionItem>[])
+            .add(s);
+      }
+    }
+
+    final merged = <AnnualReportSessionItem>[...withoutGid];
+    for (final entry in byGid.entries) {
+      final list = List<AnnualReportSessionItem>.of(entry.value)
+        ..sort((a, b) {
+          final cmp = a.startTime.compareTo(b.startTime);
+          return cmp != 0 ? cmp : a.endTime.compareTo(b.endTime);
+        });
+      var current = list.first;
+      for (var i = 1; i < list.length; i++) {
+        final next = list[i];
+        final curEnd = math.max(current.startTime, current.endTime);
+        final gap = next.startTime - curEnd;
+        if (gap <= sessionMergeGapMs) {
+          current = AnnualReportSessionItem(
+            gid: current.gid,
+            startTime: math.min(current.startTime, next.startTime),
+            endTime: math.max(curEnd, math.max(next.startTime, next.endTime)),
+            durationSec:
+                math.max(0, current.durationSec) + math.max(0, next.durationSec),
+            pagesRead:
+                math.max(0, current.pagesRead) + math.max(0, next.pagesRead),
+            maxPageIndex: math.max(current.maxPageIndex, next.maxPageIndex),
+            totalPages: math.max(current.totalPages, next.totalPages),
+            completed: current.completed || next.completed,
+          );
+        } else {
+          merged.add(current);
+          current = next;
+        }
+      }
+      merged.add(current);
+    }
+
+    merged.sort((a, b) => a.startTime.compareTo(b.startTime));
+    return List<AnnualReportSessionItem>.unmodifiable(merged);
+  }
+
   static SessionTelemetryStats _buildSessionTelemetry({
     required List<AnnualReportSessionItem> sessions,
     required Map<String, AnnualReportGalleryItem> enrichmentByGid,
@@ -1716,6 +1854,7 @@ abstract final class AnnualReportAggregator {
 
     int totalDurationSec = 0;
     int totalPagesRead = 0;
+    int? earliestSessionTimeMs;
     final byGid = <String, _RereadBucket>{};
     final activeDayKeys = <DateTime>{};
 
@@ -1726,6 +1865,10 @@ abstract final class AnnualReportAggregator {
       totalPagesRead += pages;
 
       if (s.startTime > 0) {
+        if (earliestSessionTimeMs == null ||
+            s.startTime < earliestSessionTimeMs) {
+          earliestSessionTimeMs = s.startTime;
+        }
         final dt = DateTime.fromMillisecondsSinceEpoch(s.startTime);
         activeDayKeys.add(DateTime(dt.year, dt.month, dt.day));
       }
@@ -1738,7 +1881,7 @@ abstract final class AnnualReportAggregator {
       }
     }
 
-    // 重刷 Top 画廊：同一 gid 至少 2 次阅读会话，按次数降序、同次数按总时长降序。
+    // 重刷 Top 画廊：同一 gid 经 30 分钟合并后仍 >= 2 次跨时段阅读会话，按次数降序、同次数按总时长降序。
     final rereads = byGid.values
         .where((b) => b.sessionCount >= 2)
         .map((b) {
@@ -1778,6 +1921,29 @@ abstract final class AnnualReportAggregator {
         return a.gid.compareTo(b.gid);
       });
 
+    GalleryHighlight? mostRereadGallery;
+    if (rereads.isNotEmpty) {
+      final top = rereads.first;
+      final hist = enrichmentByGid[top.gid];
+      final cloud = cloudByGid[top.gid];
+      mostRereadGallery = GalleryHighlight(
+        gid: top.gid,
+        token: top.token,
+        title: top.title,
+        imgUrl: top.imgUrl,
+        category: hist?.category ?? cloud?.category ?? '',
+        filecount: hist?.filecount ?? cloud?.filecount ?? 0,
+        rating: hist?.rating ?? cloud?.rating,
+        url: hist?.url,
+        favcat: hist?.favcat.isNotEmpty == true ? hist!.favcat : cloud?.favcat,
+        favNote: hist?.favNote ?? cloud?.favNote,
+        sessionCount: top.sessionCount,
+        totalDurationSec: top.totalDurationSec,
+        pagesRead: top.totalPagesRead,
+        pickReason: RepresentativePickReason.mostReread,
+      );
+    }
+
     // 最长连续阅读天数
     final sortedDays = activeDayKeys.toList()..sort();
     int longestStreak = 0;
@@ -1815,6 +1981,8 @@ abstract final class AnnualReportAggregator {
           longestStart != null ? _formatDateKey(longestStart) : null,
       longestStreakEndDate:
           longestEnd != null ? _formatDateKey(longestEnd) : null,
+      earliestSessionTimeMs: earliestSessionTimeMs,
+      mostRereadGallery: mostRereadGallery,
     );
   }
 

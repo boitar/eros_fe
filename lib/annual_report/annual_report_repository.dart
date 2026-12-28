@@ -426,6 +426,12 @@ class AnnualReportRepository {
     if (secret != null) {
       addPair(secret.namespace, secret.key);
     }
+    for (final t in report.xpContrastInsights.topFatalSwitches) {
+      addPair(t.namespace, t.key);
+    }
+    for (final t in report.xpContrastInsights.topSecretCravings) {
+      addPair(t.namespace, t.key);
+    }
 
     final infoMap = pairs.isNotEmpty
         ? await localSource.findTagInfoBatch(pairs)
@@ -487,9 +493,6 @@ class AnnualReportRepository {
       );
     }
 
-    bool matchesTag(TagRankItem a, TagRankItem? b) =>
-        b != null && a.namespace == b.namespace && a.key == b.key;
-
     TagRankItem enrichXpTag(
       TagRankItem item, {
       required bool isFatal,
@@ -513,6 +516,17 @@ class AnnualReportRepository {
       );
     }
 
+    final fatalKeys = {
+      if (fatal != null) '${fatal.namespace}:${fatal.key}',
+      for (final t in report.xpContrastInsights.topFatalSwitches)
+        '${t.namespace}:${t.key}',
+    };
+    final secretKeys = {
+      if (secret != null) '${secret.namespace}:${secret.key}',
+      for (final t in report.xpContrastInsights.topSecretCravings)
+        '${t.namespace}:${t.key}',
+    };
+
     final enrichedParodies =
         report.topParodies.map(enrichEntityTag).toList(growable: false);
     final enrichedCharacters =
@@ -521,19 +535,30 @@ class AnnualReportRepository {
         .map(
           (item) => enrichXpTag(
             item,
-            isFatal: matchesTag(item, fatal),
-            isSecret: matchesTag(item, secret),
+            isFatal: fatalKeys.contains('${item.namespace}:${item.key}'),
+            isSecret: secretKeys.contains('${item.namespace}:${item.key}'),
           ),
         )
         .toList(growable: false);
 
-    final enrichedInsights = XpContrastInsights(
-      fatalSwitchTag: fatal == null
-          ? null
-          : enrichXpTag(fatal, isFatal: true, isSecret: false),
-      secretCravingTag: secret == null
-          ? null
-          : enrichXpTag(secret, isFatal: false, isSecret: true),
+    final enrichedTopFatal = report.xpContrastInsights.topFatalSwitches
+        .map((item) => enrichXpTag(item, isFatal: true, isSecret: false))
+        .toList(growable: false);
+    final enrichedTopSecret = report.xpContrastInsights.topSecretCravings
+        .map((item) => enrichXpTag(item, isFatal: false, isSecret: true))
+        .toList(growable: false);
+
+    final enrichedInsights = report.xpContrastInsights.copyWith(
+      fatalSwitchTag: enrichedTopFatal.firstOrNull ??
+          (fatal == null
+              ? null
+              : enrichXpTag(fatal, isFatal: true, isSecret: false)),
+      secretCravingTag: enrichedTopSecret.firstOrNull ??
+          (secret == null
+              ? null
+              : enrichXpTag(secret, isFatal: false, isSecret: true)),
+      topFatalSwitches: List<TagRankItem>.unmodifiable(enrichedTopFatal),
+      topSecretCravings: List<TagRankItem>.unmodifiable(enrichedTopSecret),
     );
 
     return report.copyWith(

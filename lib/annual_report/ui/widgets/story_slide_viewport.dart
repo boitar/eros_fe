@@ -61,6 +61,7 @@ class StorySlideViewport extends StatefulWidget {
     required this.summaryScrollController,
     required this.onSettledChanged,
     this.interactionEnabled = true,
+    this.ambientTintOverride,
   });
 
   final List<Widget> slides;
@@ -71,6 +72,9 @@ class StorySlideViewport extends StatefulWidget {
   final ScrollController summaryScrollController;
   final ValueChanged<int> onSettledChanged;
   final bool interactionEnabled;
+
+  /// 深色暗房特刊下基于当前展示封面的低饱和顶部边缘氛围色（可为空）。
+  final Color? ambientTintOverride;
 
   @override
   State<StorySlideViewport> createState() => _StorySlideViewportState();
@@ -413,7 +417,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
             Widget viewport = Stack(
               fit: StackFit.expand,
               children: [
-                // 独立 RepaintBoundary 隔离背景光球与漂浮微粒重绘
+                // 独立 RepaintBoundary 隔离方向 A 暗房顶部边缘氛围晕染与轻量静态胶片微粒
                 IgnorePointer(
                   child: RepaintBoundary(
                     child: CustomPaint(
@@ -422,6 +426,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
                         orbs: _slideOrbs,
                         particles: _particles,
                         palette: widget.palette,
+                        ambientTintOverride: widget.ambientTintOverride,
                         repaint: _particleNotifier,
                       ),
                     ),
@@ -772,6 +777,7 @@ class _AmbientStagePainter extends CustomPainter {
     required this.orbs,
     required this.particles,
     required this.palette,
+    this.ambientTintOverride,
     required Listenable repaint,
   }) : super(repaint: repaint);
 
@@ -779,6 +785,7 @@ class _AmbientStagePainter extends CustomPainter {
   final List<List<double>> orbs;
   final List<_AmbientParticle> particles;
   final AnnualReportPalette palette;
+  final Color? ambientTintOverride;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -789,46 +796,61 @@ class _AmbientStagePainter extends CustomPainter {
     final a = orbs[lo];
     final b = orbs[hi];
 
-    final x1 = (a[0] + (b[0] - a[0]) * frac) * size.width;
-    final y1 = (a[1] + (b[1] - a[1]) * frac) * size.height;
-    final x2 = (a[2] + (b[2] - a[2]) * frac) * size.width;
-    final y2 = (a[3] + (b[3] - a[3]) * frac) * size.height;
-
-    final r1 = size.shortestSide * 0.62;
-    final r2 = size.shortestSide * 0.66;
-
+    // 方向 A · 暗房特刊低饱和顶部边缘氛围晕染（不糊文字、告别廉价紫光球）
+    final topColor = (!palette.isLight && ambientTintOverride != null)
+        ? ambientTintOverride!.withValues(alpha: 0.20)
+        : palette.orbA;
+    final topCenter = Offset(
+      size.width * (0.78 + (a[0] + (b[0] - a[0]) * frac - 0.5) * 0.14),
+      size.height * 0.08,
+    );
+    final topRadius = size.shortestSide * 0.72;
     canvas.drawCircle(
-      Offset(x1, y1),
-      r1,
+      topCenter,
+      topRadius,
       Paint()
         ..shader = RadialGradient(
-          colors: [palette.orbA, palette.orbA.withValues(alpha: 0.0)],
-        ).createShader(Rect.fromCircle(center: Offset(x1, y1), radius: r1)),
+          colors: [topColor, topColor.withValues(alpha: 0.0)],
+        ).createShader(Rect.fromCircle(center: topCenter, radius: topRadius)),
     );
+
+    final bottomCenter = Offset(size.width * 0.14, size.height * 0.92);
+    final bottomRadius = size.shortestSide * 0.62;
     canvas.drawCircle(
-      Offset(x2, y2),
-      r2,
+      bottomCenter,
+      bottomRadius,
       Paint()
         ..shader = RadialGradient(
           colors: [palette.orbB, palette.orbB.withValues(alpha: 0.0)],
-        ).createShader(Rect.fromCircle(center: Offset(x2, y2), radius: r2)),
-    );
-    final c3 = Offset(size.width * 0.54, size.height * 0.34);
-    final r3 = size.shortestSide * 0.52;
-    canvas.drawCircle(
-      c3,
-      r3,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [palette.orbC, palette.orbC.withValues(alpha: 0.0)],
-        ).createShader(Rect.fromCircle(center: c3, radius: r3)),
+        ).createShader(
+          Rect.fromCircle(center: bottomCenter, radius: bottomRadius),
+        ),
     );
 
+    // 极克制静态胶片微粒纹路（固定随机种子，零每帧重算抖动）
+    if (palette.grainOpacity > 0) {
+      final grainColor = (palette.isLight
+              ? const Color(0xFF171412)
+              : const Color(0xFFFAF6F2))
+          .withValues(alpha: palette.grainOpacity * 0.75);
+      final grainPaint = Paint()..color = grainColor;
+      final grainRng = math.Random(1987);
+      const grainCount = 72;
+      for (var i = 0; i < grainCount; i++) {
+        final gx = grainRng.nextDouble() * size.width;
+        final gy = grainRng.nextDouble() * size.height;
+        final gr = 0.55 + grainRng.nextDouble() * 0.65;
+        canvas.drawCircle(Offset(gx, gy), gr, grainPaint);
+      }
+    }
+
+    // 柔和漂浮微光尘（仅在低存在感下保留呼吸感）
     for (final p in particles) {
       canvas.drawCircle(
         Offset(p.x, p.y),
-        p.r,
-        Paint()..color = palette.particleColor.withValues(alpha: p.alpha),
+        p.r * 0.75,
+        Paint()
+          ..color = palette.particleColor.withValues(alpha: p.alpha * 0.42),
       );
     }
   }
@@ -836,5 +858,6 @@ class _AmbientStagePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _AmbientStagePainter oldDelegate) =>
       oldDelegate.palette != palette ||
+      oldDelegate.ambientTintOverride != ambientTintOverride ||
       oldDelegate.particles != particles;
 }

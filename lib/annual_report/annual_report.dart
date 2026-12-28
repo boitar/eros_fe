@@ -1,4 +1,5 @@
 export 'annual_report_repository.dart';
+export 'data/annual_report_discovery_store.dart';
 export 'data/annual_report_store.dart';
 export 'data/cloud_favorite_sync_service.dart';
 export 'data/entities/annual_report_entities.dart';

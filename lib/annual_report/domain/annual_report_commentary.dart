@@ -371,3 +371,93 @@ int _stableVariant(String seed, int modulo) {
   }
   return hash % modulo;
 }
+
+/// 综合前五高频 XP、致命开关 Top 5 与偷偷在刷 Top 3 生成直白有区分度的多维综合锐评（及社死防护安全版）。
+({String commentary, String safeCommentary}) buildXpCompositeCommentary({
+  required List<({String label, int readCount, int favCount, double favRate})>
+      topXpTags,
+  required List<({String label, int readCount, int favCount, double favRate})>
+      topFatalSwitches,
+  required List<({String label, int readCount, int favCount, double favRate})>
+      topSecretCravings,
+}) {
+  if (topXpTags.isEmpty &&
+      topFatalSwitches.isEmpty &&
+      topSecretCravings.isEmpty) {
+    return (
+      commentary: '今年留下的有效内容标签样本还不多，继续多翻几本，属于你的 XP 档案就会立体起来。',
+      safeCommentary: '今年有效题材标签样本尚少，后续随着阅读积累将生成更完整的主题画像。',
+    );
+  }
+
+  final stapleLabels = topXpTags
+      .take(3)
+      .map((e) => e.label.trim())
+      .where((s) => s.isNotEmpty)
+      .toList(growable: false);
+
+  final fatalEntries = topFatalSwitches.take(3).toList(growable: false);
+  final secretEntries = topSecretCravings.take(3).toList(growable: false);
+
+  final buf = StringBuffer('排除泛用分级与审查标记后，你的真实审美路径清晰得像手术刀：');
+  if (stapleLabels.isNotEmpty) {
+    buf.write('左手靠「${stapleLabels.join(' · ')}」撑起全年主食盘');
+  }
+
+  if (fatalEntries.isNotEmpty) {
+    final fatalParts = fatalEntries
+        .map((e) => '${e.label} (${(e.favRate * 100).round()}%)')
+        .join(' / ');
+    if (stapleLabels.isNotEmpty) {
+      buf.write('，右手见到「$fatalParts」几乎逢见必收');
+    } else {
+      buf.write('遇到「$fatalParts」几乎逢见必收');
+    }
+  }
+
+  if (secretEntries.isNotEmpty) {
+    final secretParts = secretEntries
+        .map((e) => '${e.label} (${(e.favRate * 100).round()}%)')
+        .join(' / ');
+    final secretReads =
+        secretEntries.fold<int>(0, (sum, e) => sum + e.readCount);
+    buf.write(
+      '；反观「$secretParts」一口气刷了 $secretReads 本却死活不肯给收藏席位——身体很诚实，藏经阁门槛也一点没松。',
+    );
+  } else {
+    buf.write('，属于只要精准踩中开关就直接果断入库的笃定派。');
+  }
+
+  // 安全版（完全不露敏感标签词）
+  final safeBuf = StringBuffer('排除基础分类与格式标记后，你的核心阅读偏好高度集中于前');
+  final topCount = topXpTags.length >= 5 ? 5 : topXpTags.length;
+  safeBuf.write(topCount > 0 ? '$topCount项高频主题' : '几类核心主题');
+
+  if (topFatalSwitches.isNotEmpty) {
+    final rates = topFatalSwitches
+        .map((e) => (e.favRate * 100).round())
+        .toList(growable: false)
+      ..sort();
+    final rangeStr =
+        rates.first == rates.last ? '${rates.last}%' : '${rates.first}%–${rates.last}%';
+    safeBuf.write('，高命中主题的收藏转化稳定在 $rangeStr');
+  }
+  if (secretEntries.isNotEmpty) {
+    final rates = secretEntries
+        .map((e) => (e.favRate * 100).round())
+        .toList(growable: false)
+      ..sort();
+    final rangeStr =
+        rates.first == rates.last ? '${rates.last}%' : '${rates.first}%–${rates.last}%';
+    safeBuf.write(
+      '；同时对 ${secretEntries.length} 类高频探索题材保持低收藏（$rangeStr）的轻量浏览习惯。',
+    );
+  } else {
+    safeBuf.write('，整体归档风格清晰而笃定。');
+  }
+
+  return (
+    commentary: buf.toString(),
+    safeCommentary: safeBuf.toString(),
+  );
+}

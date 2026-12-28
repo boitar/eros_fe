@@ -535,7 +535,11 @@ class AppPages {
     ),
     GetPage(
       name: EHRoutes.annualReport,
-      page: () => const AnnualReportPage(),
+      page: () {
+        final args = Get.arguments;
+        final year = args is Map ? args['year'] as int? : null;
+        return AnnualReportPage(initialYear: year);
+      },
       fullscreenDialog: true,
       popGesture: false,
       showCupertinoParallax: false,
@@ -807,9 +811,11 @@ class AppPages {
               page: () => const PHashImageListPage(),
             );
           case EHRoutes.annualReport:
+            final args = settings.arguments;
+            final year = args is Map ? args['year'] as int? : null;
             return GetPageRoute(
               settings: settings,
-              page: () => const AnnualReportPage(),
+              page: () => AnnualReportPage(initialYear: year),
               fullscreenDialog: true,
               popGesture: false,
               showCupertinoParallax: false,

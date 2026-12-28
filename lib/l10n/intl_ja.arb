@@ -1301,5 +1301,11 @@
   "annual_report_export_failed": "画像の書き出しに失敗しました",
   "annual_report_empty_title": "{year} 年の閲覧履歴がまだありません",
   "annual_report_view_full_summary": "年間まとめ一覧を見る →",
-  "annual_report_replay": "表紙に戻る"
+  "annual_report_replay": "表紙に戻る",
+  "annual_report_invite_title": "{year} 年の年間読書特集号が完成しました",
+  "annual_report_invite_subtitle": "{count} 件の閲覧記録を収録しました・タップして開く",
+  "annual_report_invite_open": "開く",
+  "annual_report_history_banner_title": "{year} 年間読書特集号 · 極秘アーカイブ",
+  "annual_report_history_banner_subtitle": "深夜の閲覧リズム・推し作家・好みタグ鑑定をチェック",
+  "annual_report_history_banner_cta": "特集号を開く →"
 }

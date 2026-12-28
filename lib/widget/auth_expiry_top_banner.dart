@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
+import 'package:eros_fe/annual_report/annual_report_repository.dart';
+import 'package:eros_fe/annual_report/data/annual_report_discovery_store.dart';
 import 'package:eros_fe/common/controller/update_controller.dart';
 import 'package:eros_fe/common/controller/user_controller.dart';
 import 'package:eros_fe/common/service/auth_session_service.dart';
 import 'package:eros_fe/common/service/dawn_reward_service.dart';
+import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/common/service/layout_service.dart';
 import 'package:eros_fe/common/service/theme_service.dart';
 import 'package:eros_fe/index.dart';
@@ -28,19 +31,27 @@ class AuthExpiryTopBannerHost extends StatefulWidget {
     required this.child,
     this.launchDelay = const Duration(milliseconds: 900),
     this.updateCheckDelay = const Duration(milliseconds: 1400),
+    this.annualReportCheckDelay = const Duration(milliseconds: 1850),
     this.autoHideDuration = const Duration(seconds: 7),
     this.enableAutoUpdateCheck = true,
+    this.enableAnnualReportPrompt = true,
     this.queue,
     this.updateController,
+    this.discoveryStore,
+    this.annualReportRecordCounter,
   });
 
   final Widget child;
   final Duration launchDelay;
   final Duration updateCheckDelay;
+  final Duration annualReportCheckDelay;
   final Duration autoHideDuration;
   final bool enableAutoUpdateCheck;
+  final bool enableAnnualReportPrompt;
   final TopBannerQueue? queue;
   final UpdateController? updateController;
+  final AnnualReportDiscoveryStore? discoveryStore;
+  final Future<int> Function(int year)? annualReportRecordCounter;
 
   @override
   State<AuthExpiryTopBannerHost> createState() =>
@@ -51,8 +62,11 @@ class _AuthExpiryTopBannerHostState extends State<AuthExpiryTopBannerHost>
     with WidgetsBindingObserver {
   Timer? _launchTimer;
   Timer? _updateTimer;
+  Timer? _annualReportTimer;
 
   TopBannerQueue get _queue => widget.queue ?? TopBannerQueue.ensure();
+  AnnualReportDiscoveryStore get _discoveryStore =>
+      widget.discoveryStore ?? AnnualReportDiscoveryStore.instance;
 
   @override
   void initState() {
@@ -63,6 +77,12 @@ class _AuthExpiryTopBannerHostState extends State<AuthExpiryTopBannerHost>
       _updateTimer = Timer(
         widget.updateCheckDelay,
         () => unawaited(_checkAndEnqueueAppUpdate()),
+      );
+    }
+    if (widget.enableAnnualReportPrompt) {
+      _annualReportTimer = Timer(
+        widget.annualReportCheckDelay,
+        () => unawaited(_checkAndEnqueueAnnualReport()),
       );
     }
   }
@@ -182,6 +202,85 @@ class _AuthExpiryTopBannerHostState extends State<AuthExpiryTopBannerHost>
     );
   }
 
+  Future<void> _checkAndEnqueueAnnualReport() async {
+    if (!mounted) {
+      return;
+    }
+    var isSafeMode = false;
+    if (Get.isRegistered<EhSettingService>()) {
+      try {
+        isSafeMode = Get.find<EhSettingService>().isSafeMode.value;
+      } catch (_) {
+        isSafeMode = false;
+      }
+    }
+    if (isSafeMode) {
+      return;
+    }
+    final targetYear = _discoveryStore.resolvePromptTargetYear();
+    if (_discoveryStore.isYearOpened(targetYear) ||
+        _discoveryStore.isLaunchBannerInCooldown()) {
+      return;
+    }
+
+    int recordCount = 0;
+    try {
+      if (widget.annualReportRecordCounter != null) {
+        recordCount = await widget.annualReportRecordCounter!(targetYear);
+      } else {
+        final (startMs, endMs) =
+            AnnualReportRepository.resolveTimeRange(targetYear);
+        if (startMs != null && endMs != null) {
+          final items = await isarHelper.getHistoryInRange(startMs, endMs);
+          recordCount = items.length;
+        }
+      }
+    } catch (_) {
+      return;
+    }
+
+    if (!mounted ||
+        !_discoveryStore.shouldShowLaunchBanner(
+          isSafeMode: isSafeMode,
+          targetYear: targetYear,
+          recordCount: recordCount,
+        )) {
+      return;
+    }
+
+    _queue.enqueueAnnualReportInvite(
+      year: targetYear,
+      recordCount: recordCount,
+      shouldDisplay: () {
+        if (!mounted) {
+          return false;
+        }
+        final safe = Get.isRegistered<EhSettingService>() &&
+            Get.find<EhSettingService>().isSafeMode.value;
+        return _discoveryStore.shouldShowLaunchBanner(
+          isSafeMode: safe,
+          targetYear: targetYear,
+          recordCount: recordCount,
+        );
+      },
+      onDismissed: ({required bool userDismissed, required bool openedReport}) {
+        if (userDismissed && !openedReport) {
+          unawaited(_discoveryStore.dismissLaunchBanner());
+        }
+      },
+      onOpenReport: () {
+        unawaited(_discoveryStore.markYearOpened(targetYear));
+        if (!mounted) {
+          return;
+        }
+        Get.toNamed<void>(
+          EHRoutes.annualReport,
+          arguments: <String, dynamic>{'year': targetYear},
+        );
+      },
+    );
+  }
+
   void _openAccountCenter(TopBannerDismissFn dismiss) {
     unawaited(dismiss(userDismissed: false));
     if (usesDesktopSettingPanes && Get.isRegistered<LayoutServices>()) {
@@ -210,6 +309,7 @@ class _AuthExpiryTopBannerHostState extends State<AuthExpiryTopBannerHost>
     WidgetsBinding.instance.removeObserver(this);
     _launchTimer?.cancel();
     _updateTimer?.cancel();
+    _annualReportTimer?.cancel();
     super.dispose();
   }
 

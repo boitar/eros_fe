@@ -532,22 +532,61 @@ class TagRankItem {
   }
 }
 
-/// 「身体很诚实」XP 对比洞察：致命开关 vs 嘴上不收偷偷在刷。
+/// 「身体很诚实」XP 对比洞察：致命开关 Top 5 vs 嘴上不收偷偷在刷 Top 3 与综合多维锐评。
 class XpContrastInsights {
   const XpContrastInsights({
     this.fatalSwitchTag,
     this.secretCravingTag,
+    this.topFatalSwitches = const <TagRankItem>[],
+    this.topSecretCravings = const <TagRankItem>[],
+    this.compositeCommentary = '',
+    this.safeCompositeCommentary = '',
   });
 
   static const empty = XpContrastInsights();
 
-  /// 致命开关（见一本收一本）：高频浏览且收藏转化率最高的非噪声 XP 标签。
+  /// 致命开关榜首（向后兼容单字段）：高频浏览且贝叶斯平滑置信收藏率最高的非噪声 XP 标签。
   final TagRankItem? fatalSwitchTag;
 
-  /// 嘴上不收、偷偷在刷：高频浏览但收藏转化率极低的非噪声 XP 标签。
+  /// 嘴上不收、偷偷在刷榜首（向后兼容单字段）：高频浏览但收藏转化率极低的非噪声 XP 标签。
   final TagRankItem? secretCravingTag;
 
-  bool get hasAny => fatalSwitchTag != null || secretCravingTag != null;
+  /// 致命开关 Top 5（按贝叶斯平滑置信收藏率排序）。
+  final List<TagRankItem> topFatalSwitches;
+
+  /// 嘴上不收、偷偷在刷 Top 3（与致命开关互斥、高浏览低收藏）。
+  final List<TagRankItem> topSecretCravings;
+
+  /// 综合前五 XP + 致命开关 Top 5 + 偷刷 Top 3 生成的直白多维锐评。
+  final String compositeCommentary;
+
+  /// 社死防护模式下的干净脱敏综合点评。
+  final String safeCompositeCommentary;
+
+  bool get hasAny =>
+      fatalSwitchTag != null ||
+      secretCravingTag != null ||
+      topFatalSwitches.isNotEmpty ||
+      topSecretCravings.isNotEmpty;
+
+  XpContrastInsights copyWith({
+    TagRankItem? fatalSwitchTag,
+    TagRankItem? secretCravingTag,
+    List<TagRankItem>? topFatalSwitches,
+    List<TagRankItem>? topSecretCravings,
+    String? compositeCommentary,
+    String? safeCompositeCommentary,
+  }) {
+    return XpContrastInsights(
+      fatalSwitchTag: fatalSwitchTag ?? this.fatalSwitchTag,
+      secretCravingTag: secretCravingTag ?? this.secretCravingTag,
+      topFatalSwitches: topFatalSwitches ?? this.topFatalSwitches,
+      topSecretCravings: topSecretCravings ?? this.topSecretCravings,
+      compositeCommentary: compositeCommentary ?? this.compositeCommentary,
+      safeCompositeCommentary:
+          safeCompositeCommentary ?? this.safeCompositeCommentary,
+    );
+  }
 }
 
 /// 单套年度称号文案。
@@ -677,7 +716,7 @@ class RereadRankItem {
   final int totalPagesRead;
 }
 
-/// Phase 3 轻量阅读会话增强统计（有事件数据才启用）。
+/// Phase 3 轻量阅读会话增强统计（有事件数据才启用，同一画廊 30 分钟内自动合并为单次完整阅读）。
 class SessionTelemetryStats {
   const SessionTelemetryStats({
     required this.hasSessionTelemetry,
@@ -689,6 +728,8 @@ class SessionTelemetryStats {
     this.longestStreakDays = 0,
     this.longestStreakStartDate,
     this.longestStreakEndDate,
+    this.earliestSessionTimeMs,
+    this.mostRereadGallery,
   });
 
   static const empty = SessionTelemetryStats(hasSessionTelemetry: false);
@@ -702,6 +743,12 @@ class SessionTelemetryStats {
   final int longestStreakDays;
   final String? longestStreakStartDate;
   final String? longestStreakEndDate;
+
+  /// 最早一条阅读计时记录的起始时间戳（毫秒），用于在 UI 展示「自 MM/DD 启用」。
+  final int? earliestSessionTimeMs;
+
+  /// 经 30 分钟合并后仍存在跨时段真重刷（`sessionCount >= 2`）的榜首代表作。
+  final GalleryHighlight? mostRereadGallery;
 }
 
 /// 透明数据口径说明，让 UI 准确展示当前报告的数据来源与统计边界。

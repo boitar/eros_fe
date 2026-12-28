@@ -1301,5 +1301,11 @@
   "annual_report_export_failed": "Failed to export image. Please try again.",
   "annual_report_empty_title": "No reading records found for {year}",
   "annual_report_view_full_summary": "View Full Year Summary →",
-  "annual_report_replay": "Back to Cover"
+  "annual_report_replay": "Back to Cover",
+  "annual_report_invite_title": "Your {year} Annual Reading Zine is Ready",
+  "annual_report_invite_subtitle": "{count} reading memories archived — tap to open",
+  "annual_report_invite_open": "Open",
+  "annual_report_history_banner_title": "{year} Annual Reading Zine · Archive",
+  "annual_report_history_banner_subtitle": "Explore midnight rhythms, top artists & signature tags",
+  "annual_report_history_banner_cta": "Open Zine →"
 }

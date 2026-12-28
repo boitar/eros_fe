@@ -47,6 +47,7 @@ abstract final class AnnualReportTagRules {
     'speechless',
     'text cleaned',
     'rough grammar',
+    'rough translation',
     'poor grammar',
     'machine translated',
     'mtl',
@@ -55,6 +56,9 @@ abstract final class AnnualReportTagRules {
     'decensored',
     'mosaic censorship',
     'full censorship',
+    'bar censor',
+    'light censorship',
+    'whiteout',
     'censored',
     'full color',
     'colorized',
@@ -64,6 +68,7 @@ abstract final class AnnualReportTagRules {
     'raw',
     'scan',
     'scanned',
+    'extraneous',
     // 作品结构/形式元标签
     'multi-work series',
     'ongoing',
@@ -83,7 +88,10 @@ abstract final class AnnualReportTagRules {
     'oneshot',
     'doujinshi',
     'manga',
-    // 过于宽泛的占位性人口/性别标签
+    // 过于宽泛的占位性分级/人口/性别标签
+    'nudity only',
+    'no penetration',
+    'non-nude',
     'sole female',
     'sole male',
   };
@@ -104,10 +112,19 @@ abstract final class AnnualReportTagRules {
     'misc': 'misc',
   };
 
-  /// 判断一个标签是否属于应从核心 XP 榜单过滤的噪声标签。
+  /// 判断一个标签是否属于应从核心 XP 榜单过滤的噪声标签（兼容 `namespace:tag` 与裸名）。
   static bool isNoiseXpTag(String namespace, String rawKey) {
-    final ns = normalizeNamespace(namespace);
-    final key = normalizeTagKey(rawKey);
+    var ns = normalizeNamespace(namespace);
+    var key = normalizeTagKey(rawKey);
+    final colonIdx = key.indexOf(':');
+    if (colonIdx > 0) {
+      final embeddedNs = normalizeNamespace(key.substring(0, colonIdx));
+      final bareKey = normalizeTagKey(key.substring(colonIdx + 1));
+      if (ns.isEmpty) {
+        ns = embeddedNs;
+      }
+      key = bareKey;
+    }
     if (key.isEmpty || !xpNamespaces.contains(ns)) {
       return true;
     }
@@ -116,8 +133,17 @@ abstract final class AnnualReportTagRules {
 
   /// 判断任意标签是否属于适合用于实时预览/弹射球的非噪声展示标签。
   static bool isPreviewEligibleTag(String namespace, String rawKey) {
-    final ns = normalizeNamespace(namespace);
-    final key = normalizeTagKey(rawKey);
+    var ns = normalizeNamespace(namespace);
+    var key = normalizeTagKey(rawKey);
+    final colonIdx = key.indexOf(':');
+    if (colonIdx > 0) {
+      final embeddedNs = normalizeNamespace(key.substring(0, colonIdx));
+      final bareKey = normalizeTagKey(key.substring(colonIdx + 1));
+      if (ns.isEmpty) {
+        ns = embeddedNs;
+      }
+      key = bareKey;
+    }
     if (key.isEmpty) {
       return false;
     }

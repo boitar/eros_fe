@@ -57,6 +57,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
   final GlobalKey _summaryBoundaryKey = GlobalKey();
 
   bool _isExporting = false;
+  Color? _ambientTintOverride;
 
   @override
   void initState() {
@@ -280,6 +281,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
                             summaryScrollController: _summaryScrollController,
                             onSettledChanged: _controller.setCurrentSlideIndex,
                             interactionEnabled: !playgroundOpen && !_isExporting,
+                            ambientTintOverride: _ambientTintOverride,
                           ),
                         ),
 
@@ -383,6 +385,11 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
           navigateToSlide: _navigateToSlide,
           returnSlide: 1,
         ),
+        onAmbientTintChanged: (tint) {
+          if (mounted && _ambientTintOverride != tint) {
+            setState(() => _ambientTintOverride = tint);
+          }
+        },
       ),
       VolumeStorySlide(
         report: report,

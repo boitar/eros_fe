@@ -7,6 +7,7 @@ import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:get/get.dart';
 
 import '../annual_report_repository.dart';
+import '../data/annual_report_discovery_store.dart';
 import '../data/cloud_favorite_sync_service.dart';
 import '../models/annual_report_models.dart';
 import 'annual_report_theme.dart';
@@ -220,6 +221,7 @@ class AnnualReportController extends GetxController {
       }
       activeDataMode.value = mode;
       report.value = data;
+      unawaited(AnnualReportDiscoveryStore.instance.markYearOpened(year));
     } catch (e) {
       if (gen == _loadGeneration && !isClosed) {
         errorMessage.value = '生成 $selectedYear 年度报告失败：$e';

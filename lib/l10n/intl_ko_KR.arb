@@ -1301,5 +1301,11 @@
   "annual_report_export_failed": "이미지 내보내기에 실패했습니다",
   "annual_report_empty_title": "{year}년 열람 기록이 아직 없습니다",
   "annual_report_view_full_summary": "연간 전체 요약 보기 →",
-  "annual_report_replay": "표지로 돌아가기"
+  "annual_report_replay": "표지로 돌아가기",
+  "annual_report_invite_title": "{year}년 연간 독서 특집호가 도착했습니다",
+  "annual_report_invite_subtitle": "{count}건의 열람 기록이 정리되었습니다 · 눌러서 열기",
+  "annual_report_invite_open": "열기",
+  "annual_report_history_banner_title": "{year} 연간 독서 특집호 · 기밀 아카이브",
+  "annual_report_history_banner_subtitle": "심야 열람 리듬, 최애 작가, 핵심 태그 분석 보기",
+  "annual_report_history_banner_cta": "특집호 열기 →"
 }

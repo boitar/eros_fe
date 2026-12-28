@@ -1301,5 +1301,11 @@
   "annual_report_export_failed": "匯出圖片失敗，請稍後重試",
   "annual_report_empty_title": "{year} 年還沒有留下翻閱痕跡",
   "annual_report_view_full_summary": "查看全年完整一圖流 →",
-  "annual_report_replay": "回到封面重看"
+  "annual_report_replay": "回到封面重看",
+  "annual_report_invite_title": "你的 {year} 年度閱讀特刊已出爐",
+  "annual_report_invite_subtitle": "已收錄 {count} 條深夜翻閱與私藏足跡，點擊翻開",
+  "annual_report_invite_open": "翻開",
+  "annual_report_history_banner_title": "{year} 年度閱讀特刊 · 極密檔案",
+  "annual_report_history_banner_subtitle": "查看你的深夜作息、本命畫師與 XP 致命開關鑑定",
+  "annual_report_history_banner_cta": "翻開特刊 →"
 }

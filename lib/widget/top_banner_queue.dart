@@ -208,6 +208,54 @@ class TopBannerQueue extends GetxService {
     );
   }
 
+  /// Convenience helper for enqueuing a cold-start annual report invitation
+  /// capsule sharing the exact [LoginFloatingMaterial] family and safe-area
+  /// queue guarantees (iPhone Duo / desktop / multi-banner serialization).
+  void enqueueAnnualReportInvite({
+    required int year,
+    required int recordCount,
+    required VoidCallback onOpenReport,
+    Duration duration = const Duration(seconds: 8),
+    String? id,
+    bool Function()? shouldDisplay,
+    VoidCallback? onShown,
+    void Function({required bool userDismissed, required bool openedReport})?
+        onDismissed,
+  }) {
+    var openedReport = false;
+    var userSwipedDismiss = false;
+    enqueue(
+      TopBannerItem(
+        id: id ?? 'annual-report-invite-$year',
+        duration: duration,
+        shouldDisplay: shouldDisplay,
+        onShown: onShown,
+        onDismissed: ({required bool userDismissed}) {
+          onDismissed?.call(
+            userDismissed: userDismissed,
+            openedReport: openedReport,
+          );
+        },
+        builder: (context, dismiss) => _AnnualReportInviteTopBanner(
+          year: year,
+          recordCount: recordCount,
+          onOpenReport: () {
+            if (openedReport || userSwipedDismiss) {
+              return;
+            }
+            openedReport = true;
+            unawaited(dismiss(userDismissed: false));
+            onOpenReport();
+          },
+          onDismiss: () {
+            userSwipedDismiss = true;
+            unawaited(dismiss(userDismissed: true));
+          },
+        ),
+      ),
+    );
+  }
+
   void clear() {
     _pending.clear();
     _notifiedShownIds.clear();
@@ -742,6 +790,145 @@ class _AppUpdateTopBanner extends StatelessWidget {
                   ),
                 ),
               ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AnnualReportInviteTopBanner extends StatelessWidget {
+  const _AnnualReportInviteTopBanner({
+    required this.year,
+    required this.recordCount,
+    required this.onOpenReport,
+    required this.onDismiss,
+  });
+
+  final int year;
+  final int recordCount;
+  final VoidCallback onOpenReport;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ehTheme.palette;
+    final l10n = L10n.maybeOf(context);
+    final isDesktop = PlatformCapabilities.isDesktop;
+    const crimsonAccent = Color(0xFFE53D58);
+    const crimsonSoft = Color(0x26E53D58);
+
+    final title = l10n?.annual_report_invite_title(year) ?? '$year 年度阅读特刊已出刊';
+    final subtitle = l10n?.annual_report_invite_subtitle(recordCount) ??
+        '$recordCount 本足迹 · 解锁深夜表盘与 XP 鉴定';
+    final actionLabel = l10n?.annual_report_invite_open ?? '翻开';
+
+    return GestureDetector(
+      key: const ValueKey<String>('annual-report-invite-top-banner'),
+      behavior: HitTestBehavior.opaque,
+      onTap: onOpenReport,
+      onVerticalDragEnd: (details) {
+        if ((details.primaryVelocity ?? 0) < -80) {
+          onDismiss();
+        }
+      },
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: 58,
+          maxWidth: isDesktop ? 450 : 520,
+        ),
+        child: LoginFloatingMaterial(
+          radius: isDesktop ? 999 : 24,
+          tone: LoginGlassTone.regular,
+          padding: EdgeInsets.symmetric(
+            horizontal: isDesktop ? 14 : 12,
+            vertical: isDesktop ? 8 : 10,
+          ),
+          child: Row(
+            mainAxisSize: isDesktop ? MainAxisSize.min : MainAxisSize.max,
+            children: <Widget>[
+              Container(
+                width: isDesktop ? 32 : 36,
+                height: isDesktop ? 32 : 36,
+                decoration: BoxDecoration(
+                  color: crimsonSoft,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: crimsonAccent.withValues(alpha: 0.42),
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: const EhSvgIcon(
+                  CupertinoIcons.sparkles,
+                  size: 17,
+                  color: crimsonAccent,
+                ),
+              ),
+              const SizedBox(width: 11),
+              Flexible(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: palette.text1.resolveFrom(context),
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
+                    if (!isDesktop) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: palette.text2.resolveFrom(context),
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              LoginTintedActionPill(
+                key: const ValueKey<String>('annual-report-invite-action'),
+                label: actionLabel,
+                height: isDesktop ? 28 : 32,
+                horizontalPadding: 13,
+                onPressed: onOpenReport,
+              ),
+              const SizedBox(width: 4),
+              Semantics(
+                button: true,
+                label: CupertinoLocalizations.of(context)
+                    .modalBarrierDismissLabel,
+                child: GestureDetector(
+                  key: const ValueKey<String>('annual-report-invite-dismiss'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onDismiss,
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: EhSvgIcon(
+                      CupertinoIcons.xmark,
+                      size: 13,
+                      color: palette.text3.resolveFrom(context),
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
         ),

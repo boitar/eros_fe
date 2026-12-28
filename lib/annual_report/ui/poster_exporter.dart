@@ -540,14 +540,14 @@ class AnnualReportExportCanvas extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    'FEHVIEWER · $year 鉴定书',
+                    'EX-LIBRIS · $year 鉴定书',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 11,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w700,
                       letterSpacing: 1.1,
-                      color: palette.accent,
+                      color: palette.amber,
                     ),
                   ),
                 ),
@@ -881,32 +881,47 @@ class AnnualReportExportCanvas extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 12),
-      // 05 XP 关键词与身体很诚实
+      // 05 XP 致命开关 Top 5 与综合锐评
       _ExportBox(
         palette: palette,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              isStrict ? '05 / 阅读口味结构' : '05 / XP 关键词与身体很诚实',
+              isStrict ? '05 / 阅读口味结构' : '05 / 致命开关 Top 5 & 综合锐评',
               style: TextStyle(
                 fontSize: 11,
-                fontWeight: FontWeight.w800,
+                fontWeight: FontWeight.w700,
                 color: palette.accent,
               ),
             ),
             const SizedBox(height: 8),
             if (isStrict)
               Text(
-                '已开启社死防护：隐藏敏感细分标签，共触达 ${report.topXpTags.length} 类主题。',
-                style: TextStyle(fontSize: 12, color: palette.text2),
+                contrast.safeCompositeCommentary.isNotEmpty
+                    ? contrast.safeCompositeCommentary
+                    : '已开启社死防护：隐藏敏感细分标签，共触达 ${report.topXpTags.length} 类主题。',
+                style: TextStyle(fontSize: 12, color: palette.text2, height: 1.45),
               )
             else ...[
+              if (contrast.compositeCommentary.isNotEmpty) ...[
+                Text(
+                  contrast.compositeCommentary,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: palette.text1,
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  for (final t in report.topXpTags.take(10))
+                  for (final t in (contrast.topFatalSwitches.isNotEmpty
+                      ? contrast.topFatalSwitches
+                      : report.topXpTags.take(5)))
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
@@ -917,18 +932,28 @@ class AnnualReportExportCanvas extends StatelessWidget {
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        '#${t.translatedName} (${t.readCount})',
+                        '#${t.translatedName} (${(t.favConversionRate * 100).round()}%)',
                         style: TextStyle(
                           fontSize: 11,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w600,
                           color: palette.accent,
                         ),
                       ),
                     ),
                 ],
               ),
-              if (contrast.hasAny) ...[
-                const SizedBox(height: 10),
+              if (contrast.topSecretCravings.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '偷偷在刷：${contrast.topSecretCravings.take(3).map((t) => '#${t.translatedName}(${t.readCount}本)').join(' · ')}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: palette.amber,
+                  ),
+                ),
+              ] else if (contrast.hasAny) ...[
+                const SizedBox(height: 8),
                 Text(
                   [
                     if (contrast.fatalSwitchTag != null)
@@ -1297,13 +1322,13 @@ class _StaticMonthlyBars extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
               _ExportLegendDot(
-                color: palette.accent,
+                color: palette.chartLocal,
                 label: '本机浏览',
                 textColor: palette.text3,
               ),
               const SizedBox(width: 12),
               _ExportLegendDot(
-                color: palette.amber,
+                color: palette.chartCloud,
                 label: '云端补齐',
                 textColor: palette.text3,
               ),
@@ -1319,29 +1344,27 @@ class _StaticMonthlyBars extends StatelessWidget {
     required bool hasCloudOnly,
     required bool isPeak,
   }) {
-    final accentColor =
-        isPeak ? palette.accent : palette.accent.withValues(alpha: 0.42);
-    final amberColor =
-        isPeak ? palette.amber : palette.amber.withValues(alpha: 0.58);
+    final localColor = isPeak ? palette.chartLocal : palette.chartLocalDim;
+    final cloudColor = isPeak ? palette.chartCloud : palette.chartCloudDim;
     if (hasCloudOnly && b.cloudOnlyCount > 0 && b.browsedCount > 0) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
             flex: b.cloudOnlyCount,
-            child: ColoredBox(color: amberColor),
+            child: ColoredBox(color: cloudColor),
           ),
           Expanded(
             flex: b.browsedCount,
-            child: ColoredBox(color: accentColor),
+            child: ColoredBox(color: localColor),
           ),
         ],
       );
     }
     if (hasCloudOnly && b.cloudOnlyCount > 0) {
-      return ColoredBox(color: amberColor);
+      return ColoredBox(color: cloudColor);
     }
-    return ColoredBox(color: accentColor);
+    return ColoredBox(color: localColor);
   }
 }
 

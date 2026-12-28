@@ -119,6 +119,38 @@ class _Ripple {
   final bool isAmber;
 }
 
+class _Spark {
+  _Spark({
+    required this.x,
+    required this.y,
+    required this.vx,
+    required this.vy,
+    required this.isAmber,
+  });
+
+  double x;
+  double y;
+  double vx;
+  double vy;
+  double life = 1.0;
+  final bool isAmber;
+}
+
+class _ComboPopup {
+  _ComboPopup({
+    required this.x,
+    required this.y,
+    required this.text,
+    required this.isAmber,
+  });
+
+  final double x;
+  double y;
+  final String text;
+  double life = 1.0;
+  final bool isAmber;
+}
+
 class _FlipperState {
   _FlipperState(this.angle);
 
@@ -178,6 +210,8 @@ class _PinballSyncArenaState extends State<PinballSyncArena>
   final Set<int> _activeArenaPointers = <int>{};
   final List<_PinballBody> _bodies = <_PinballBody>[];
   final List<_Ripple> _ripples = <_Ripple>[];
+  final List<_Spark> _sparks = <_Spark>[];
+  final List<_ComboPopup> _popups = <_ComboPopup>[];
   List<_Bumper> _bumpers = <_Bumper>[];
 
   final _FlipperState _leftFlipper = _FlipperState(_flipRestL);
@@ -627,7 +661,13 @@ class _PinballSyncArenaState extends State<PinballSyncArena>
             b.squashY = 0.86;
             bp.pulse = 1.0;
             _comboCount += 1;
-            _addRipple(bp.x + nx * bp.r, bp.y + ny * bp.r, 44, true);
+            _addImpactEffects(
+              bp.x + nx * bp.r,
+              bp.y + ny * bp.r,
+              maxR: 48,
+              isAmber: true,
+              popupText: 'COMBO ×$_comboCount',
+            );
           }
         }
 
@@ -680,7 +720,7 @@ class _PinballSyncArenaState extends State<PinballSyncArena>
       }
     }
 
-    // 衰减波纹
+    // 衰减波纹、火花碎粒与浮动 COMBO 跳字
     for (var i = _ripples.length - 1; i >= 0; i--) {
       final rp = _ripples[i];
       rp.r += (rp.maxR - rp.r) * math.min(1.0, rawDt * 11);
@@ -689,9 +729,60 @@ class _PinballSyncArenaState extends State<PinballSyncArena>
         _ripples.removeAt(i);
       }
     }
+    for (var i = _sparks.length - 1; i >= 0; i--) {
+      final sp = _sparks[i];
+      sp.x += sp.vx * rawDt;
+      sp.y += sp.vy * rawDt;
+      sp.vy += 260 * rawDt;
+      sp.life -= rawDt * 2.6;
+      if (sp.life <= 0.02) {
+        _sparks.removeAt(i);
+      }
+    }
+    for (var i = _popups.length - 1; i >= 0; i--) {
+      final pop = _popups[i];
+      pop.y -= 48 * rawDt;
+      pop.life -= rawDt * 1.7;
+      if (pop.life <= 0.02) {
+        _popups.removeAt(i);
+      }
+    }
 
     if (mounted) {
       setState(() {});
+    }
+  }
+
+  void _addImpactEffects(
+    double x,
+    double y, {
+    required double maxR,
+    required bool isAmber,
+    String? popupText,
+  }) {
+    _addRipple(x, y, maxR, isAmber);
+    if (_sparks.length < 48) {
+      for (var k = 0; k < 6; k++) {
+        final angle = _rng.nextDouble() * math.pi * 2;
+        final speed = 90 + _rng.nextDouble() * 170;
+        _sparks.add(
+          _Spark(
+            x: x,
+            y: y,
+            vx: math.cos(angle) * speed,
+            vy: math.sin(angle) * speed - 30,
+            isAmber: isAmber || k.isEven,
+          ),
+        );
+      }
+    }
+    if (popupText != null) {
+      if (_popups.length >= 8) {
+        _popups.removeAt(0);
+      }
+      _popups.add(
+        _ComboPopup(x: x, y: y - 10, text: popupText, isAmber: isAmber),
+      );
     }
   }
 
@@ -744,7 +835,13 @@ class _PinballSyncArenaState extends State<PinballSyncArena>
           body.squashX = 0.86;
           body.squashY = 1.18;
           _comboCount += 1;
-          _addRipple(cx, cy, 48, true);
+          _addImpactEffects(
+            cx,
+            cy,
+            maxR: 52,
+            isAmber: true,
+            popupText: '×$_comboCount',
+          );
         }
       }
     }
@@ -925,6 +1022,8 @@ class _PinballSyncArenaState extends State<PinballSyncArena>
                       metrics: m,
                       bumpers: _bumpers,
                       ripples: _ripples,
+                      sparks: _sparks,
+                      popups: _popups,
                       leftAngle: _leftFlipper.angle,
                       rightAngle: _rightFlipper.angle,
                       leftFlash: _leftFlipper.flash,
@@ -989,10 +1088,13 @@ class _PinballSyncArenaState extends State<PinballSyncArena>
         height: b.height,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          border: Border.all(color: palette.accent.withValues(alpha: 0.7), width: 1.6),
+          border: Border.all(
+            color: palette.amber.withValues(alpha: 0.85),
+            width: 1.8,
+          ),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.36),
+              color: Colors.black.withValues(alpha: 0.44),
               blurRadius: 10,
               offset: const Offset(0, 4),
             ),
@@ -1723,6 +1825,8 @@ class _PinballCabinetPainter extends CustomPainter {
     required this.metrics,
     required this.bumpers,
     required this.ripples,
+    required this.sparks,
+    required this.popups,
     required this.leftAngle,
     required this.rightAngle,
     required this.leftFlash,
@@ -1735,6 +1839,8 @@ class _PinballCabinetPainter extends CustomPainter {
   final _CabinetMetrics metrics;
   final List<_Bumper> bumpers;
   final List<_Ripple> ripples;
+  final List<_Spark> sparks;
+  final List<_ComboPopup> popups;
   final double leftAngle;
   final double rightAngle;
   final double leftFlash;
@@ -1759,12 +1865,24 @@ class _PinballCabinetPainter extends CustomPainter {
       );
       canvas.drawRRect(
         bgRect,
-        Paint()
-          ..color = palette.isLight
-              ? const Color(0x0814161C)
-              : const Color(0x08FFFFFF),
+        Paint()..color = palette.bgElev.withValues(alpha: 0.55),
       );
     }
+
+    // 暗房赤金中心靶环装饰线
+    final courtRadius = math.min(
+          m.rightWall - m.leftWall,
+          m.flipperY - m.topWall,
+        ) *
+        0.24;
+    canvas.drawCircle(
+      Offset(m.centerX, m.topWall + (m.flipperY - m.topWall) * 0.34),
+      courtRadius,
+      Paint()
+        ..color = palette.hairline
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0,
+    );
 
     // 两侧边框与斜导轨
     final railPaint = Paint()
@@ -1836,7 +1954,7 @@ class _PinballCabinetPainter extends CustomPainter {
     _drawFlipper(canvas, m.leftPivotX, m.flipperY, leftAngle, leftFlash);
     _drawFlipper(canvas, m.rightPivotX, m.flipperY, rightAngle, rightFlash);
 
-    // 点击与碰撞波纹
+    // 点击与碰撞扩散涟漪圈
     for (final rp in ripples) {
       final col = rp.isAmber ? palette.amber : palette.accent;
       canvas.drawCircle(
@@ -1847,6 +1965,33 @@ class _PinballCabinetPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2,
       );
+    }
+
+    // 撞击火花碎粒
+    for (final sp in sparks) {
+      final col = sp.isAmber ? palette.amber : palette.accent;
+      canvas.drawRect(
+        Rect.fromCenter(center: Offset(sp.x, sp.y), width: 3.6, height: 3.6),
+        Paint()..color = col.withValues(alpha: sp.life.clamp(0.0, 1.0)),
+      );
+    }
+
+    // 浮动 COMBO ×N 跳字
+    for (final pop in popups) {
+      final col = pop.isAmber ? palette.amber : palette.accent;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: pop.text,
+          style: TextStyle(
+            color: col.withValues(alpha: pop.life.clamp(0.0, 1.0)),
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(pop.x - tp.width / 2, pop.y - tp.height / 2));
     }
   }
 
