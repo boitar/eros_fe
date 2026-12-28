@@ -59,9 +59,9 @@ jobs:
       - name: Checkout (shallow)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Verify metadata resolver tests
+      - name: Verify release helper tests
         shell: bash
-        run: python3 -m unittest scripts/test_resolve_release_metadata.py
+        run: python3 -m unittest scripts/test_resolve_release_metadata.py scripts/test_verify_apk_onnxruntime_dex.py
 
       - name: Resolve build metadata from Git ref & pubspec
         id: meta
@@ -285,6 +285,11 @@ jobs:
             test "$actual_code" = "${expected_code}"
           }
 
+          verify_apk_onnxruntime_dex() {
+            local apk_path="$1"
+            python3 scripts/verify_apk_onnxruntime_dex.py "$apk_path"
+          }
+
           if [ "$is_tag_release" = "true" ]; then
             # Tag release: build unsigned APKs here (zero secrets in build job);
             # isolated Sign_and_publish job handles 16KB alignment + release signing.
@@ -305,6 +310,7 @@ jobs:
             fi
             for apk in "${apks[@]}"; do
               verify_apk_version "$apk" "${build_number}"
+              verify_apk_onnxruntime_dex "$apk"
               cp "$apk" "$out_dir/"
             done
           elif [ "$android_only_arm64" = "true" ]; then
@@ -324,6 +330,7 @@ jobs:
               exit 1
             fi
             verify_apk_version "${apks[0]}" "${build_number}"
+            verify_apk_onnxruntime_dex "${apks[0]}"
             "$build_tools/apksigner" verify --verbose "${apks[0]}"
             target_name="${PACKAGE_NAME}_${app_version}-android-arm64-v8a-debug_${build_date}_ci${GITHUB_RUN_NUMBER}.apk"
             cp "${apks[0]}" "${out_dir}/${target_name}"
@@ -346,6 +353,7 @@ jobs:
             for apk in "${apks[@]}"; do
               base="$(basename "$apk")"
               verify_apk_version "$apk" "${build_number}"
+              verify_apk_onnxruntime_dex "$apk"
               "$build_tools/apksigner" verify --verbose "$apk"
               cp "$apk" "${out_dir}/${base%.apk}_${build_date}_ci${GITHUB_RUN_NUMBER}.apk"
             done
