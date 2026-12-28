@@ -248,6 +248,7 @@ jobs:
             echo "Signed APK $(basename "$signed_apk") | versionName=${actual_name} (expected ${ANDROID_VERSION_NAME}) | versionCode=${actual_code} (expected ${BUILD_NUMBER})"
             test "$actual_name" = "${ANDROID_VERSION_NAME}"
             test "$actual_code" = "${BUILD_NUMBER}"
+            python3 scripts/verify_apk_onnxruntime_dex.py "$signed_apk"
           done
 
           # Copy iOS, macOS, and Windows raw release artifacts into final staging directory
