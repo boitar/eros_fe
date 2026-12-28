@@ -1,11 +1,32 @@
 import 'package:eros_fe/adaptive/adaptive_environment.dart';
 import 'package:eros_fe/annual_report/annual_report.dart';
+import 'package:eros_fe/annual_report/ui/widgets/report_charts.dart';
 import 'package:eros_fe/annual_report/ui/widgets/report_slides.dart';
+import 'package:eros_fe/common/controller/image_block_controller.dart';
+import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/widget/auth_expiry_top_banner.dart';
+import 'package:eros_fe/widget/image/eh_network_image.dart';
 import 'package:eros_fe/widget/top_banner_queue.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+
+class _StubEhSettingService extends GetxService implements EhSettingService {
+  @override
+  bool get enablePHashCheck => false;
+
+  @override
+  bool get enableQRCodeCheck => false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _StubImageBlockController extends GetxController
+    implements ImageBlockController {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
 
 AnnualReportGalleryItem _historyItem({
   required String gid,
@@ -728,6 +749,259 @@ void main() {
           expect(tester.takeException(), isNull);
         }
       }
+    });
+
+    testWidgets(
+        'EhReportCoverCard renders dual-layer BoxFit.contain full cover by default without cropping',
+        (tester) async {
+      Get.testMode = true;
+      Get.put<EhSettingService>(_StubEhSettingService());
+      Get.put<ImageBlockController>(_StubImageBlockController());
+      addTearDown(() {
+        Get.delete<ImageBlockController>(force: true);
+        Get.delete<EhSettingService>(force: true);
+      });
+
+      await tester.pumpWidget(
+        const CupertinoApp(
+          home: CupertinoPageScaffold(
+            child: Center(
+              child: EhReportCoverCard(
+                imageUrl: 'https://ehgt.org/t/demo_cover.jpg',
+                palette: AnnualReportPalette.crimson,
+                privacyLevel: AnnualReportPrivacyLevel.normal,
+                width: 120,
+                height: 170,
+                showOverlayScrim: false,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final fullImgFinder =
+          find.byKey(const ValueKey<String>('eh-report-cover-full-image'));
+      expect(fullImgFinder, findsOneWidget);
+      final fullImg = tester.widget<EhNetworkImage>(fullImgFinder);
+      expect(fullImg.fit, BoxFit.contain);
+      // 底层模糊衬纸 + 前景 BoxFit.contain 共两层 EhNetworkImage
+      expect(find.byType(EhNetworkImage), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'Full uncropped cover presentation across Slide 0, 1, 4, 7 & exporter with zero overflow on all 5 form factors',
+        (tester) async {
+      final report = buildSampleReport();
+      final allFormFactors = <AnnualReportLayoutSpec>[
+        // 1) 手机竖屏
+        AnnualReportLayoutSpec.resolve(
+          const AdaptiveEnvironmentSnapshot(
+            size: Size(390, 844),
+            safeArea: EdgeInsets.fromLTRB(0, 59, 0, 34),
+          ),
+          const Size(390, 844),
+        ),
+        // 2) iPhone Duo 外屏
+        AnnualReportLayoutSpec.resolve(
+          const AdaptiveEnvironmentSnapshot(
+            size: Size(466, 678),
+            safeArea: EdgeInsets.fromLTRB(0, 24, 84, 34),
+            systemBarEdge: 'right',
+            duoVerticalBar: true,
+          ),
+          const Size(466, 678),
+        ),
+        // 3) Duo 书本半折
+        AnnualReportLayoutSpec.resolve(
+          const AdaptiveEnvironmentSnapshot(
+            size: Size(1044, 820),
+            safeArea: EdgeInsets.fromLTRB(0, 24, 0, 20),
+            reservedRegions: <AdaptiveRegion>[
+              AdaptiveRegion(
+                frame: Rect.fromLTWH(510, 0, 24, 820),
+                kind: AdaptiveRegionKind.division,
+                active: true,
+              ),
+            ],
+          ),
+          const Size(1044, 820),
+        ),
+        // 4) Duo 桌面半折
+        AnnualReportLayoutSpec.resolve(
+          const AdaptiveEnvironmentSnapshot(
+            size: Size(760, 864),
+            safeArea: EdgeInsets.fromLTRB(0, 24, 0, 20),
+            reservedRegions: <AdaptiveRegion>[
+              AdaptiveRegion(
+                frame: Rect.fromLTWH(0, 420, 760, 24),
+                kind: AdaptiveRegionKind.division,
+                active: true,
+              ),
+            ],
+          ),
+          const Size(760, 864),
+        ),
+        // 5) 平板横屏
+        AnnualReportLayoutSpec.resolve(
+          const AdaptiveEnvironmentSnapshot(
+            size: Size(1180, 820),
+            safeArea: EdgeInsets.fromLTRB(0, 24, 0, 20),
+          ),
+          const Size(1180, 820),
+        ),
+      ];
+
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      for (final layout in allFormFactors) {
+        tester.view.physicalSize = layout.viewportSize;
+        tester.view.devicePixelRatio = 1.0;
+
+        // Slide 0：扇形卡堆下方展示居中作品标题，卡内无底部文字遮罩
+        await tester.pumpWidget(
+          CupertinoApp(
+            home: CupertinoPageScaffold(
+              backgroundColor: AnnualReportPalette.crimson.bg,
+              child: CoverStorySlide(
+                year: 2026,
+                userName: 'miyuu',
+                report: report,
+                layout: layout,
+                palette: AnnualReportPalette.crimson,
+                privacyLevel: AnnualReportPrivacyLevel.normal,
+                canSyncCloud: true,
+                allowCloudSync: true,
+                onToggleAllowCloudSync: () {},
+                onOpenArchive: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.text('当前展陈：'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // Slide 1：年度最厚持久战展柜挂载完整竖版封面框
+        await tester.pumpWidget(
+          CupertinoApp(
+            home: CupertinoPageScaffold(
+              backgroundColor: AnnualReportPalette.crimson.bg,
+              child: VolumeStorySlide(
+                report: report,
+                layout: layout,
+                palette: AnnualReportPalette.crimson,
+                privacyLevel: AnnualReportPrivacyLevel.normal,
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        final slide1Frame = find.byKey(
+          const ValueKey<String>('exhibition-full-cover-frame'),
+        );
+        expect(slide1Frame, findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // Slide 4：本命画师/原作展柜挂载完整竖版封面框（strict 下自动隐藏）
+        await tester.pumpWidget(
+          CupertinoApp(
+            home: CupertinoPageScaffold(
+              backgroundColor: AnnualReportPalette.crimson.bg,
+              child: CreatorsParodiesSlide(
+                report: report,
+                layout: layout,
+                palette: AnnualReportPalette.crimson,
+                privacyLevel: AnnualReportPrivacyLevel.normal,
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          find.byKey(const ValueKey<String>('exhibition-full-cover-frame')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+
+        // Slide 7：鉴定卡三联封面采用 0.72 竖版比例（height > width）
+        await tester.pumpWidget(
+          CupertinoApp(
+            home: CupertinoPageScaffold(
+              backgroundColor: AnnualReportPalette.crimson.bg,
+              child: PosterCardSlide(
+                year: 2026,
+                userName: 'miyuu',
+                report: report,
+                layout: layout,
+                palette: AnnualReportPalette.crimson,
+                privacyLevel: AnnualReportPrivacyLevel.normal,
+                posterBoundaryKey: GlobalKey(),
+                onCyclePrivacy: () {},
+                onJumpToSummary: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        final posterCover = find.byKey(
+          const ValueKey<String>('poster-triptych-cover-0'),
+        );
+        expect(posterCover, findsOneWidget);
+        final posterCoverSize = tester.getSize(posterCover);
+        expect(posterCoverSize.height, greaterThan(posterCoverSize.width));
+        expect(tester.takeException(), isNull);
+      }
+
+      // 校验 strict 社死防护下展柜隐藏左侧封面框
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: CupertinoPageScaffold(
+            backgroundColor: AnnualReportPalette.crimson.bg,
+            child: CreatorsParodiesSlide(
+              report: report,
+              layout: allFormFactors.first,
+              palette: AnnualReportPalette.crimson,
+              privacyLevel: AnnualReportPrivacyLevel.strict,
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(
+        find.byKey(const ValueKey<String>('exhibition-full-cover-frame')),
+        findsNothing,
+      );
+
+      // 校验导出器精简鉴定卡三联封面使用 0.72 竖版比例
+      tester.view.physicalSize = const Size(500, 900);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: SingleChildScrollView(
+            child: SizedBox(
+              width: 420,
+              child: AnnualReportExportCanvas(
+                report: report,
+                year: 2026,
+                userName: 'miyuu',
+                palette: AnnualReportPalette.crimson,
+                privacyLevel: AnnualReportPrivacyLevel.normal,
+                kind: AnnualReportExportKind.certificate,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final exportCover = find.byKey(
+        const ValueKey<String>('export-triptych-cover-0'),
+      );
+      expect(exportCover, findsOneWidget);
+      final exportCoverSize = tester.getSize(exportCover);
+      expect(exportCoverSize.height, greaterThan(exportCoverSize.width));
+      expect(tester.takeException(), isNull);
     });
   });
 }

@@ -352,7 +352,11 @@ class _ZineSealStamp extends StatelessWidget {
   }
 }
 
-/// 方向 A 满版全出血画展卡片（代表作封面全出血铺底 + 暗调渐变遮罩 + 顶部轻磨砂角标）。
+/// 方向 A 暗房画展双层展柜：
+/// - 底层：代表作原图全幅低饱和高斯模糊氛围衬底（`sigma: 18`）+ 暗房渐变遮罩，保留取色氛围；
+/// - 前景（非 `strict`）：左侧完整竖版画册展框（`EhReportCoverCard(preserveFullCover: true, showOverlayScrim: false)`），
+///   右侧杂志排版信息区（角标 + 标题 + 数据/链接），封面零裁切、零文字压挡；
+/// - `strict` 社死防护模式：隐藏左侧封面框，自然退化为优雅的单栏暗房卡片。
 class _FullBleedExhibitionCard extends StatelessWidget {
   const _FullBleedExhibitionCard({
     super.key,
@@ -363,7 +367,10 @@ class _FullBleedExhibitionCard extends StatelessWidget {
     required this.topBadges,
     required this.bottomContent,
     this.fallbackMotif = 'ARCHIVE',
+    this.maxCoverWidth = 122,
   });
+
+  static const double _coverAspectRatio = 0.71;
 
   final String? imageUrl;
   final AnnualReportPalette palette;
@@ -372,20 +379,20 @@ class _FullBleedExhibitionCard extends StatelessWidget {
   final Widget topBadges;
   final Widget bottomContent;
   final String fallbackMotif;
+  final double maxCoverWidth;
 
-  Widget _buildBackgroundArt() {
+  Widget _buildBlurredBackdrop() {
     final url = imageUrl?.trim() ?? '';
     final isStrict = privacyLevel == AnnualReportPrivacyLevel.strict;
-    final isSoft = privacyLevel == AnnualReportPrivacyLevel.soft;
 
-    Widget fallback = DecoratedBox(
+    final fallback = DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: <Color>[
             palette.bgRaised,
-            palette.accent.withValues(alpha: 0.34),
+            palette.accent.withValues(alpha: 0.30),
             palette.bgCard,
           ],
         ),
@@ -410,24 +417,25 @@ class _FullBleedExhibitionCard extends StatelessWidget {
       return fallback;
     }
 
-    Widget img = EhNetworkImage(
-      imageUrl: url,
-      fit: BoxFit.cover,
-      placeholder: (_, _) => fallback,
-      errorWidget: (_, _, _) => fallback,
+    return ImageFiltered(
+      imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+      child: Transform.scale(
+        scale: 1.14,
+        child: EhNetworkImage(
+          imageUrl: url,
+          fit: BoxFit.cover,
+          placeholder: (_, _) => fallback,
+          errorWidget: (_, _, _) => fallback,
+        ),
+      ),
     );
-    if (isSoft) {
-      img = ImageFiltered(
-        imageFilter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-        child: Transform.scale(scale: 1.12, child: img),
-      );
-    }
-    return img;
   }
 
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(18);
+    final isStrict = privacyLevel == AnnualReportPrivacyLevel.strict;
+
     return Container(
       height: height,
       decoration: BoxDecoration(
@@ -450,31 +458,76 @@ class _FullBleedExhibitionCard extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            _buildBackgroundArt(),
-            // 顶部到低部暗房渐变遮罩，保证高对比可读且不糊主体
-            DecoratedBox(
+            _buildBlurredBackdrop(),
+            // 暗房渐变氛围罩：让右侧文字在任何封面色系下都高对比可读
+            const DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
                   colors: <Color>[
-                    palette.scrimStart,
-                    palette.scrimMid,
-                    palette.scrimEnd,
+                    Color(0x9E0C0A0C),
+                    Color(0xCC0C0A0C),
+                    Color(0xEB0C0A0C),
                   ],
-                  stops: const <double>[0.0, 0.48, 1.0],
+                  stops: <double>[0.0, 0.46, 1.0],
                 ),
               ),
             ),
             Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  topBadges,
-                  bottomContent,
-                ],
+              padding: const EdgeInsets.all(12),
+              child: LayoutBuilder(
+                builder: (_, constraints) {
+                  final innerH = math.max(92.0, constraints.maxHeight);
+                  final idealW = innerH * _coverAspectRatio;
+                  final maxAllowedW = math.min(
+                    maxCoverWidth,
+                    constraints.maxWidth * 0.36,
+                  );
+                  final coverW = idealW
+                      .clamp(68.0, math.max(68.0, maxAllowedW))
+                      .toDouble();
+
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (!isStrict) ...[
+                        SizedBox(
+                          key: const ValueKey<String>(
+                            'exhibition-full-cover-frame',
+                          ),
+                          width: coverW,
+                          child: Center(
+                            child: AspectRatio(
+                              aspectRatio: _coverAspectRatio,
+                              child: EhReportCoverCard(
+                                imageUrl: imageUrl,
+                                palette: palette,
+                                privacyLevel: privacyLevel,
+                                motif: fallbackMotif,
+                                borderRadius: 10,
+                                enableHoverTilt: false,
+                                preserveFullCover: true,
+                                showOverlayScrim: false,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                      ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            topBadges,
+                            bottomContent,
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ],
@@ -919,8 +972,9 @@ class _InteractiveCoverFanDeckState extends State<_InteractiveCoverFanDeck> {
 
   @override
   Widget build(BuildContext context) {
-    final cardW = widget.compact ? 92.0 : 122.0;
-    final cardH = widget.compact ? 128.0 : 168.0;
+    // 严格 0.71 标准竖版漫画比例，卡片内零底部遮罩，让完整封面干净呈现
+    final cardW = widget.compact ? 94.0 : 124.0;
+    final cardH = widget.compact ? 132.0 : 174.0;
     final slots = List<GalleryHighlight?>.generate(
       3,
       (i) => i < widget.covers.length ? widget.covers[i] : null,
@@ -930,8 +984,9 @@ class _InteractiveCoverFanDeckState extends State<_InteractiveCoverFanDeck> {
     final leftIdx = (_activeIndex + 2) % 3;
     final rightIdx = (_activeIndex + 1) % 3;
     final centerIdx = _activeIndex % 3;
+    final activeItem = slots[centerIdx];
 
-    final deckW = cardW * 2.65;
+    final deckW = cardW * 2.74;
     final deckH = cardH + (widget.compact ? 26.0 : 38.0);
     final centerLeft = (deckW - cardW) / 2;
 
@@ -939,7 +994,7 @@ class _InteractiveCoverFanDeckState extends State<_InteractiveCoverFanDeck> {
       // visualSlot: -1 左, 0 中, 1 右
       final item = slots[slotIdx];
       final isCenter = visualSlot == 0;
-      final leftPos = centerLeft + visualSlot * cardW * 0.72;
+      final leftPos = centerLeft + visualSlot * cardW * 0.78;
       final topPos = isCenter ? 6.0 : 18.0;
       final angle = visualSlot * 0.14;
       final scale = isCenter ? 1.04 : 0.90;
@@ -969,7 +1024,7 @@ class _InteractiveCoverFanDeckState extends State<_InteractiveCoverFanDeck> {
             behavior: HitTestBehavior.opaque,
             onTap: () => _selectCard(slotIdx),
             child: Opacity(
-              opacity: isCenter ? 1.0 : 0.86,
+              opacity: isCenter ? 1.0 : 0.88,
               child: EhReportCoverCard(
                 imageUrl: item?.imgUrl,
                 palette: widget.palette,
@@ -978,9 +1033,11 @@ class _InteractiveCoverFanDeckState extends State<_InteractiveCoverFanDeck> {
                 height: cardH,
                 badge: badge,
                 badgeHot: isCenter,
-                caption: item?.title,
+                caption: null,
                 motif: '0${slotIdx + 1}',
                 enableHoverTilt: isCenter,
+                preserveFullCover: true,
+                showOverlayScrim: false,
               ),
             ),
           ),
@@ -992,24 +1049,59 @@ class _InteractiveCoverFanDeckState extends State<_InteractiveCoverFanDeck> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Center(
-          child: SizedBox(
-            width: deckW,
-            height: deckH,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                buildCard(leftIdx, -1),
-                buildCard(rightIdx, 1),
-                buildCard(centerIdx, 0),
-              ],
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: SizedBox(
+              width: deckW,
+              height: deckH,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  buildCard(leftIdx, -1),
+                  buildCard(rightIdx, 1),
+                  buildCard(centerIdx, 0),
+                ],
+              ),
             ),
           ),
         ),
-        const SizedBox(height: 4),
-        Text(
-          '轻点左右藏书切换陈列',
-          style: TextStyle(fontSize: 12, color: widget.palette.text3),
-        ),
+        const SizedBox(height: 6),
+        if (activeItem != null && activeItem.title.trim().isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '当前展陈：',
+                  style: TextStyle(fontSize: 12, color: widget.palette.text3),
+                ),
+                Flexible(
+                  child: _PrivacyText(
+                    text: '《${activeItem.title}》',
+                    safeFallback: '年度精选代表作',
+                    privacyLevel: widget.privacyLevel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: widget.palette.text2,
+                    ),
+                  ),
+                ),
+                Text(
+                  ' · 轻点左右切换',
+                  style: TextStyle(fontSize: 12, color: widget.palette.text3),
+                ),
+              ],
+            ),
+          )
+        else
+          Text(
+            '轻点左右藏书切换陈列',
+            style: TextStyle(fontSize: 12, color: widget.palette.text3),
+          ),
       ],
     );
   }
@@ -1211,10 +1303,12 @@ class VolumeStorySlide extends StatelessWidget {
             imageUrl: thickest.imgUrl,
             palette: palette,
             privacyLevel: privacyLevel,
-            height: layout.isCompactHeight ? 136 : 164,
+            height: layout.isCompactHeight ? 152 : 168,
+            maxCoverWidth: 106,
             fallbackMotif: '${thickest.filecount}P',
-            topBadges: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            topBadges: Wrap(
+              spacing: 6,
+              runSpacing: 4,
               children: [
                 _FrostedPillBadge(
                   text: '年度最厚持久战',
@@ -1846,7 +1940,7 @@ class _CreatorsParodiesSlideState extends State<CreatorsParodiesSlide> {
             ),
           )
         else ...[
-          // 方向 A 满版代表作画展橱窗（代表作封面全出血铺底 + 暗调渐变 + 轻磨砂排位/选作理由角标）
+          // 方向 A 暗房画展双层展柜（左侧完整竖版代表作封面 + 右侧排位/选作理由与信息）
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 240),
             child: _FullBleedExhibitionCard(
@@ -1854,23 +1948,22 @@ class _CreatorsParodiesSlideState extends State<CreatorsParodiesSlide> {
               imageUrl: active.representative?.imgUrl,
               palette: palette,
               privacyLevel: privacy,
-              height: widget.layout.isCompactHeight ? 156 : 192,
+              height: widget.layout.isCompactHeight ? 168 : 196,
+              maxCoverWidth: 124,
               fallbackMotif: 'NO.${safeIdx + 1}',
-              topBadges: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              topBadges: Wrap(
+                spacing: 6,
+                runSpacing: 4,
                 children: [
                   _FrostedPillBadge(
                     text: 'NO.${safeIdx + 1}',
                     accent: palette.accent,
                     textColor: palette.accent,
                   ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: _FrostedPillBadge(
-                      text: formatPickReasonBadge(active.representative),
-                      accent: palette.amber,
-                      textColor: palette.amber,
-                    ),
+                  _FrostedPillBadge(
+                    text: formatPickReasonBadge(active.representative),
+                    accent: palette.amber,
+                    textColor: palette.amber,
                   ),
                 ],
               ),
@@ -3075,20 +3168,28 @@ class PosterCardSlide extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'EX-LIBRIS · $year 鉴定书',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.1,
-                      color: palette.amber,
+                  Expanded(
+                    child: Text(
+                      'EX-LIBRIS · $year 鉴定书',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.1,
+                        color: palette.amber,
+                      ),
                     ),
                   ),
-                  _ZineSealStamp(
-                    text: isStrict ? 'ARCHIVED' : userName,
-                    palette: palette,
-                    angle: 0.0,
-                    color: palette.accent,
+                  const SizedBox(width: 8),
+                  Flexible(
+                    flex: 0,
+                    child: _ZineSealStamp(
+                      text: isStrict ? 'ARCHIVED' : userName,
+                      palette: palette,
+                      angle: 0.0,
+                      color: palette.accent,
+                    ),
                   ),
                 ],
               ),
@@ -3115,15 +3216,20 @@ class PosterCardSlide extends StatelessWidget {
                 children: [
                   for (var i = 0; i < covers.length; i++) ...[
                     Expanded(
-                      child: EhReportCoverCard(
-                        imageUrl: covers[i].imgUrl,
-                        palette: palette,
-                        privacyLevel: privacyLevel,
-                        height: 88,
-                        borderRadius: 9,
-                        badge: 'NO.${i + 1}',
-                        badgeHot: i == 0,
-                        enableHoverTilt: false,
+                      child: AspectRatio(
+                        key: ValueKey<String>('poster-triptych-cover-$i'),
+                        aspectRatio: 0.72,
+                        child: EhReportCoverCard(
+                          imageUrl: covers[i].imgUrl,
+                          palette: palette,
+                          privacyLevel: privacyLevel,
+                          borderRadius: 9,
+                          badge: 'NO.${i + 1}',
+                          badgeHot: i == 0,
+                          enableHoverTilt: false,
+                          preserveFullCover: true,
+                          showOverlayScrim: false,
+                        ),
                       ),
                     ),
                     if (i != covers.length - 1) const SizedBox(width: 8),
@@ -3486,10 +3592,12 @@ class FullYearSummarySlide extends StatelessWidget {
                         imageUrl: topCreators[i].representative?.imgUrl,
                         palette: palette,
                         privacyLevel: privacyLevel,
-                        width: 40,
-                        height: 54,
+                        width: 44,
+                        height: 62,
                         borderRadius: 7,
                         enableHoverTilt: false,
+                        preserveFullCover: true,
+                        showOverlayScrim: false,
                       ),
                       const SizedBox(width: 10),
                     ],

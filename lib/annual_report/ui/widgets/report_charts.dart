@@ -12,6 +12,8 @@ import '../annual_report_theme.dart';
 
 /// 安全的年度报告画廊封面组件：
 /// - 在运行时复用项目 [EhNetworkImage]（自动携带 ExHentai cookies/代理/缓存）；
+/// - 默认启用 [preserveFullCover] 双层暗房装帧：底层 `BoxFit.cover` + 高斯模糊氛围衬纸，
+///   前景 `BoxFit.contain` 100% 完整居中展示封面，无论竖版、方图或横版 CG 均零裁切零黑边；
 /// - 无图、加载失败或未注册 `EhSettingService`（纯单测）时优雅退化为高质感渐变艺术封面；
 /// - 响应 [AnnualReportPrivacyLevel]：`soft` 自动高斯模糊，`strict` 自动隐藏。
 class EhReportCoverCard extends StatefulWidget {
@@ -28,6 +30,8 @@ class EhReportCoverCard extends StatefulWidget {
     this.height,
     this.borderRadius = 11,
     this.enableHoverTilt = true,
+    this.preserveFullCover = true,
+    this.showOverlayScrim = true,
   });
 
   final String? imageUrl;
@@ -41,6 +45,12 @@ class EhReportCoverCard extends StatefulWidget {
   final double? height;
   final double borderRadius;
   final bool enableHoverTilt;
+
+  /// `true` 时使用「模糊氛围衬纸 + `BoxFit.contain` 完整居中封面」双层装帧，绝不裁切封面。
+  final bool preserveFullCover;
+
+  /// 是否在有底部标题文案时绘制暗调渐变遮罩；无 [caption] 时默认不压暗封面主体。
+  final bool showOverlayScrim;
 
   @override
   State<EhReportCoverCard> createState() => _EhReportCoverCardState();
@@ -102,84 +112,89 @@ class _EhReportCoverCardState extends State<EhReportCoverCard> {
           fit: StackFit.expand,
           children: [
             art,
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.bottomCenter,
-                  end: Alignment.topCenter,
-                  colors: <Color>[
-                    Color(0xE008060C),
-                    Color(0x2408060C),
-                    Color(0x4D08060C),
-                  ],
-                  stops: <double>[0.0, 0.52, 1.0],
+            if (widget.showOverlayScrim &&
+                widget.caption != null &&
+                widget.caption!.isNotEmpty)
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: <Color>[
+                      Color(0xD808060C),
+                      Color(0x2808060C),
+                      Color(0x0008060C),
+                    ],
+                    stops: <double>[0.0, 0.45, 1.0],
+                  ),
                 ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(7),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  if (widget.badge != null && widget.badge!.isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: widget.badgeHot
-                            ? widget.palette.accent.withValues(alpha: 0.90)
-                            : const Color(0xBD0C0912),
-                        borderRadius: BorderRadius.circular(6),
-                        border: widget.badgeHot
-                            ? null
-                            : Border.all(
-                                color: Colors.white.withValues(alpha: 0.18),
+            if ((widget.badge != null && widget.badge!.isNotEmpty) ||
+                (widget.caption != null && widget.caption!.isNotEmpty))
+              Padding(
+                padding: const EdgeInsets.all(7),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    if (widget.badge != null && widget.badge!.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: widget.badgeHot
+                              ? widget.palette.accent.withValues(alpha: 0.90)
+                              : const Color(0xBD0C0912),
+                          borderRadius: BorderRadius.circular(6),
+                          border: widget.badgeHot
+                              ? null
+                              : Border.all(
+                                  color: Colors.white.withValues(alpha: 0.18),
+                                ),
+                        ),
+                        child: Text(
+                          widget.badge!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                            height: 1.2,
+                          ),
+                        ),
+                      )
+                    else
+                      const SizedBox.shrink(),
+                    if (widget.caption != null && widget.caption!.isNotEmpty)
+                      ImageFiltered(
+                        imageFilter: softBlur
+                            ? ImageFilter.blur(sigmaX: 5, sigmaY: 5)
+                            : ImageFilter.blur(sigmaX: 0, sigmaY: 0),
+                        child: Text(
+                          widget.caption!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            height: 1.24,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                            shadows: [
+                              Shadow(
+                                color: Color(0xC8000000),
+                                blurRadius: 6,
+                                offset: Offset(0, 1),
                               ),
-                      ),
-                      child: Text(
-                        widget.badge!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                          height: 1.2,
+                            ],
+                          ),
                         ),
                       ),
-                    )
-                  else
-                    const SizedBox.shrink(),
-                  if (widget.caption != null && widget.caption!.isNotEmpty)
-                    ImageFiltered(
-                      imageFilter: softBlur
-                          ? ImageFilter.blur(sigmaX: 5, sigmaY: 5)
-                          : ImageFilter.blur(sigmaX: 0, sigmaY: 0),
-                      child: Text(
-                        widget.caption!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 10,
-                          height: 1.24,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                          shadows: [
-                            Shadow(
-                              color: Color(0xC8000000),
-                              blurRadius: 6,
-                              offset: Offset(0, 1),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -221,11 +236,46 @@ class _EhReportCoverCardState extends State<EhReportCoverCard> {
     if (url.isEmpty || !Get.isRegistered<EhSettingService>()) {
       return fallback;
     }
-    return EhNetworkImage(
-      imageUrl: url,
-      fit: BoxFit.cover,
-      placeholder: (_, _) => fallback,
-      errorWidget: (_, _, _) => fallback,
+    if (!widget.preserveFullCover) {
+      return EhNetworkImage(
+        imageUrl: url,
+        fit: BoxFit.cover,
+        placeholder: (_, _) => fallback,
+        errorWidget: (_, _, _) => fallback,
+      );
+    }
+
+    // 双层暗房装帧：底层模糊氛围衬纸铺满避免黑边 + 前景 BoxFit.contain 100% 完整展示封面
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ImageFiltered(
+          imageFilter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+          child: Transform.scale(
+            scale: 1.12,
+            child: EhNetworkImage(
+              imageUrl: url,
+              fit: BoxFit.cover,
+              placeholder: (_, _) => fallback,
+              errorWidget: (_, _, _) => fallback,
+            ),
+          ),
+        ),
+        ColoredBox(
+          color: widget.palette.isLight
+              ? const Color(0x4D171412)
+              : const Color(0x780C0A0C),
+        ),
+        Center(
+          child: EhNetworkImage(
+            key: const ValueKey<String>('eh-report-cover-full-image'),
+            imageUrl: url,
+            fit: BoxFit.contain,
+            placeholder: (_, _) => fallback,
+            errorWidget: (_, _, _) => fallback,
+          ),
+        ),
+      ],
     );
   }
 }
