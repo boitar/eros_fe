@@ -109,7 +109,17 @@ class _StorySlideViewportState extends State<StorySlideViewport>
   bool _isScrubbing = false;
   double _dragStartPos = 0.0;
   double _dragDeltaPx = 0.0;
-  double _topPullOverscroll = 0.0;
+
+  // 通用竖向嵌套滚动边界接力状态（覆盖 compact / duoOuter / tabletop 全部页面）
+  bool _isNestedOverscrolling = false;
+  double _nestedStartPos = 0.0;
+  double _nestedOverscrollPx = 0.0;
+  double _nestedDeadzonePx = 0.0;
+  bool _nestedStartedAtTop = false;
+  bool _nestedStartedAtBottom = false;
+  int _nestedDirection = 0;
+  int _lastInnerScrollMs = 0;
+
   int _lastWheelMs = 0;
   Duration? _lastElapsed;
 
@@ -154,8 +164,19 @@ class _StorySlideViewportState extends State<StorySlideViewport>
     }
   }
 
+  void _resetNestedScrollState() {
+    _isNestedOverscrolling = false;
+    _nestedStartPos = _pos;
+    _nestedOverscrollPx = 0.0;
+    _nestedDeadzonePx = 0.0;
+    _nestedStartedAtTop = false;
+    _nestedStartedAtBottom = false;
+    _nestedDirection = 0;
+  }
+
   void _snapTo(int index) {
     final next = index.clamp(0, _maxIndex);
+    _resetNestedScrollState();
     setState(() {
       _target = next;
     });
@@ -206,7 +227,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
     }
 
     var posChanged = false;
-    if (!_isDragging && !_isScrubbing) {
+    if (!_isDragging && !_isScrubbing && !_isNestedOverscrolling) {
       final diff = _target - _pos;
       if (diff.abs() > 0.0012 || _velocity.abs() > 0.006) {
         _velocity += (diff * 195 - _velocity * 24) * dt;
@@ -253,37 +274,223 @@ class _StorySlideViewportState extends State<StorySlideViewport>
     }
   }
 
-  bool _handleSummaryScrollNotification(ScrollNotification notification) {
+  /// 通用竖向嵌套滚动边界接力：
+  /// 覆盖所有竖向翻页模式（`compact` / `duoOuter` / `tabletop`）下的全部页面（Slide 0..`_maxIndex`），
+  /// 当内层 `SingleChildScrollView` 到达顶/底边界且手指贴屏继续推拉时，1:1 接力驱动 `_pos` 拉出相邻页，
+  /// 松手吸附；同时严格忽略惯性撞边（`dragDetails == null`），避免甩动误跳页。
+  bool _handleNestedVerticalScrollNotification(
+    ScrollNotification notification,
+    Size viewportSize,
+  ) {
     if (widget.layout.isHorizontalNav ||
         !widget.interactionEnabled ||
-        _settledIndex != _maxIndex ||
-        _maxIndex <= 0) {
+        _isScrubbing ||
+        _maxIndex <= 0 ||
+        notification.metrics.axis != Axis.vertical) {
       return false;
     }
+
+    const double boundaryEps = 1.5;
+    const double midScrollDeadzonePx = 24.0;
+    final metrics = notification.metrics;
+    final span = math.max(180.0, viewportSize.height * 0.56);
+
+    if (notification is ScrollStartNotification) {
+      if (notification.dragDetails != null) {
+        _isNestedOverscrolling = false;
+        _nestedStartPos = _pos;
+        _nestedOverscrollPx = 0.0;
+        _nestedDeadzonePx = 0.0;
+        _nestedDirection = 0;
+        _nestedStartedAtTop = metrics.pixels <= metrics.minScrollExtent + boundaryEps;
+        _nestedStartedAtBottom =
+            metrics.pixels >= metrics.maxScrollExtent - boundaryEps;
+      }
+      return false;
+    }
+
     if (notification is OverscrollNotification) {
-      // ClampingScrollPhysics 到顶继续下拉会产生负 overscroll。
-      if (notification.overscroll < 0 &&
-          notification.metrics.pixels <= notification.metrics.minScrollExtent + 1) {
-        _topPullOverscroll += notification.overscroll;
-        if (_topPullOverscroll <= -52.0) {
-          _topPullOverscroll = 0.0;
-          _snapTo(_maxIndex - 1);
+      // 严防惯性甩动误翻页：只响应手指贴屏主动拖动。
+      if (notification.dragDetails == null) {
+        return false;
+      }
+      final over = notification.overscroll;
+      if (over == 0) {
+        return false;
+      }
+
+      if (_isNestedOverscrolling) {
+        _nestedOverscrollPx += over;
+        final cancelled = (_nestedDirection > 0 && _nestedOverscrollPx <= 0) ||
+            (_nestedDirection < 0 && _nestedOverscrollPx >= 0);
+        if (cancelled) {
+          _isNestedOverscrolling = false;
+          _nestedOverscrollPx = 0.0;
+          _nestedDeadzonePx = 0.0;
+          _nestedDirection = 0;
+          setState(() {
+            _pos = _nestedStartPos;
+          });
+          return false;
+        }
+        setState(() {
+          _pos = _rubberband(_nestedStartPos + (_nestedOverscrollPx / span));
+        });
+        return false;
+      }
+
+      final dir = over > 0 ? 1 : -1;
+      final canAdvance = dir > 0 &&
+          _settledIndex < _maxIndex &&
+          metrics.pixels >= metrics.maxScrollExtent - boundaryEps;
+      final canRetreat = dir < 0 &&
+          _settledIndex > 0 &&
+          metrics.pixels <= metrics.minScrollExtent + boundaryEps;
+      if (!canAdvance && !canRetreat) {
+        _nestedDeadzonePx = 0.0;
+        return false;
+      }
+
+      final startedAtEdge =
+          (dir > 0 && _nestedStartedAtBottom) || (dir < 0 && _nestedStartedAtTop);
+      if (startedAtEdge) {
+        _isNestedOverscrolling = true;
+        _nestedDirection = dir;
+        _nestedStartPos = _pos;
+        _velocity = 0.0;
+        _nestedOverscrollPx = over;
+        setState(() {
+          _pos = _rubberband(_nestedStartPos + (_nestedOverscrollPx / span));
+        });
+        return false;
+      }
+
+      // 从页面中段拖到边界后不松手继续推：越过温和防误触死区后平滑接力翻页。
+      if (_nestedDeadzonePx != 0 && (_nestedDeadzonePx > 0) != (over > 0)) {
+        _nestedDeadzonePx = 0.0;
+      }
+      _nestedDeadzonePx += over;
+      if (_nestedDeadzonePx.abs() >= midScrollDeadzonePx) {
+        _isNestedOverscrolling = true;
+        _nestedDirection = dir;
+        _nestedStartPos = _pos;
+        _velocity = 0.0;
+        _nestedOverscrollPx = _nestedDeadzonePx - (dir * midScrollDeadzonePx);
+        setState(() {
+          _pos = _rubberband(_nestedStartPos + (_nestedOverscrollPx / span));
+        });
+      }
+      return false;
+    }
+
+    if (notification is ScrollUpdateNotification) {
+      if (notification.scrollDelta != null &&
+          notification.scrollDelta!.abs() > 0.5) {
+        _lastInnerScrollMs = DateTime.now().millisecondsSinceEpoch;
+      }
+
+      // BouncingScrollPhysics 越界兜底兼容（仅手指贴屏拖动）。
+      if (notification.dragDetails != null) {
+        if (metrics.pixels < metrics.minScrollExtent && _settledIndex > 0) {
+          final over = metrics.pixels - metrics.minScrollExtent;
+          if (!_isNestedOverscrolling) {
+            if (_nestedStartedAtTop || over.abs() >= midScrollDeadzonePx) {
+              _isNestedOverscrolling = true;
+              _nestedDirection = -1;
+              _nestedStartPos = _pos;
+              _velocity = 0.0;
+            }
+          }
+          if (_isNestedOverscrolling && _nestedDirection < 0) {
+            final effectiveOver = _nestedStartedAtTop
+                ? over
+                : math.min(0.0, over + midScrollDeadzonePx);
+            _nestedOverscrollPx = effectiveOver;
+            setState(() {
+              _pos = _rubberband(_nestedStartPos + (_nestedOverscrollPx / span));
+            });
+          }
+          return false;
+        }
+        if (metrics.pixels > metrics.maxScrollExtent &&
+            _settledIndex < _maxIndex) {
+          final over = metrics.pixels - metrics.maxScrollExtent;
+          if (!_isNestedOverscrolling) {
+            if (_nestedStartedAtBottom || over.abs() >= midScrollDeadzonePx) {
+              _isNestedOverscrolling = true;
+              _nestedDirection = 1;
+              _nestedStartPos = _pos;
+              _velocity = 0.0;
+            }
+          }
+          if (_isNestedOverscrolling && _nestedDirection > 0) {
+            final effectiveOver = _nestedStartedAtBottom
+                ? over
+                : math.max(0.0, over - midScrollDeadzonePx);
+            _nestedOverscrollPx = effectiveOver;
+            setState(() {
+              _pos = _rubberband(_nestedStartPos + (_nestedOverscrollPx / span));
+            });
+          }
+          return false;
+        }
+      }
+
+      // 若用户拉出下一页后不松手又反向滚回本页内容区，平滑退回并解除接力。
+      if (_isNestedOverscrolling) {
+        final returnedInside =
+            (_nestedDirection > 0 &&
+                metrics.pixels < metrics.maxScrollExtent - 2.0) ||
+            (_nestedDirection < 0 &&
+                metrics.pixels > metrics.minScrollExtent + 2.0);
+        if (returnedInside) {
+          _isNestedOverscrolling = false;
+          _nestedOverscrollPx = 0.0;
+          _nestedDeadzonePx = 0.0;
+          _nestedDirection = 0;
+          setState(() {
+            _pos = _nestedStartPos;
+          });
         }
       } else {
-        _topPullOverscroll = 0.0;
+        if (metrics.pixels > metrics.minScrollExtent + 6.0) {
+          _nestedStartedAtTop = false;
+        }
+        if (metrics.pixels < metrics.maxScrollExtent - 6.0) {
+          _nestedStartedAtBottom = false;
+        }
+        _nestedDeadzonePx = 0.0;
       }
-    } else if (notification is ScrollUpdateNotification) {
-      // BouncingScrollPhysics 下拉越界回到上一页。
-      if (notification.metrics.pixels < -48.0) {
-        _topPullOverscroll = 0.0;
-        _snapTo(_maxIndex - 1);
-      } else if (notification.metrics.pixels > 2.0) {
-        _topPullOverscroll = 0.0;
-      }
-    } else if (notification is ScrollEndNotification) {
-      _topPullOverscroll = 0.0;
+      return false;
+    }
+
+    if (notification is ScrollEndNotification) {
+      _finishNestedOverscroll();
     }
     return false;
+  }
+
+  void _finishNestedOverscroll() {
+    if (!_isNestedOverscrolling) {
+      _nestedDeadzonePx = 0.0;
+      _nestedOverscrollPx = 0.0;
+      _nestedStartedAtTop = false;
+      _nestedStartedAtBottom = false;
+      _nestedDirection = 0;
+      return;
+    }
+    final delta = _pos - _nestedStartPos;
+    final baseIdx = _settledIndex;
+    int nextTarget = baseIdx;
+    if (delta > 0.14 && baseIdx < _maxIndex) {
+      nextTarget = baseIdx + 1;
+    } else if (delta < -0.14 && baseIdx > 0) {
+      nextTarget = baseIdx - 1;
+    }
+    _resetNestedScrollState();
+    setState(() {
+      _target = nextTarget.clamp(0, _maxIndex);
+    });
   }
 
   bool _summaryCanScrollInDirection(double deltaY) {
@@ -310,8 +517,14 @@ class _StorySlideViewportState extends State<StorySlideViewport>
     if (_settledIndex == _maxIndex && _summaryCanScrollInDirection(dy)) {
       return;
     }
-    final primary = dx.abs() > dy.abs() ? dx : dy;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
+    // 若非末页刚通过内层滚动消费过滚轮，短暂礼让避免错乱连跳。
+    if (!widget.layout.isHorizontalNav &&
+        dy.abs() >= dx.abs() &&
+        nowMs - _lastInnerScrollMs < 220) {
+      return;
+    }
+    final primary = dx.abs() > dy.abs() ? dx : dy;
     if (nowMs - _lastWheelMs < 380 || primary.abs() < 12) {
       return;
     }
@@ -409,6 +622,8 @@ class _StorySlideViewportState extends State<StorySlideViewport>
       onKeyEvent: _handleKeyEvent,
       child: Listener(
         onPointerSignal: _handlePointerSignal,
+        onPointerUp: (_) => _finishNestedOverscroll(),
+        onPointerCancel: (_) => _finishNestedOverscroll(),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final size = constraints.biggest;
@@ -452,7 +667,8 @@ class _StorySlideViewportState extends State<StorySlideViewport>
               );
             } else {
               viewport = NotificationListener<ScrollNotification>(
-                onNotification: _handleSummaryScrollNotification,
+                onNotification: (n) =>
+                    _handleNestedVerticalScrollNotification(n, size),
                 child: GestureDetector(
                   behavior: HitTestBehavior.translucent,
                   onVerticalDragStart:
@@ -484,7 +700,9 @@ class _StorySlideViewportState extends State<StorySlideViewport>
         continue;
       }
 
-      final interactive = abs < 0.25 && widget.interactionEnabled;
+      final interactive =
+          (abs < 0.25 || (_isNestedOverscrolling && i == _settledIndex)) &&
+              widget.interactionEnabled;
       final built = _applyMotionTransform(
         child: widget.slides[i],
         offset: offset,

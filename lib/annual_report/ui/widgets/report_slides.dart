@@ -737,15 +737,16 @@ class CoverStorySlide extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _ZineSealStamp(
               text: '极密档案 · NO.$issueNo',
               palette: palette,
               angle: -0.04,
             ),
-            const SizedBox(width: 8),
             Text(
               'DARKROOM ZINE',
               style: TextStyle(
@@ -1918,7 +1919,10 @@ class _CreatorsParodiesSlideState extends State<CreatorsParodiesSlide> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            _SectionKicker(text: '04 / 本命羁绊', palette: palette),
+            Expanded(
+              child: _SectionKicker(text: '04 / 本命羁绊', palette: palette),
+            ),
+            const SizedBox(width: 8),
             _MiniSegmentedControl(
               labels: const ['画师 / 社团', '原作 / 角色'],
               selectedIndex: _tabIndex,
@@ -1948,8 +1952,8 @@ class _CreatorsParodiesSlideState extends State<CreatorsParodiesSlide> {
               imageUrl: active.representative?.imgUrl,
               palette: palette,
               privacyLevel: privacy,
-              height: widget.layout.isCompactHeight ? 168 : 196,
-              maxCoverWidth: 124,
+              height: widget.layout.isCompactHeight ? 154 : 196,
+              maxCoverWidth: widget.layout.isCompactHeight ? 104 : 124,
               fallbackMotif: 'NO.${safeIdx + 1}',
               topBadges: Wrap(
                 spacing: 6,
@@ -2015,7 +2019,7 @@ class _CreatorsParodiesSlideState extends State<CreatorsParodiesSlide> {
               ),
             ),
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: widget.layout.isCompactHeight ? 8 : 10),
           // 本地词条库 intro + 离线锐评卡片
           _CommentaryBox(
             intro: isStrict ? null : active.intro,
@@ -2031,6 +2035,7 @@ class _CreatorsParodiesSlideState extends State<CreatorsParodiesSlide> {
 
     final secondary = _ReportCard(
       palette: palette,
+      padding: EdgeInsets.all(widget.layout.isCompactHeight ? 10 : 13),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -2039,7 +2044,7 @@ class _CreatorsParodiesSlideState extends State<CreatorsParodiesSlide> {
             _tabIndex == 0 ? '点击切换查看 Top 画师点评' : '点击切换查看 Top 原作 / 角色点评',
             style: TextStyle(fontSize: 11, color: palette.text3),
           ),
-          const SizedBox(height: 8),
+          SizedBox(height: widget.layout.isCompactHeight ? 6 : 8),
           if (entries.isEmpty)
             Text(
               '暂无排行条目',
@@ -2052,9 +2057,9 @@ class _CreatorsParodiesSlideState extends State<CreatorsParodiesSlide> {
                 onTap: () => setState(() => _selectedIndex = i),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
-                  padding: const EdgeInsets.symmetric(
+                  padding: EdgeInsets.symmetric(
                     horizontal: 10,
-                    vertical: 8,
+                    vertical: widget.layout.isCompactHeight ? 6 : 8,
                   ),
                   decoration: BoxDecoration(
                     color: i == safeIdx
@@ -2339,14 +2344,16 @@ class _XpPersonaSlideState extends State<XpPersonaSlide> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _SectionKicker(
               text: isStrict ? '05 / 年度阅读画像' : '05 / XP 公开处刑',
               palette: palette,
             ),
-            if (!isStrict) ...[
-              const SizedBox(width: 8),
+            if (!isStrict)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
@@ -2359,7 +2366,6 @@ class _XpPersonaSlideState extends State<XpPersonaSlide> {
                   style: TextStyle(fontSize: 10.5, color: palette.text3),
                 ),
               ),
-            ],
           ],
         ),
         const SizedBox(height: 8),
