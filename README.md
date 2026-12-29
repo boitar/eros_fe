@@ -5,7 +5,7 @@ A cross-platform unofficial E-Hentai / ExHentai client built with Flutter, nativ
 
 This repository is a deeply reworked personal fork of [erosTeam/eros_fe](https://github.com/erosTeam/eros_fe). The `custom` branch systematically rebuilds the app around a modern Liquid Glass design system, native multi-platform interactions, built-in Direct Connection (SNI bypass / DoH), end-to-end favorites & gallery management, account assets & quota UX, and dual-channel automated releases.
 
-- **Current Stable Release:** [`v1.13.2`](https://github.com/boitar/eros_fe/releases/latest)
+- **Current Stable Release:** [`v1.13.3`](https://github.com/boitar/eros_fe/releases/latest)
 - **Latest Nightly Build:** [GitHub Releases](https://github.com/boitar/eros_fe/releases) (switch channels anytime in **Settings › About**)
 - **iOS Bundle ID:** `cn.honjow.fehv`
 
@@ -74,6 +74,7 @@ The native vertical bars sit on the right edge.
 
 | Version | Date | Key Highlights |
 | --- | --- | --- |
+| [**v1.13.3**](https://github.com/boitar/eros_fe/releases/tag/v1.13.3) | 2026-12-29 | Fixes Android release on-device image translation first-inference crash & adds automated release package checks (Fixes #59, #60); unifies macOS app bundle/display name & menus as `Eros-FE` and fixes full-screen reader white top strip occlusion (Fixes #55, #56) |
 | [**v1.13.2**](https://github.com/boitar/eros_fe/releases/tag/v1.13.2) | 2026-12-28 | Fixes repeated search text loss & stuck keyboard and adds full-screen back swipe in search (Fixes #44, #45, #49); fixes reader translate button hide toggle & adds Korean image translation (Fixes #46, #48); splits One-Step Favorite & Rule Favorite into independent settings (Fixes #47, #50) |
 | [**v1.13.1**](https://github.com/boitar/eros_fe/releases/tag/v1.13.1) | 2026-12-25 | Full-screen right-swipe back for vertical reading, gallery details & all 4 sub-pages, shorter reader slide-out threshold with fling/reverse cancel (Fixes #39, #40); portrait favorite sheet & centered overlay safe-area and keyboard spacing fix (#41) |
 | [**v1.13.0**](https://github.com/boitar/eros_fe/releases/tag/v1.13.0) | 2026-12-16 | Reader AI manga image translation (on-device detection/OCR, seamless erasure & vertical/horizontal typesetting, multi-provider & privacy controls, reading-order spreads, #38); raises Apple minimum OS to iOS/iPadOS 16.0+ & macOS 14.0+ (`v1.12.2` & `archive/v1.12-legacy-ios15` archived) |
@@ -85,6 +86,13 @@ The native vertical bars sit on the right edge.
 | [**v1.10.1**](https://github.com/boitar/eros_fe/releases/tag/v1.10.1) | 2026-11-11 | "Show Full Title" mode displaying event/circle prefix, main title, and subtitle on separate lines |
 | **v1.10.0-nightly** | 2026-11-10 | First cross-platform launch of the redesigned UI & Liquid Glass system on Android and desktop (macOS / Windows) |
 | **v1.9.2+566 (custom)** | 2026-10-16 – 11-03 | Integrated 11 foundational fix modules from upstream `master`, built iOS 27.1 native shell, iPhone Duo adaptive layout & UI P1–P5 redesign |
+
+### 2026-12-29: v1.13.3, Android image translation first-inference crash fix, macOS `Eros-FE` app naming & full-screen reader fix
+
+Tag: `v1.13.3` ([release](https://github.com/boitar/eros_fe/releases/tag/v1.13.3)).
+
+- **Android image translation first-inference crash fix (Fixes [#59](https://github.com/boitar/eros_fe/issues/59), [#60](https://github.com/boitar/eros_fe/pull/60)):** Resolves release Android builds crashing immediately upon tapping the translate action in the reader for the first time by adding the required ONNX Runtime keep rules during build optimization, and adds automated package checks to the release build and signing pipelines to prevent future regressions.
+- **macOS app naming & full-screen reader fix (Fixes [#55](https://github.com/boitar/eros_fe/issues/55), [#56](https://github.com/boitar/eros_fe/pull/56)):** Unifies the macOS app bundle (`Eros-FE.app`), system display name, and menu bar items across all supported languages from legacy `fehviewer` / `APP_NAME` to `Eros-FE` while keeping the application identifier unchanged so local settings and data are preserved on upgrade; removes the windowed titlebar placeholder in native macOS full-screen reading to eliminate the white top strip obstructing top bar actions, cleanly restoring traffic lights and top bar layout on exit across both glass and solid themes with notch safe-area support.
 
 ### 2026-12-28: v1.13.2, search stability & full-screen back swipe, image translation toggle fix & Korean support, and separate one-step & rule favorites
 
