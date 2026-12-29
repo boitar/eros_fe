@@ -112,12 +112,17 @@ class _StorySlideViewportState extends State<StorySlideViewport>
 
   // 通用竖向嵌套滚动边界接力状态（覆盖 compact / duoOuter / tabletop 全部页面）
   bool _isNestedOverscrolling = false;
+  int _nestedSlideIndex = 0;
   double _nestedStartPos = 0.0;
-  double _nestedOverscrollPx = 0.0;
   double _nestedDeadzonePx = 0.0;
   bool _nestedStartedAtTop = false;
   bool _nestedStartedAtBottom = false;
   int _nestedDirection = 0;
+  double _nestedAnchorGlobalY = 0.0;
+  double _nestedLastGlobalY = 0.0;
+  int _nestedLastMoveUs = 0;
+  double _nestedVelocityPxPerSec = 0.0;
+  int? _activePointerId;
   int _lastInnerScrollMs = 0;
 
   int _lastWheelMs = 0;
@@ -166,12 +171,78 @@ class _StorySlideViewportState extends State<StorySlideViewport>
 
   void _resetNestedScrollState() {
     _isNestedOverscrolling = false;
+    _nestedSlideIndex = _settledIndex;
     _nestedStartPos = _pos;
-    _nestedOverscrollPx = 0.0;
     _nestedDeadzonePx = 0.0;
     _nestedStartedAtTop = false;
     _nestedStartedAtBottom = false;
     _nestedDirection = 0;
+    _nestedAnchorGlobalY = 0.0;
+    _nestedLastGlobalY = 0.0;
+    _nestedLastMoveUs = 0;
+    _nestedVelocityPxPerSec = 0.0;
+  }
+
+  int _currentTimeUs() {
+    if (_lastElapsed != null && _lastElapsed! > Duration.zero) {
+      return _lastElapsed!.inMicroseconds;
+    }
+    return SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
+  }
+
+  void _beginNestedOverscroll({
+    required int dir,
+    required double currentGlobalY,
+    required double initialDeltaPx,
+    required double span,
+  }) {
+    final nowUs = _currentTimeUs();
+    _isDragging = false;
+    _isNestedOverscrolling = true;
+    _nestedSlideIndex = _settledIndex;
+    _nestedDirection = dir;
+    _nestedStartPos = _pos;
+    _velocity = 0.0;
+    // 反推全局锚点，使首帧 globalDelta == _nestedAnchorGlobalY - currentGlobalY == initialDeltaPx，
+    // 后续全靠无畸变 globalPosition.dy 驱动，完全免疫祖先 3D Transform 缩放/旋转/透视反馈。
+    _nestedAnchorGlobalY = currentGlobalY + initialDeltaPx;
+    _nestedLastGlobalY = currentGlobalY;
+    _nestedLastMoveUs = nowUs;
+    _nestedVelocityPxPerSec = 0.0;
+    setState(() {
+      _pos = _rubberband(_nestedStartPos + (initialDeltaPx / span));
+    });
+  }
+
+  void _updateNestedOverscrollGlobal(double currentGlobalY, double span) {
+    final nowUs = _currentTimeUs();
+    final dtUs = nowUs - _nestedLastMoveUs;
+    if (dtUs > 500) {
+      // 上推去下一页时 currentGlobalY 减小，记为正速度；下拉回上一页时记为负速度。
+      final instVel = ((_nestedLastGlobalY - currentGlobalY) * 1e6) / dtUs;
+      _nestedVelocityPxPerSec = _nestedVelocityPxPerSec == 0.0
+          ? instVel
+          : (_nestedVelocityPxPerSec * 0.45 + instVel * 0.55);
+      _nestedLastGlobalY = currentGlobalY;
+      _nestedLastMoveUs = nowUs;
+    }
+
+    final globalDelta = _nestedAnchorGlobalY - currentGlobalY;
+    final cancelled = (_nestedDirection > 0 && globalDelta <= 0) ||
+        (_nestedDirection < 0 && globalDelta >= 0);
+    if (cancelled) {
+      _isNestedOverscrolling = false;
+      _nestedDeadzonePx = 0.0;
+      _nestedDirection = 0;
+      _nestedVelocityPxPerSec = 0.0;
+      setState(() {
+        _pos = _nestedStartPos;
+      });
+      return;
+    }
+    setState(() {
+      _pos = _rubberband(_nestedStartPos + (globalDelta / span));
+    });
   }
 
   void _snapTo(int index) {
@@ -299,7 +370,6 @@ class _StorySlideViewportState extends State<StorySlideViewport>
       if (notification.dragDetails != null) {
         _isNestedOverscrolling = false;
         _nestedStartPos = _pos;
-        _nestedOverscrollPx = 0.0;
         _nestedDeadzonePx = 0.0;
         _nestedDirection = 0;
         _nestedStartedAtTop = metrics.pixels <= metrics.minScrollExtent + boundaryEps;
@@ -311,31 +381,19 @@ class _StorySlideViewportState extends State<StorySlideViewport>
 
     if (notification is OverscrollNotification) {
       // 严防惯性甩动误翻页：只响应手指贴屏主动拖动。
-      if (notification.dragDetails == null) {
+      final dragDetails = notification.dragDetails;
+      if (dragDetails == null) {
         return false;
       }
+      final currentGlobalY = dragDetails.globalPosition.dy;
       final over = notification.overscroll;
-      if (over == 0) {
+
+      if (_isNestedOverscrolling) {
+        _updateNestedOverscrollGlobal(currentGlobalY, span);
         return false;
       }
 
-      if (_isNestedOverscrolling) {
-        _nestedOverscrollPx += over;
-        final cancelled = (_nestedDirection > 0 && _nestedOverscrollPx <= 0) ||
-            (_nestedDirection < 0 && _nestedOverscrollPx >= 0);
-        if (cancelled) {
-          _isNestedOverscrolling = false;
-          _nestedOverscrollPx = 0.0;
-          _nestedDeadzonePx = 0.0;
-          _nestedDirection = 0;
-          setState(() {
-            _pos = _nestedStartPos;
-          });
-          return false;
-        }
-        setState(() {
-          _pos = _rubberband(_nestedStartPos + (_nestedOverscrollPx / span));
-        });
+      if (over == 0) {
         return false;
       }
 
@@ -354,14 +412,12 @@ class _StorySlideViewportState extends State<StorySlideViewport>
       final startedAtEdge =
           (dir > 0 && _nestedStartedAtBottom) || (dir < 0 && _nestedStartedAtTop);
       if (startedAtEdge) {
-        _isNestedOverscrolling = true;
-        _nestedDirection = dir;
-        _nestedStartPos = _pos;
-        _velocity = 0.0;
-        _nestedOverscrollPx = over;
-        setState(() {
-          _pos = _rubberband(_nestedStartPos + (_nestedOverscrollPx / span));
-        });
+        _beginNestedOverscroll(
+          dir: dir,
+          currentGlobalY: currentGlobalY,
+          initialDeltaPx: over,
+          span: span,
+        );
         return false;
       }
 
@@ -371,14 +427,12 @@ class _StorySlideViewportState extends State<StorySlideViewport>
       }
       _nestedDeadzonePx += over;
       if (_nestedDeadzonePx.abs() >= midScrollDeadzonePx) {
-        _isNestedOverscrolling = true;
-        _nestedDirection = dir;
-        _nestedStartPos = _pos;
-        _velocity = 0.0;
-        _nestedOverscrollPx = _nestedDeadzonePx - (dir * midScrollDeadzonePx);
-        setState(() {
-          _pos = _rubberband(_nestedStartPos + (_nestedOverscrollPx / span));
-        });
+        _beginNestedOverscroll(
+          dir: dir,
+          currentGlobalY: currentGlobalY,
+          initialDeltaPx: _nestedDeadzonePx - (dir * midScrollDeadzonePx),
+          span: span,
+        );
       }
       return false;
     }
@@ -389,26 +443,26 @@ class _StorySlideViewportState extends State<StorySlideViewport>
         _lastInnerScrollMs = DateTime.now().millisecondsSinceEpoch;
       }
 
-      // BouncingScrollPhysics 越界兜底兼容（仅手指贴屏拖动）。
-      if (notification.dragDetails != null) {
+      // BouncingScrollPhysics 越界兜底兼容（仅手指贴屏拖动，统一用全局 globalPosition.dy 驱动）。
+      final dragDetails = notification.dragDetails;
+      if (dragDetails != null) {
+        final currentGlobalY = dragDetails.globalPosition.dy;
         if (metrics.pixels < metrics.minScrollExtent && _settledIndex > 0) {
           final over = metrics.pixels - metrics.minScrollExtent;
           if (!_isNestedOverscrolling) {
             if (_nestedStartedAtTop || over.abs() >= midScrollDeadzonePx) {
-              _isNestedOverscrolling = true;
-              _nestedDirection = -1;
-              _nestedStartPos = _pos;
-              _velocity = 0.0;
+              final initialDelta = _nestedStartedAtTop
+                  ? over
+                  : math.min(0.0, over + midScrollDeadzonePx);
+              _beginNestedOverscroll(
+                dir: -1,
+                currentGlobalY: currentGlobalY,
+                initialDeltaPx: initialDelta,
+                span: span,
+              );
             }
-          }
-          if (_isNestedOverscrolling && _nestedDirection < 0) {
-            final effectiveOver = _nestedStartedAtTop
-                ? over
-                : math.min(0.0, over + midScrollDeadzonePx);
-            _nestedOverscrollPx = effectiveOver;
-            setState(() {
-              _pos = _rubberband(_nestedStartPos + (_nestedOverscrollPx / span));
-            });
+          } else if (_nestedDirection < 0) {
+            _updateNestedOverscrollGlobal(currentGlobalY, span);
           }
           return false;
         }
@@ -417,20 +471,18 @@ class _StorySlideViewportState extends State<StorySlideViewport>
           final over = metrics.pixels - metrics.maxScrollExtent;
           if (!_isNestedOverscrolling) {
             if (_nestedStartedAtBottom || over.abs() >= midScrollDeadzonePx) {
-              _isNestedOverscrolling = true;
-              _nestedDirection = 1;
-              _nestedStartPos = _pos;
-              _velocity = 0.0;
+              final initialDelta = _nestedStartedAtBottom
+                  ? over
+                  : math.max(0.0, over - midScrollDeadzonePx);
+              _beginNestedOverscroll(
+                dir: 1,
+                currentGlobalY: currentGlobalY,
+                initialDeltaPx: initialDelta,
+                span: span,
+              );
             }
-          }
-          if (_isNestedOverscrolling && _nestedDirection > 0) {
-            final effectiveOver = _nestedStartedAtBottom
-                ? over
-                : math.max(0.0, over - midScrollDeadzonePx);
-            _nestedOverscrollPx = effectiveOver;
-            setState(() {
-              _pos = _rubberband(_nestedStartPos + (_nestedOverscrollPx / span));
-            });
+          } else if (_nestedDirection > 0) {
+            _updateNestedOverscrollGlobal(currentGlobalY, span);
           }
           return false;
         }
@@ -445,9 +497,9 @@ class _StorySlideViewportState extends State<StorySlideViewport>
                 metrics.pixels > metrics.minScrollExtent + 2.0);
         if (returnedInside) {
           _isNestedOverscrolling = false;
-          _nestedOverscrollPx = 0.0;
           _nestedDeadzonePx = 0.0;
           _nestedDirection = 0;
+          _nestedVelocityPxPerSec = 0.0;
           setState(() {
             _pos = _nestedStartPos;
           });
@@ -473,23 +525,29 @@ class _StorySlideViewportState extends State<StorySlideViewport>
   void _finishNestedOverscroll() {
     if (!_isNestedOverscrolling) {
       _nestedDeadzonePx = 0.0;
-      _nestedOverscrollPx = 0.0;
       _nestedStartedAtTop = false;
       _nestedStartedAtBottom = false;
       _nestedDirection = 0;
+      _nestedVelocityPxPerSec = 0.0;
       return;
     }
     final delta = _pos - _nestedStartPos;
-    final baseIdx = _settledIndex;
+    final vel = _nestedVelocityPxPerSec;
+    final baseIdx = _nestedSlideIndex;
     int nextTarget = baseIdx;
-    if (delta > 0.14 && baseIdx < _maxIndex) {
+    if ((delta > 0.14 || (delta > 0.05 && vel > 420)) && baseIdx < _maxIndex) {
       nextTarget = baseIdx + 1;
-    } else if (delta < -0.14 && baseIdx > 0) {
+    } else if ((delta < -0.14 || (delta < -0.05 && vel < -420)) &&
+        baseIdx > 0) {
       nextTarget = baseIdx - 1;
     }
+    final carryVelocity = (vel / 600).clamp(-6.0, 6.0);
     _resetNestedScrollState();
     setState(() {
       _target = nextTarget.clamp(0, _maxIndex);
+      if (nextTarget != baseIdx) {
+        _velocity = carryVelocity;
+      }
     });
   }
 
@@ -560,7 +618,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
   }
 
   void _onDragStart(DragStartDetails details) {
-    if (!widget.interactionEnabled) {
+    if (!widget.interactionEnabled || _isNestedOverscrolling) {
       return;
     }
     _isDragging = true;
@@ -570,7 +628,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
   }
 
   void _onDragUpdate(DragUpdateDetails details, Size viewportSize) {
-    if (!_isDragging || !widget.interactionEnabled) {
+    if (!_isDragging || !widget.interactionEnabled || _isNestedOverscrolling) {
       return;
     }
     final horiz = widget.layout.isHorizontalNav;
@@ -588,7 +646,8 @@ class _StorySlideViewportState extends State<StorySlideViewport>
   }
 
   void _onDragEnd(DragEndDetails details) {
-    if (!_isDragging) {
+    if (!_isDragging || _isNestedOverscrolling) {
+      _isDragging = false;
       return;
     }
     _isDragging = false;
@@ -622,8 +681,21 @@ class _StorySlideViewportState extends State<StorySlideViewport>
       onKeyEvent: _handleKeyEvent,
       child: Listener(
         onPointerSignal: _handlePointerSignal,
-        onPointerUp: (_) => _finishNestedOverscroll(),
-        onPointerCancel: (_) => _finishNestedOverscroll(),
+        onPointerDown: (event) {
+          _activePointerId ??= event.pointer;
+        },
+        onPointerUp: (event) {
+          if (_activePointerId == null || _activePointerId == event.pointer) {
+            _activePointerId = null;
+            _finishNestedOverscroll();
+          }
+        },
+        onPointerCancel: (event) {
+          if (_activePointerId == null || _activePointerId == event.pointer) {
+            _activePointerId = null;
+            _finishNestedOverscroll();
+          }
+        },
         child: LayoutBuilder(
           builder: (context, constraints) {
             final size = constraints.biggest;
@@ -634,6 +706,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
               children: [
                 // 独立 RepaintBoundary 隔离方向 A 暗房顶部边缘氛围晕染与轻量静态胶片微粒
                 IgnorePointer(
+                  key: const ValueKey<String>('ambient-stage'),
                   child: RepaintBoundary(
                     child: CustomPaint(
                       painter: _AmbientStagePainter(
@@ -701,9 +774,10 @@ class _StorySlideViewportState extends State<StorySlideViewport>
       }
 
       final interactive =
-          (abs < 0.25 || (_isNestedOverscrolling && i == _settledIndex)) &&
+          (abs < 0.25 || (_isNestedOverscrolling && i == _nestedSlideIndex)) &&
               widget.interactionEnabled;
       final built = _applyMotionTransform(
+        index: i,
         child: widget.slides[i],
         offset: offset,
         abs: abs,
@@ -723,6 +797,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
   }
 
   Widget _applyMotionTransform({
+    required int index,
     required Widget child,
     required double offset,
     required double abs,
@@ -807,62 +882,67 @@ class _StorySlideViewportState extends State<StorySlideViewport>
       }
     }
 
-    Widget content = Stack(
+    // 固定 3 槽带 Key 的 Stack + 恒定树深 ClipRRect + 外层 ValueKey<int>(index)：
+    // 确保无论 _pos 过渡中 zOrder 重排、sheetBgOpacity/glareOpacity 显隐，还是
+    // borderRadius 越过 0.5 / clipRect 生效，正在拖拽的页面 Element 与内部
+    // SingleChildScrollView 都 100% 保留同一实例，绝不中途卸载掐断手势。
+    final Widget content = Stack(
       fit: StackFit.expand,
       children: [
-        if (sheetBgOpacity > 0)
-          IgnorePointer(
-            child: Opacity(
-              opacity: sheetBgOpacity,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [palette.bgCard, palette.bg],
+        KeyedSubtree(
+          key: const ValueKey<String>('sheet-bg'),
+          child: sheetBgOpacity > 0
+              ? IgnorePointer(
+                  child: Opacity(
+                    opacity: sheetBgOpacity,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [palette.bgCard, palette.bg],
+                        ),
+                        border: Border(
+                          top: BorderSide(color: palette.edgeLight),
+                        ),
+                      ),
+                    ),
                   ),
-                  border: Border(top: BorderSide(color: palette.edgeLight)),
-                ),
-              ),
-            ),
-          ),
-        child,
-        if (glareOpacity > 0)
-          IgnorePointer(
-            child: Opacity(
-              opacity: glareOpacity,
-              child: const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      Color(0x38FFFFFF),
-                      Color(0x08FFFFFF),
-                      Color(0x73000000),
-                    ],
+                )
+              : const SizedBox.shrink(),
+        ),
+        KeyedSubtree(
+          key: const ValueKey<String>('slide-body'),
+          child: child,
+        ),
+        KeyedSubtree(
+          key: const ValueKey<String>('glare'),
+          child: glareOpacity > 0
+              ? IgnorePointer(
+                  child: Opacity(
+                    opacity: glareOpacity,
+                    child: const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Color(0x38FFFFFF),
+                            Color(0x08FFFFFF),
+                            Color(0x73000000),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ),
-          ),
+                )
+              : const SizedBox.shrink(),
+        ),
       ],
     );
 
-    if (clipRect != null) {
-      content = ClipRRect(
-        borderRadius: BorderRadius.circular(borderRadius),
-        clipper: _RectClipper(clipRect, borderRadius),
-        child: content,
-      );
-    } else if (borderRadius > 0.5) {
-      content = ClipRRect(
-        borderRadius: BorderRadius.circular(borderRadius),
-        child: content,
-      );
-    }
-
     return Positioned.fill(
+      key: ValueKey<int>(index),
       child: IgnorePointer(
         ignoring: !interactive,
         child: Opacity(
@@ -870,7 +950,16 @@ class _StorySlideViewportState extends State<StorySlideViewport>
           child: Transform(
             alignment: Alignment.center,
             transform: matrix,
-            child: content,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(borderRadius),
+              clipper: clipRect != null
+                  ? _RectClipper(clipRect, borderRadius)
+                  : null,
+              clipBehavior: (clipRect != null || borderRadius > 0.5)
+                  ? Clip.antiAlias
+                  : Clip.none,
+              child: content,
+            ),
           ),
         ),
       ),
@@ -949,6 +1038,7 @@ class _StorySlideViewportState extends State<StorySlideViewport>
 
     if (horiz) {
       return Positioned(
+        key: const ValueKey<String>('scrub-rail'),
         left: layout.safePadding.left,
         right: layout.safePadding.right,
         bottom: layout.safePadding.bottom + 10,
@@ -960,12 +1050,14 @@ class _StorySlideViewportState extends State<StorySlideViewport>
     final rightEdge = layout.safePadding.right + 6;
     if (layout.isTabletop) {
       return Positioned(
+        key: const ValueKey<String>('scrub-rail'),
         right: rightEdge,
         top: layout.safePadding.top + layout.topPaneHeight * 0.25,
         child: buildDots(),
       );
     }
     return Positioned(
+      key: const ValueKey<String>('scrub-rail'),
       right: rightEdge,
       top: 0,
       bottom: 0,

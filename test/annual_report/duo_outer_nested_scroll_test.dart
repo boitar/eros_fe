@@ -184,6 +184,33 @@ Future<void> _settleViewport(WidgetTester tester) async {
   }
 }
 
+/// 真实 60/120Hz 逐帧手指拖拽模拟：
+/// 用 [WidgetTester.startGesture] 拆成 [steps] 步（每步仅移动约 10–15px 并 pump 一帧），
+/// 保证每一步都真实触发 `setState`、跨越 `borderRadius > 0.5`、`sheetBgOpacity > 0` 与
+/// `entries` zOrder 重排，彻底暴露任何中途 Element 销毁重建问题。
+Future<void> _incrementalDrag(
+  WidgetTester tester,
+  Offset start,
+  Offset totalOffset, {
+  int steps = 16,
+  Duration stepDuration = const Duration(milliseconds: 16),
+  VoidCallback? onMidDrag,
+}) async {
+  final gesture = await tester.startGesture(start);
+  await tester.pump(stepDuration);
+  final stepDelta = Offset(totalOffset.dx / steps, totalOffset.dy / steps);
+  final midStep = steps ~/ 2;
+  for (var i = 0; i < steps; i++) {
+    await gesture.moveBy(stepDelta, timeStamp: stepDuration * (i + 1));
+    await tester.pump(stepDuration);
+    if (i == midStep) {
+      onMidDrag?.call();
+    }
+  }
+  await gesture.up();
+  await tester.pump(stepDuration);
+}
+
 void main() {
   group('iPhone Duo outer & tabletop nested vertical scroll handoff', () {
     testWidgets(
@@ -277,15 +304,34 @@ void main() {
           greaterThan(0),
         );
 
-        // 3) 从 04 页底部做一次主动手指贴屏上推 -> 顺利翻到 05 页（XpPersonaSlide）
+        // 3) 从 04 页底部做一次逐帧手指贴屏上推 -> 顺利翻到 05 页（XpPersonaSlide）
         scrollableState.position.jumpTo(scrollableState.position.maxScrollExtent);
         await tester.pump();
-        await tester.dragFrom(dragCenter, const Offset(0, -180));
+        final slide4StateBefore = tester.state(find.byType(CreatorsParodiesSlide));
+        var checkedMidSlide4Advance = false;
+        await _incrementalDrag(
+          tester,
+          dragCenter,
+          const Offset(0, -192),
+          steps: 16,
+          onMidDrag: () {
+            checkedMidSlide4Advance = true;
+            expect(
+              identical(
+                slide4StateBefore,
+                tester.state(find.byType(CreatorsParodiesSlide)),
+              ),
+              isTrue,
+              reason: '逐帧上推翻页途中绝不可卸载重建 CreatorsParodiesSlide State',
+            );
+          },
+        );
+        expect(checkedMidSlide4Advance, isTrue);
         await _settleViewport(tester);
         expect(settledIndex, 5);
         expect(find.text('05 / XP 公开处刑'), findsOneWidget);
 
-        // 3b) 验证中段拖到底不松手继续上推（越过 24px 温和死区）也能顺滑翻页，绝不卡死
+        // 3b) 验证中段拖到底不松手继续逐帧上推（越过 24px 温和死区）也能顺滑翻页，绝不卡死
         viewportController.snapTo(4);
         await _settleViewport(tester);
         expect(settledIndex, 4);
@@ -302,11 +348,16 @@ void main() {
           ),
         );
         await tester.pump();
-        await tester.dragFrom(dragCenter, const Offset(0, -240));
+        await _incrementalDrag(
+          tester,
+          dragCenter,
+          const Offset(0, -240),
+          steps: 16,
+        );
         await _settleViewport(tester);
         expect(settledIndex, 5);
 
-        // 4) 从 05 页继续下滑到底并推进到 06 页（StashStorySlide）
+        // 4) 从 05 页继续下滑到底并逐帧推进到 06 页（StashStorySlide）
         final xpScrollFinder = find.descendant(
           of: find.byType(XpPersonaSlide),
           matching: find.byType(Scrollable),
@@ -316,12 +367,31 @@ void main() {
           xpPos.jumpTo(xpPos.maxScrollExtent);
           await tester.pump();
         }
-        await tester.dragFrom(dragCenter, const Offset(0, -180));
+        final slide5StateBefore = tester.state(find.byType(XpPersonaSlide));
+        var checkedMidSlide5Advance = false;
+        await _incrementalDrag(
+          tester,
+          dragCenter,
+          const Offset(0, -192),
+          steps: 16,
+          onMidDrag: () {
+            checkedMidSlide5Advance = true;
+            expect(
+              identical(
+                slide5StateBefore,
+                tester.state(find.byType(XpPersonaSlide)),
+              ),
+              isTrue,
+              reason: '逐帧上推翻页途中绝不可卸载重建 XpPersonaSlide State',
+            );
+          },
+        );
+        expect(checkedMidSlide5Advance, isTrue);
         await _settleViewport(tester);
         expect(settledIndex, 6);
         expect(find.text('06 / 秘密收藏夹'), findsOneWidget);
 
-        // 5) 回到 04 页顶部，真实竖向下拉 -> 顺利退回 03 页（CategoryLanguageSlide）
+        // 5) 回到 04 页顶部，逐帧竖向下拉 -> 顺利退回 03 页（CategoryLanguageSlide）
         viewportController.snapTo(4);
         await _settleViewport(tester);
         expect(settledIndex, 4);
@@ -331,23 +401,236 @@ void main() {
         );
         tester.state<ScrollableState>(backScrollFinder).position.jumpTo(0);
         await tester.pump();
-        await tester.dragFrom(dragCenter, const Offset(0, 180));
+        final slide4BackStateBefore =
+            tester.state(find.byType(CreatorsParodiesSlide));
+        var checkedMidSlide4Retreat = false;
+        await _incrementalDrag(
+          tester,
+          dragCenter,
+          const Offset(0, 192),
+          steps: 16,
+          onMidDrag: () {
+            checkedMidSlide4Retreat = true;
+            expect(
+              identical(
+                slide4BackStateBefore,
+                tester.state(find.byType(CreatorsParodiesSlide)),
+              ),
+              isTrue,
+              reason: '逐帧下拉回退途中绝不可卸载重建 CreatorsParodiesSlide State',
+            );
+          },
+        );
+        expect(checkedMidSlide4Retreat, isTrue);
         await _settleViewport(tester);
         expect(settledIndex, 3);
         expect(find.text('03 / 分类与语言'), findsOneWidget);
 
-        // 6) 末页（Slide 8 长卷）在顶部下拉 -> 顺利回到 Slide 7（PosterCardSlide）
+        // 6) 末页（Slide 8 长卷）在顶部逐帧下拉 -> 顺利回到 Slide 7（PosterCardSlide）
         viewportController.snapTo(8);
         await _settleViewport(tester);
         expect(settledIndex, 8);
         expect(summaryScrollController.offset, closeTo(0.0, 1.0));
-        await tester.dragFrom(dragCenter, const Offset(0, 180));
+        await _incrementalDrag(
+          tester,
+          dragCenter,
+          const Offset(0, 192),
+          steps: 16,
+        );
         await _settleViewport(tester);
         expect(settledIndex, 7);
         expect(find.text('07 / 精简鉴定卡片'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
+
+    for (final motion in AnnualReportMotionStyle.values) {
+      testWidgets(
+        'duoOuter incremental 16-step drag (${motion.name}): Slide 04 & 05 advance/retreat without rebuilding State',
+        (tester) async {
+          const duoSize = Size(466, 678);
+          tester.view.physicalSize = duoSize;
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          final layout = AnnualReportLayoutSpec.resolve(
+            const AdaptiveEnvironmentSnapshot(
+              size: duoSize,
+              safeArea: EdgeInsets.fromLTRB(0, 24, 84, 34),
+              systemBarEdge: 'right',
+              duoVerticalBar: true,
+              reservedRegions: <AdaptiveRegion>[
+                AdaptiveRegion(
+                  frame: Rect.fromLTWH(382, 0, 84, 174),
+                  kind: AdaptiveRegionKind.occlusion,
+                  active: true,
+                ),
+              ],
+            ),
+            duoSize,
+          );
+
+          final report = _buildRichDuoReport();
+          final viewportController = StorySlideViewportController();
+          final summaryScrollController = ScrollController();
+          addTearDown(summaryScrollController.dispose);
+          var settledIndex = 0;
+
+          await tester.pumpWidget(
+            CupertinoApp(
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: const TextScaler.linear(1.25),
+                ),
+                child: child!,
+              ),
+              home: CupertinoPageScaffold(
+                backgroundColor: AnnualReportPalette.crimson.bg,
+                child: StorySlideViewport(
+                  slides: _buildAllSlides(
+                    report: report,
+                    layout: layout,
+                    summaryScrollController: summaryScrollController,
+                  ),
+                  layout: layout,
+                  palette: AnnualReportPalette.crimson,
+                  motionStyle: motion,
+                  controller: viewportController,
+                  summaryScrollController: summaryScrollController,
+                  onSettledChanged: (i) => settledIndex = i,
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+
+          final dragCenter = Offset(duoSize.width * 0.4, duoSize.height * 0.55);
+
+          // A) 第 5 页（index 4 / 04 本命羁绊）逐帧上推 -> index 5
+          viewportController.snapTo(4);
+          await _settleViewport(tester);
+          expect(settledIndex, 4);
+          final s4Scroll = tester.state<ScrollableState>(
+            find.descendant(
+              of: find.byType(CreatorsParodiesSlide),
+              matching: find.byType(Scrollable),
+            ),
+          );
+          expect(s4Scroll.position.maxScrollExtent, greaterThan(20.0));
+          s4Scroll.position.jumpTo(s4Scroll.position.maxScrollExtent);
+          await tester.pump();
+
+          final s4StateAdv = tester.state(find.byType(CreatorsParodiesSlide));
+          await _incrementalDrag(
+            tester,
+            dragCenter,
+            const Offset(0, -192),
+            steps: 16,
+            onMidDrag: () {
+              expect(
+                identical(
+                  s4StateAdv,
+                  tester.state(find.byType(CreatorsParodiesSlide)),
+                ),
+                isTrue,
+                reason: '${motion.name} Slide 04 上推中途不应重建 State',
+              );
+            },
+          );
+          await _settleViewport(tester);
+          expect(settledIndex, 5, reason: '${motion.name} 应从 Slide 04 翻至 05');
+
+          // B) 第 6 页（index 5 / 05 XP 公开处刑）逐帧上推 -> index 6
+          final s5ScrollFinder = find.descendant(
+            of: find.byType(XpPersonaSlide),
+            matching: find.byType(Scrollable),
+          );
+          final s5Scroll = tester.state<ScrollableState>(s5ScrollFinder);
+          expect(s5Scroll.position.maxScrollExtent, greaterThan(10.0));
+          s5Scroll.position.jumpTo(s5Scroll.position.maxScrollExtent);
+          await tester.pump();
+
+          final s5StateAdv = tester.state(find.byType(XpPersonaSlide));
+          await _incrementalDrag(
+            tester,
+            dragCenter,
+            const Offset(0, -192),
+            steps: 16,
+            onMidDrag: () {
+              expect(
+                identical(
+                  s5StateAdv,
+                  tester.state(find.byType(XpPersonaSlide)),
+                ),
+                isTrue,
+                reason: '${motion.name} Slide 05 上推中途不应重建 State',
+              );
+            },
+          );
+          await _settleViewport(tester);
+          expect(settledIndex, 6, reason: '${motion.name} 应从 Slide 05 翻至 06');
+
+          // C) 第 6 页（index 5）顶部逐帧下拉 -> 退回 index 4
+          viewportController.snapTo(5);
+          await _settleViewport(tester);
+          expect(settledIndex, 5);
+          tester.state<ScrollableState>(s5ScrollFinder).position.jumpTo(0);
+          await tester.pump();
+
+          final s5StateRet = tester.state(find.byType(XpPersonaSlide));
+          await _incrementalDrag(
+            tester,
+            dragCenter,
+            const Offset(0, 192),
+            steps: 16,
+            onMidDrag: () {
+              expect(
+                identical(
+                  s5StateRet,
+                  tester.state(find.byType(XpPersonaSlide)),
+                ),
+                isTrue,
+                reason: '${motion.name} Slide 05 下拉回退中途不应重建 State',
+              );
+            },
+          );
+          await _settleViewport(tester);
+          expect(settledIndex, 4, reason: '${motion.name} 应从 Slide 05 退回 04');
+
+          // D) 第 5 页（index 4）顶部逐帧下拉 -> 退回 index 3
+          final s4ScrollBack = tester.state<ScrollableState>(
+            find.descendant(
+              of: find.byType(CreatorsParodiesSlide),
+              matching: find.byType(Scrollable),
+            ),
+          );
+          s4ScrollBack.position.jumpTo(0);
+          await tester.pump();
+
+          final s4StateRet = tester.state(find.byType(CreatorsParodiesSlide));
+          await _incrementalDrag(
+            tester,
+            dragCenter,
+            const Offset(0, 192),
+            steps: 16,
+            onMidDrag: () {
+              expect(
+                identical(
+                  s4StateRet,
+                  tester.state(find.byType(CreatorsParodiesSlide)),
+                ),
+                isTrue,
+                reason: '${motion.name} Slide 04 下拉回退中途不应重建 State',
+              );
+            },
+          );
+          await _settleViewport(tester);
+          expect(settledIndex, 3, reason: '${motion.name} 应从 Slide 04 退回 03');
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
 
     testWidgets(
       'tabletop (760x864): scrollable pane hands off at bottom boundary from Slide 04 -> 05',
@@ -428,9 +711,11 @@ void main() {
         }
         await tester.pump();
 
-        await tester.dragFrom(
+        await _incrementalDrag(
+          tester,
           Offset(tabletopSize.width * 0.5, tabletopSize.height * 0.72),
-          const Offset(0, -200),
+          const Offset(0, -208),
+          steps: 16,
         );
         await _settleViewport(tester);
         expect(settledIndex, 5);
