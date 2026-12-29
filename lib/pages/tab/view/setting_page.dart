@@ -2,6 +2,7 @@ import 'package:eros_fe/adaptive/browse_layout.dart';
 import 'package:eros_fe/adaptive/native_single_bar_edge.dart';
 import 'package:eros_fe/adaptive/platform_capabilities.dart';
 import 'package:eros_fe/adaptive/tab_navigation.dart';
+import 'package:eros_fe/annual_report/data/annual_report_discovery_store.dart';
 import 'package:eros_fe/common/controller/user_controller.dart';
 import 'package:eros_fe/common/model/app_version_info.dart';
 import 'package:eros_fe/common/service/auth_session_service.dart';
@@ -121,17 +122,29 @@ class SettingTab extends GetView<SettingViewController> {
                         sliver: MultiSliver(
                           children: <Widget>[
                             if (!safeMode && _androidGroups)
-                              const SliverToBoxAdapter(
+                              SliverToBoxAdapter(
                                 child: Padding(
-                                  padding: EdgeInsets.only(top: 12),
+                                  padding: const EdgeInsets.only(top: 12),
                                   child: AndroidSettingGroup(
-                                    children: <Widget>[_ProfileRow()],
+                                    children: <Widget>[
+                                      const _ProfileRow(),
+                                      if (AnnualReportDiscoveryStore.instance
+                                              .resolveActiveSeasonYear()
+                                          case final int seasonYear)
+                                        _AnnualReportEntryRow(year: seasonYear),
+                                    ],
                                   ),
                                 ),
                               )
                             else if (!safeMode)
                               SliverCupertinoListSection.listInsetGrouped(
-                                children: const <Widget>[_ProfileRow()],
+                                children: <Widget>[
+                                  const _ProfileRow(),
+                                  if (AnnualReportDiscoveryStore.instance
+                                          .resolveActiveSeasonYear()
+                                      case final int seasonYear)
+                                    _AnnualReportEntryRow(year: seasonYear),
+                                ],
                               ),
                             _section(
                               header: l10n.setting_group_browse,
@@ -672,6 +685,58 @@ class _ProfileRow extends StatelessWidget {
   }
 }
 
+/// Full-screen Annual Reading Report entry shown below [_ProfileRow].
+class _AnnualReportEntryRow extends StatelessWidget {
+  const _AnnualReportEntryRow({required this.year});
+
+  final int year;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = L10n.of(context);
+    final accent = EhPalette.accent.resolveFrom(context);
+    void open() {
+      AnnualReportDiscoveryStore.instance.markYearOpened(year);
+      Get.toNamed<void>(
+        EHRoutes.annualReport,
+        arguments: <String, dynamic>{'year': year},
+      );
+    }
+
+    if (_androidGroups) {
+      return MergeSemantics(
+        child: Semantics(
+          button: true,
+          child: AndroidSettingTile(
+            key: const ValueKey<String>('setting-annual-report-row'),
+            icon: CupertinoIcons.sparkles,
+            title: Text(l10n.annual_report_title),
+            subtitle: Text(l10n.annual_report_subtitle),
+            onTap: open,
+          ),
+        ),
+      );
+    }
+
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        child: EhCupertinoListTile(
+          key: const ValueKey<String>('setting-annual-report-row'),
+          leading: EhSvgIcon(
+            CupertinoIcons.sparkles,
+            size: 22,
+            color: accent,
+          ),
+          title: Text(l10n.annual_report_title),
+          trailing: const CupertinoListTileChevron(),
+          onTap: open,
+        ),
+      ),
+    );
+  }
+}
+
 class _SplitCategoryItem {
   const _SplitCategoryItem({
     required this.icon,
@@ -844,47 +909,89 @@ class _SplitMasterSettingsViewState extends State<_SplitMasterSettingsView> {
                             const _SplitProfileHeader(),
                             const SizedBox(height: 16),
                           ],
-                          if (visibleGroups.isEmpty)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 32,
-                              ),
-                              child: Text(
-                                zh ? '没有匹配的设置项' : 'No matching settings',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  color: palette.text2.resolveFrom(context),
+                          ...() {
+                            final int? seasonYear = widget.safeMode
+                                ? null
+                                : AnnualReportDiscoveryStore.instance
+                                    .resolveActiveSeasonYear();
+                            final bool showAnnualReportEntry =
+                                seasonYear != null &&
+                                    (q.isEmpty ||
+                                        l10n.annual_report_title
+                                            .toLowerCase()
+                                            .contains(q));
+                            if (visibleGroups.isEmpty &&
+                                !showAnnualReportEntry) {
+                              return <Widget>[
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 32,
+                                  ),
+                                  child: Text(
+                                    zh ? '没有匹配的设置项' : 'No matching settings',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      color: palette.text2.resolveFrom(context),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            )
-                          else
-                            for (var g = 0; g < visibleGroups.length; g++) ...<
-                              Widget
-                            >[
-                              if (g > 0) const SizedBox(height: 18),
-                              for (
-                                var i = 0;
-                                i < visibleGroups[g].length;
-                                i++
-                              ) ...<Widget>[
-                                if (i > 0) const SizedBox(height: 2),
-                                _SplitSettingCapsuleRow(
-                                  key: ValueKey<String>(
-                                    'setting-link-${visibleGroups[g][i].route}',
-                                  ),
-                                  item: visibleGroups[g][i],
-                                  selected:
-                                      openCategory ==
+                              ];
+                            }
+                            return <Widget>[
+                              for (var g = 0; g < visibleGroups.length; g++) ...<
+                                Widget
+                              >[
+                                if (g > 0) const SizedBox(height: 18),
+                                for (
+                                  var i = 0;
+                                  i < visibleGroups[g].length;
+                                  i++
+                                ) ...<Widget>[
+                                  if (i > 0) const SizedBox(height: 2),
+                                  _SplitSettingCapsuleRow(
+                                    key: ValueKey<String>(
+                                      'setting-link-${visibleGroups[g][i].route}',
+                                    ),
+                                    item: visibleGroups[g][i],
+                                    selected:
+                                        openCategory ==
+                                        visibleGroups[g][i].route,
+                                    onTap: () => settingController.open(
                                       visibleGroups[g][i].route,
-                                  onTap: () => settingController.open(
-                                    visibleGroups[g][i].route,
-                                    split: true,
+                                      split: true,
+                                    ),
                                   ),
+                                ],
+                              ],
+                              if (showAnnualReportEntry) ...<Widget>[
+                                if (visibleGroups.isNotEmpty)
+                                  const SizedBox(height: 18),
+                                _SplitSettingCapsuleRow(
+                                  key: const ValueKey<String>(
+                                    'setting-annual-report-row',
+                                  ),
+                                  item: _SplitCategoryItem(
+                                    icon: CupertinoIcons.sparkles,
+                                    title: l10n.annual_report_title,
+                                    route: EHRoutes.annualReport,
+                                  ),
+                                  selected: false,
+                                  onTap: () {
+                                    AnnualReportDiscoveryStore.instance
+                                        .markYearOpened(seasonYear);
+                                    Get.toNamed<void>(
+                                      EHRoutes.annualReport,
+                                      arguments: <String, dynamic>{
+                                        'year': seasonYear,
+                                      },
+                                    );
+                                  },
                                 ),
                               ],
-                            ],
+                            ];
+                          }(),
                         ],
                       ),
                     ),

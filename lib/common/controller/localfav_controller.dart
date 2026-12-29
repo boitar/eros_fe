@@ -7,6 +7,11 @@ import 'package:get/get.dart';
 import 'base_controller.dart';
 
 class LocalFavController extends ProfileController {
+  LocalFavController({int Function()? nowMs})
+      : _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
+
+  final int Function() _nowMs;
+
   RxList<GalleryProvider> loacalFavs = <GalleryProvider>[].obs;
 
   static GalleryProvider normalizeProvider(GalleryProvider provider) {
@@ -59,9 +64,15 @@ class LocalFavController extends ProfileController {
     if (galleryProvider == null) {
       return;
     }
-    final normalized = normalizeProvider(galleryProvider);
     final existingIndex =
-        loacalFavs.indexWhere((element) => element.gid == normalized.gid);
+        loacalFavs.indexWhere((element) => element.gid == galleryProvider.gid);
+    final existingTime =
+        existingIndex != -1 ? loacalFavs[existingIndex].localFavTime : null;
+    final effectiveLocalFavTime =
+        galleryProvider.localFavTime ?? existingTime ?? _nowMs();
+    final normalized = normalizeProvider(galleryProvider).copyWith(
+      localFavTime: effectiveLocalFavTime.oN,
+    );
     if (existingIndex == -1) {
       loacalFavs.insert(0, normalized);
     } else {

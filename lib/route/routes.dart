@@ -76,4 +76,5 @@ class EHRoutes {
   static const String galleryInfo = '/galleryPage/info';
 
   static const String pageSetting = '/pageSetting';
+  static const String annualReport = '/annualReport';
 }

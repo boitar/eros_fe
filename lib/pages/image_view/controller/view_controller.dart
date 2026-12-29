@@ -84,9 +84,11 @@ const int _speedMaxCount = 50;
 const int _speedInv = 10;
 
 /// 支持在线以及本地（已下载）阅读的组件
-class ViewExtController extends GetxController {
+class ViewExtController extends GetxController with WidgetsBindingObserver {
   ViewExtController({ViewExtState? state, ViewRepository? repository})
     : vState = state ?? ViewExtState(repository: repository);
+
+  bool _lifecycleObserverAttached = false;
 
   /// 状态
   final ViewExtState vState;
@@ -277,6 +279,10 @@ class ViewExtController extends GetxController {
   @override
   void onInit() {
     super.onInit();
+    try {
+      WidgetsBinding.instance.addObserver(this);
+      _lifecycleObserverAttached = true;
+    } catch (_) {}
     _liveReaders++;
     _renderedColumnMode = vState.columnMode;
 
@@ -399,7 +405,23 @@ class ViewExtController extends GetxController {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      vState.flushReadingSession();
+    }
+  }
+
+  @override
   void onClose() {
+    if (_lifecycleObserverAttached) {
+      try {
+        WidgetsBinding.instance.removeObserver(this);
+      } catch (_) {}
+      _lifecycleObserverAttached = false;
+    }
+    vState.flushReadingSession(finalize: true);
     _continuousPositionTimer?.cancel();
     if (_itemPositionsChanged != null) {
       itemPositionsListener.itemPositions.removeListener(
