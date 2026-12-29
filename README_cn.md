@@ -5,7 +5,7 @@
 
 本仓库是 [erosTeam/eros_fe](https://github.com/erosTeam/eros_fe) 的个人深度增强 fork。`custom` 分支围绕现代液态玻璃视觉体系、多端原生交互、内置网络直连、收藏与画廊全链路管理、账号资产与配额体验以及双渠道自动化发布进行了系统重构。
 
-- **当前正式版（Stable）**：[`v1.13.2`](https://github.com/boitar/eros_fe/releases/latest)
+- **当前正式版（Stable）**：[`v1.13.3`](https://github.com/boitar/eros_fe/releases/latest)
 - **最新预览版（Nightly）**：见 [GitHub Releases](https://github.com/boitar/eros_fe/releases)（可在应用内「设置 › 关于」切换接收 Nightly 更新）
 - **iOS Bundle ID**：`cn.honjow.fehv`
 
@@ -71,6 +71,7 @@
 
 | 版本 | 日期 | 核心迭代内容 |
 | --- | --- | --- |
+| [**v1.13.3**](https://github.com/boitar/eros_fe/releases/tag/v1.13.3) | 2026-12-29 | 修复 Android 正式包本地图片翻译首次推理闪退并增加发版自动化包体校验（修复 #59，#60）；将 macOS 应用包名、显示名与系统菜单统一为 `Eros-FE` 并修复全屏阅读顶部白条遮挡顶栏（修复 #55，#56） |
 | [**v1.13.2**](https://github.com/boitar/eros_fe/releases/tag/v1.13.2) | 2026-12-28 | 修复二次搜索清空与软键盘残留并补齐搜索页全屏右滑返回（修复 #44、#45，#49）；修复阅读器翻译按钮隐藏开关并新增韩语图片翻译（修复 #46，#48）；将「单点收藏」与「规则收藏」拆分为独立设置选项（修复 #47，#50） |
 | [**v1.13.1**](https://github.com/boitar/eros_fe/releases/tag/v1.13.1) | 2026-12-25 | 全屏右滑返回扩展至垂直阅读、画廊详情页及全部 4 个子页，缩短阅读器滑出阈值并新增轻甩/反向取消（修复 #39，#40）；修复竖屏收藏框偏左及居中浮层底部安全区与键盘避让（#41） |
 | [**v1.13.0**](https://github.com/boitar/eros_fe/releases/tag/v1.13.0) | 2026-12-16 | 阅读器漫画图片 AI 翻译（本地气泡检测/OCR、无痕擦字与竖/横排嵌字、多翻译源与隐私保护、双页顺序显示，#38）；Apple 端最低系统要求提升至 iOS/iPadOS 16.0+、macOS 14.0+（旧系统保留 `v1.12.2` 与 `archive/v1.12-legacy-ios15` 存档） |
@@ -82,6 +83,13 @@
 | [**v1.10.1**](https://github.com/boitar/eros_fe/releases/tag/v1.10.1) | 2026-11-11 | 新增「显示完整标题」模式，分行展示活动/社团前缀、主标题与副标题 |
 | **v1.10.0-nightly** | 2026-11-10 | 整套新版 UI 与液态玻璃架构首次跨平台落地 Android 与桌面端（macOS / Windows） |
 | **v1.9.2+566 (custom)** | 2026-10-16 ~ 11-03 | 从上游 `master` 起步整合 11 个基础修复模块，完成 iOS 27.1 原生壳、iPhone Duo 与 UI P1–P5 重构 |
+
+### 2026-12-29：v1.13.3，Android 图片翻译首次推理闪退修复、macOS 应用名称统一与全屏阅读顶栏修复
+
+Tag：`v1.13.3`（[Release](https://github.com/boitar/eros_fe/releases/tag/v1.13.3)）。
+
+- **Android 图片翻译首次推理闪退修复（修复 [#59](https://github.com/boitar/eros_fe/issues/59)，[#60](https://github.com/boitar/eros_fe/pull/60)）：** 修复 Android 正式安装包在阅读器中首次点击「译」触发本地图片翻译推理时应用立即闪退的问题（补齐 ONNX Runtime 构建优化保留规则），并在发版构建与签名流程中增加自动化包体校验，防止后续 Android 版本回归。
+- **macOS 应用名称统一与全屏阅读体验修复（修复 [#55](https://github.com/boitar/eros_fe/issues/55)，[#56](https://github.com/boitar/eros_fe/pull/56)）：** 将 macOS 应用包名（`Eros-FE.app`）、系统显示名称与全语言菜单栏菜单项统一由旧称 `fehviewer` / `APP_NAME` 更新为 `Eros-FE`（应用标识不变，升级完整保留本地配置与数据）；修复进入原生全屏阅读时窗口标题栏占位残留纯白横条并遮挡顶部操作栏的问题，退出全屏后红绿灯与顶栏排版正常恢复，完整支持玻璃态/实色双模式与刘海屏安全区。
 
 ### 2026-12-28：v1.13.2，搜索稳定性与全屏滑动返回、图片翻译开关修复与韩语支持、单点收藏与规则收藏拆分
 
