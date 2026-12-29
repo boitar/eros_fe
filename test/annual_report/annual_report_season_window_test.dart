@@ -229,6 +229,7 @@ void main() {
       await tester.pumpWidget(
         CupertinoApp(
           home: AuthExpiryTopBannerHost(
+            key: const ValueKey<String>('host-out-of-season'),
             queue: outQueue,
             enableAutoUpdateCheck: false,
             enableAnnualReportPrompt: true,
@@ -265,6 +266,7 @@ void main() {
       await tester.pumpWidget(
         CupertinoApp(
           home: AuthExpiryTopBannerHost(
+            key: const ValueKey<String>('host-in-season'),
             queue: inQueue,
             enableAutoUpdateCheck: false,
             enableAnnualReportPrompt: true,
