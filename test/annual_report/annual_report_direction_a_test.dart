@@ -398,15 +398,18 @@ void main() {
     testWidgets('shows floating capsule and writes 24h cooldown on dismiss',
         (tester) async {
       final memory = <String, String>{};
+      final fixedNow = DateTime(2027, 1, 15, 10, 0);
       final store = AnnualReportDiscoveryStore(
         readString: (k) => memory[k],
         writeString: (k, v) async {
           memory[k] = v;
           return true;
         },
+        clock: () => fixedNow,
       );
       final queue = TopBannerQueue();
-      final targetYear = store.resolvePromptTargetYear(DateTime.now());
+      final targetYear = store.resolveActiveSeasonYear(fixedNow)!;
+      expect(targetYear, 2026);
 
       await tester.pumpWidget(
         CupertinoApp(

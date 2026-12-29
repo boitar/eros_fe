@@ -88,6 +88,17 @@ class _HistoryTabState extends State<HistoryTab> {
     final String _title = l10n.tab_history;
     final bool safeMode = Get.isRegistered<EhSettingService>() &&
         Get.find<EhSettingService>().isSafeMode.value;
+    final discoveryStore = AnnualReportDiscoveryStore.instance;
+    final int? seasonYear =
+        safeMode ? null : discoveryStore.resolveActiveSeasonYear();
+
+    void openAnnualReport(int year) {
+      discoveryStore.markYearOpened(year);
+      Get.toNamed<void>(
+        EHRoutes.annualReport,
+        arguments: <String, dynamic>{'year': year},
+      );
+    }
 
     bool isRefresh = false;
     final navigationBar = CupertinoNavigationBar(
@@ -100,13 +111,13 @@ class _HistoryTabState extends State<HistoryTab> {
         mainAxisAlignment: MainAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (!safeMode)
+          if (seasonYear != null)
             CupertinoButton(
               key: const ValueKey<String>('history-annual-report-button'),
               minimumSize: const Size.square(40),
               padding: const EdgeInsets.all(0),
               child: const EhSvgIcon(CupertinoIcons.sparkles, size: 22),
-              onPressed: () => Get.toNamed<void>(EHRoutes.annualReport),
+              onPressed: () => openAnnualReport(seasonYear),
             ),
           if (GetPlatform.isDesktop)
             StatefulBuilder(
@@ -177,16 +188,14 @@ class _HistoryTabState extends State<HistoryTab> {
           top: false,
           sliver: GetBuilder<HistoryController>(
             builder: (logic) {
-              final discoveryStore = AnnualReportDiscoveryStore.instance;
-              final targetYear = discoveryStore.resolvePromptTargetYear();
               return ValueListenableBuilder<int>(
                 valueListenable: discoveryStore.revision,
                 builder: (ctx, _, _) {
-                  final showBanner = !safeMode &&
+                  final showBanner = seasonYear != null &&
                       logic.historiesInitialized &&
                       logic.histories.length >=
                           AnnualReportDiscoveryStore.minRecordsForPrompt &&
-                      !discoveryStore.isHistoryBannerCollapsed(targetYear);
+                      !discoveryStore.isHistoryBannerCollapsed(seasonYear);
                   final listSliver = offlineHistorySliver(
                     initialized: logic.historiesInitialized,
                     count: logic.histories.length,
@@ -212,18 +221,10 @@ class _HistoryTabState extends State<HistoryTab> {
                         child: Padding(
                           padding: EdgeInsets.fromLTRB(14, topGap, 14, 10),
                           child: _HistoryAnnualReportBanner(
-                            year: targetYear,
-                            onOpen: () {
-                              discoveryStore.markYearOpened(targetYear);
-                              Get.toNamed<void>(
-                                EHRoutes.annualReport,
-                                arguments: <String, dynamic>{
-                                  'year': targetYear,
-                                },
-                              );
-                            },
+                            year: seasonYear,
+                            onOpen: () => openAnnualReport(seasonYear),
                             onCollapse: () {
-                              discoveryStore.collapseHistoryBanner(targetYear);
+                              discoveryStore.collapseHistoryBanner(seasonYear);
                             },
                           ),
                         ),
@@ -247,12 +248,12 @@ class _HistoryTabState extends State<HistoryTab> {
         title: _title,
         actions: [
           if (isTab) ...Get.find<TabHomeController>().nativeHiddenTabActions,
-          if (!safeMode)
+          if (seasonYear != null)
             NativeNavigationAction(
               id: 'history.annualReport',
               title: l10n.annual_report_title,
               symbol: 'sparkles',
-              onPressed: () => Get.toNamed<void>(EHRoutes.annualReport),
+              onPressed: () => openAnnualReport(seasonYear),
             ),
           NativeNavigationAction(
             id: 'history.clear',

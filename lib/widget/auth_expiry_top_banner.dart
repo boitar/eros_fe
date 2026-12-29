@@ -217,7 +217,10 @@ class _AuthExpiryTopBannerHostState extends State<AuthExpiryTopBannerHost>
     if (isSafeMode) {
       return;
     }
-    final targetYear = _discoveryStore.resolvePromptTargetYear();
+    final targetYear = _discoveryStore.resolveActiveSeasonYear();
+    if (targetYear == null) {
+      return;
+    }
     if (_discoveryStore.isYearOpened(targetYear) ||
         _discoveryStore.isLaunchBannerInCooldown()) {
       return;
@@ -255,8 +258,14 @@ class _AuthExpiryTopBannerHostState extends State<AuthExpiryTopBannerHost>
         if (!mounted) {
           return false;
         }
-        final safe = Get.isRegistered<EhSettingService>() &&
-            Get.find<EhSettingService>().isSafeMode.value;
+        var safe = false;
+        if (Get.isRegistered<EhSettingService>()) {
+          try {
+            safe = Get.find<EhSettingService>().isSafeMode.value;
+          } catch (_) {
+            safe = false;
+          }
+        }
         return _discoveryStore.shouldShowLaunchBanner(
           isSafeMode: safe,
           targetYear: targetYear,

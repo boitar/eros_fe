@@ -81,8 +81,56 @@ class AnnualReportDiscoveryStore {
   static const Duration launchBannerCooldown = Duration(hours: 24);
   static const int minRecordsForPrompt = 5;
 
+  /// 年度报告季节展示窗口：每年 12 月 20 日（含）至次年 1 月 31 日（含）。
+  static const int seasonStartMonth = 12;
+  static const int seasonStartDay = 20;
+  static const int seasonEndMonth = 1;
+  static const int seasonEndDay = 31;
+
   static final AnnualReportDiscoveryStore instance =
       AnnualReportDiscoveryStore();
+
+  /// 判断给定日期是否处于年度报告展示窗口（12/20 ~ 次年 01/31）。
+  static bool isWithinSeasonAt(DateTime dt) {
+    if (dt.month == seasonStartMonth && dt.day >= seasonStartDay) {
+      return true;
+    }
+    if (dt.month == seasonEndMonth && dt.day <= seasonEndDay) {
+      return true;
+    }
+    return false;
+  }
+
+  /// 返回给定日期对应的当季年度报告年份；窗口外（2/1 ~ 12/19）返回 `null`。
+  /// - `12/20 ~ 12/31` -> `dt.year`
+  /// - `01/01 ~ 01/31` -> `dt.year - 1`（跨年 1 月继续锁定上一届年报）
+  /// - `02/01 ~ 12/19` -> `null`
+  static int? resolveActiveSeasonYearAt(DateTime dt) {
+    if (dt.month == seasonStartMonth && dt.day >= seasonStartDay) {
+      return dt.year;
+    }
+    if (dt.month == seasonEndMonth && dt.day <= seasonEndDay) {
+      return dt.year - 1;
+    }
+    return null;
+  }
+
+  /// 计算当前最高可生成的年度报告年份：
+  /// 每年 12 月 20 日起才进入当年报告季，此前均锁定上一年（避免 1 月误切新年）。
+  static int resolvePromptTargetYearFor(DateTime dt) {
+    if (dt.month == seasonStartMonth && dt.day >= seasonStartDay) {
+      return dt.year;
+    }
+    return dt.year - 1;
+  }
+
+  /// 静态入口显隐门控：仅在非安全模式且处于 12/20 ~ 次年 01/31 窗口内展示。
+  static bool shouldShowEntryAt({
+    required bool isSafeMode,
+    required DateTime now,
+  }) {
+    return !isSafeMode && isWithinSeasonAt(now);
+  }
 
   final String? Function(String key) _readString;
   final Future<bool>? Function(String key, String value) _writeString;
@@ -117,17 +165,24 @@ class AnnualReportDiscoveryStore {
     revision.value++;
   }
 
-  /// 计算冷启动引导与历史页横幅的目标年份：
-  /// - 12 月看当年；
-  /// - 1 月看上年；
-  /// - 2–11 月优先看上年（若上年尚未翻开即可提示）。
-  int resolvePromptTargetYear([DateTime? now]) {
-    final dt = now ?? _clock();
-    if (dt.month == 12) {
-      return dt.year;
-    }
-    return dt.year - 1;
+  /// 判断当前（或指定日期）是否处于年度报告展示窗口（12/20 ~ 次年 01/31）。
+  bool isWithinSeason([DateTime? now]) => isWithinSeasonAt(now ?? _clock());
+
+  /// 返回当前（或指定日期）生效的当季年度报告年份；窗口外（2/1 ~ 12/19）返回 `null`。
+  int? resolveActiveSeasonYear([DateTime? now]) =>
+      resolveActiveSeasonYearAt(now ?? _clock());
+
+  /// 统一 UI 入口显隐判断（非安全模式且处于展示窗口内）。
+  bool shouldShowEntry({
+    required bool isSafeMode,
+    DateTime? now,
+  }) {
+    return shouldShowEntryAt(isSafeMode: isSafeMode, now: now ?? _clock());
   }
+
+  /// 计算目标报告年份：`12/20 ~ 12/31` 返回当年，其余日期返回上一年。
+  int resolvePromptTargetYear([DateTime? now]) =>
+      resolvePromptTargetYearFor(now ?? _clock());
 
   bool isYearOpened(int year) => load().openedYears.contains(year);
 
@@ -148,6 +203,10 @@ class AnnualReportDiscoveryStore {
     DateTime? now,
   }) {
     if (isSafeMode) {
+      return false;
+    }
+    final seasonYear = resolveActiveSeasonYear(now);
+    if (seasonYear == null || targetYear != seasonYear) {
       return false;
     }
     if (recordCount < minRecordsForPrompt) {

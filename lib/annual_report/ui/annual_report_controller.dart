@@ -22,9 +22,15 @@ class AnnualReportController extends GetxController {
     this.displayNameOverride,
     this.isSafeModeOverride,
     this.autoLoad = true,
-  }) : _injectedRepository = repository;
+    DateTime Function()? clock,
+  })  : _injectedRepository = repository,
+        _clock = clock ?? DateTime.now {
+    selectedYear.value = initialYear ??
+        AnnualReportDiscoveryStore.resolvePromptTargetYearFor(_clock());
+  }
 
   final AnnualReportRepository? _injectedRepository;
+  final DateTime Function() _clock;
   final int? initialYear;
   final bool? isLoggedInOverride;
   final String? memberIdOverride;
@@ -46,7 +52,8 @@ class AnnualReportController extends GetxController {
 
   // --- 年份与数据源 ---
   final RxList<int> availableYears = <int>[].obs;
-  final RxInt selectedYear = DateTime.now().year.obs;
+  final RxInt selectedYear =
+      AnnualReportDiscoveryStore.resolvePromptTargetYearFor(DateTime.now()).obs;
   final RxBool allowCloudSync = false.obs;
   final Rx<AnnualReportDataMode> activeDataMode =
       AnnualReportDataMode.offline.obs;
@@ -163,15 +170,25 @@ class AnnualReportController extends GetxController {
     isLoading.value = true;
     errorMessage.value = null;
     try {
+      final now = _clock();
+      final maxReportableYear =
+          AnnualReportDiscoveryStore.resolvePromptTargetYearFor(now);
       final yearsInfo = await repository.getAvailableYears(memberId: memberId);
-      final sortedYears = yearsInfo.years.isNotEmpty
+      final allowAboveMax =
+          initialYear != null && initialYear! > maxReportableYear;
+      final filteredYears = allowAboveMax
           ? yearsInfo.years
-          : <int>[DateTime.now().year];
+          : yearsInfo.years.where((y) => y <= maxReportableYear).toList();
+      final sortedYears = filteredYears.isNotEmpty
+          ? filteredYears
+          : <int>[initialYear ?? maxReportableYear];
       availableYears.assignAll(sortedYears);
 
       if (initialYear != null) {
         selectedYear.value = initialYear!;
-      } else if (!sortedYears.contains(selectedYear.value)) {
+      } else if (sortedYears.contains(maxReportableYear)) {
+        selectedYear.value = maxReportableYear;
+      } else {
         selectedYear.value = sortedYears.first;
       }
 
