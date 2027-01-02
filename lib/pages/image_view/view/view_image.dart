@@ -36,6 +36,7 @@ class ViewImage extends StatefulWidget {
     this.mode = ExtendedImageMode.gesture,
     this.enableSlideOutPage = true,
     this.imageSizeChanged,
+    @visibleForTesting this.networkImageProviderBuilder,
   });
 
   final int imageSer;
@@ -44,6 +45,8 @@ class ViewImage extends StatefulWidget {
   final ExtendedImageMode mode;
   final bool enableSlideOutPage;
   final ValueChanged<Size>? imageSizeChanged;
+  @visibleForTesting
+  final ImageProvider Function(GalleryImage image)? networkImageProviderBuilder;
 
   @override
   State<ViewImage> createState() => _ViewImageState();
@@ -439,8 +442,14 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
   }
 
   /// 本地图片文件 构建Widget
-  Widget fileImage(String path) {
+  Widget fileImage(
+    String path, {
+    int? reloadGeneration,
+    int? paginationGeneration,
+  }) {
     final Size size = MediaQuery.of(context).size;
+    final int boundPaginationGen =
+        paginationGeneration ?? controller.paginationGeneration;
 
     Widget? loadStateChanged(ExtendedImageState state) {
       final ImageInfo? imageInfo = state.extendedImageInfo;
@@ -471,7 +480,11 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
           );
         }
 
-        controller.onLoadCompleted(widget.imageSer);
+        controller.onLoadCompletedForGeneration(
+          widget.imageSer,
+          reloadGeneration: reloadGeneration,
+          paginationGeneration: boundPaginationGen,
+        );
 
         return controller.vState.viewMode != ViewMode.topToBottom
             ? Hero(
@@ -719,8 +732,17 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
     }
 
     logger.t('return FutureBuilder ser:${widget.imageSer}');
+    final Future<GalleryImage?>? currentFuture =
+        controller.imageFutureMap[widget.imageSer];
+    final int boundReloadGen =
+        (currentFuture != null
+            ? controller.reloadGenerationForFuture(currentFuture)
+            : null) ??
+        controller.reloadGenerationFor(widget.imageSer);
+    final int boundPaginationGen = controller.paginationGeneration;
+
     return FutureBuilder<GalleryImage?>(
-      future: controller.imageFutureMap[widget.imageSer],
+      future: currentFuture,
       builder: (context, snapshot) {
         logger.d(
           'FutureBuilder ser:${widget.imageSer}, snapshot.connectionState: ${snapshot.connectionState}',
@@ -742,7 +764,11 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
           case ConnectionState.done:
             if (snapshot.hasError || snapshot.data == null) {
               logger.e('${snapshot.error}\n${snapshot.stackTrace}');
-              return _buildErr(snapshot.error);
+              return _buildErr(
+                snapshot.error,
+                reloadGeneration: boundReloadGen,
+                paginationGeneration: boundPaginationGen,
+              );
             }
             final GalleryImage? imageData = snapshot.data;
 
@@ -762,7 +788,11 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
                 imageCallback: (image) =>
                     image.copyWith(filePath: imageData?.filePath.oN),
               );
-              return fileImage(imageData!.filePath!);
+              return fileImage(
+                imageData!.filePath!,
+                reloadGeneration: boundReloadGen,
+                paginationGeneration: boundPaginationGen,
+              );
             }
 
             if (imageData?.tempPath?.isNotEmpty ?? false) {
@@ -772,12 +802,23 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
                 imageCallback: (image) =>
                     image.copyWith(tempPath: imageData?.tempPath.oN),
               );
-              return fileImage(imageData!.tempPath!);
+              return fileImage(
+                imageData!.tempPath!,
+                reloadGeneration: boundReloadGen,
+                paginationGeneration: boundPaginationGen,
+              );
             }
 
             // 常规情况 加载网络图片
             // 图片加载完成
             void onLoadCompleted(ExtendedImageState state) {
+              if (!controller.isCallbackGenerationCurrent(
+                widget.imageSer,
+                reloadGeneration: boundReloadGen,
+                paginationGeneration: boundPaginationGen,
+              )) {
+                return;
+              }
               final ImageInfo? imageInfo = state.extendedImageInfo;
               _latestImagePixelSize = Size(
                 imageInfo!.image.width.toDouble(),
@@ -811,55 +852,31 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
                 }
               }
 
-              controller.onLoadCompleted(widget.imageSer);
+              controller.onLoadCompletedForGeneration(
+                widget.imageSer,
+                reloadGeneration: boundReloadGen,
+                paginationGeneration: boundPaginationGen,
+              );
             }
 
-            // if (kReleaseMode) {
-            //   logger.d('ImageExt');
-            //   return ImageExt(
-            //     url: imageData?.imageUrl ?? '',
-            //     onDoubleTap: widget.enableDoubleTap ? _onDoubleTap : null,
-            //     ser: widget.imageSer,
-            //     mode: widget.mode,
-            //     enableSlideOutPage: widget.enableSlideOutPage,
-            //     reloadImage: () =>
-            //         controller.reloadImage(widget.imageSer, changeSource: true),
-            //     fadeAnimationController: _fadeAnimationController,
-            //     initGestureConfigHandler: _initGestureConfigHandler,
-            //     onLoadCompleted: onLoadCompleted,
-            //   );
-            // }
-
             logger.t('ImageExtProvider, imageUrl: ${imageData?.imageUrl}');
+            final ImageProvider resolvedProvider =
+                (widget.networkImageProviderBuilder != null &&
+                    imageData != null)
+                ? widget.networkImageProviderBuilder!(imageData)
+                : ExtendedResizeImage.resizeIfNeeded(
+                    provider: ExtendedNetworkImageProvider(
+                      imageData?.imageUrl ?? '',
+                      timeLimit: const Duration(seconds: 5),
+                      cache: true,
+                      retries: 2,
+                      timeRetry: const Duration(seconds: 2),
+                      printError: true,
+                      cacheKey: imageData?.cacheKey,
+                    ),
+                  );
             Widget image = ImageExtProvider(
-              image: ExtendedResizeImage.resizeIfNeeded(
-                provider: ExtendedNetworkImageProvider(
-                  imageData?.imageUrl ?? '',
-                  timeLimit: const Duration(seconds: 5),
-                  cache: true,
-                  retries: 2,
-                  timeRetry: const Duration(seconds: 2),
-                  printError: true,
-                  cacheKey: imageData?.cacheKey,
-                ),
-                // provider: getEhImageProvider(
-                //   imageData?.imageUrl ?? '',
-                //   ser: widget.imageSer,
-                // ),
-              ),
-              // image: getEhImageProvider(
-              //   imageData?.imageUrl ?? '',
-              //   ser: widget.imageSer,
-              // ),
-              // image: EhCheckHideImage(
-              //   checkQRCodeHide: checkQRCodeHide,
-              //   checkPHashHide: checkPHashHide,
-              //   imageProvider: ExtendedNetworkImageProvider(
-              //     imageData?.imageUrl ?? '',
-              //     timeLimit: const Duration(seconds: 10),
-              //     cache: true,
-              //   ),
-              // ),
+              image: resolvedProvider,
               onDoubleTap: widget.enableDoubleTap ? _onDoubleTap : null,
               ser: widget.imageSer,
               mode: widget.mode,
@@ -869,6 +886,8 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
               fadeAnimationController: _fadeAnimationController,
               initGestureConfigHandler: _initGestureConfigHandler,
               onLoadCompleted: onLoadCompleted,
+              reloadGeneration: boundReloadGen,
+              paginationGeneration: boundPaginationGen,
             );
 
             return image;
@@ -877,7 +896,11 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildErr(Object? e) {
+  Widget _buildErr(
+    Object? e, {
+    int? reloadGeneration,
+    int? paginationGeneration,
+  }) {
     String errInfo = '';
     logger.e('${e.runtimeType}');
     if (e is DioException) {
@@ -889,7 +912,11 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
       logger.e('$ehErr');
       errInfo = ehErr.type.toString();
       if (ehErr.type == EhErrorType.image509) {
-        controller.markImage509(widget.imageSer);
+        controller.markImage509(
+          widget.imageSer,
+          reloadGeneration: reloadGeneration,
+          paginationGeneration: paginationGeneration,
+        );
         return ViewErr509(
           ser: widget.imageSer,
           onReload: () => controller.reloadImage(
@@ -906,6 +933,20 @@ class _ViewImageState extends State<ViewImage> with TickerProviderStateMixin {
       }
     } else {
       errInfo = e.toString();
+    }
+
+    if (!controller.isCallbackGenerationCurrent(
+      widget.imageSer,
+      reloadGeneration: reloadGeneration,
+      paginationGeneration: paginationGeneration,
+    )) {
+      return ViewLoading(
+        debugLabel: '陈旧错误等待新重载',
+        ser: widget.imageSer,
+        duration: vState.viewMode != ViewMode.topToBottom
+            ? const Duration(milliseconds: 100)
+            : null,
+      );
     }
 
     final bool scheduled = controller.scheduleAutoRetry(
