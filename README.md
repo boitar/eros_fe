@@ -5,7 +5,7 @@ A cross-platform unofficial E-Hentai / ExHentai client built with Flutter, nativ
 
 This repository is a deeply reworked personal fork of [erosTeam/eros_fe](https://github.com/erosTeam/eros_fe). The `custom` branch systematically rebuilds the app around a modern Liquid Glass design system, native multi-platform interactions, built-in Direct Connection (SNI bypass / DoH), end-to-end favorites & gallery management, account assets & quota UX, and dual-channel automated releases.
 
-- **Current Stable Release:** [`v1.13.3`](https://github.com/boitar/eros_fe/releases/latest)
+- **Current Stable Release:** [`v1.14.0`](https://github.com/boitar/eros_fe/releases/latest)
 - **Latest Nightly Build:** [GitHub Releases](https://github.com/boitar/eros_fe/releases) (switch channels anytime in **Settings › About**)
 - **iOS Bundle ID:** `cn.honjow.fehv`
 
@@ -74,6 +74,7 @@ The native vertical bars sit on the right edge.
 
 | Version | Date | Key Highlights |
 | --- | --- | --- |
+| [**v1.14.0**](https://github.com/boitar/eros_fe/releases/tag/v1.14.0) | 2027-01-02 | Launches the all-new Annual Reading Report (#54): instant offline aggregation & incremental cross-device cloud favorite sync, Darkroom editorial paper themes/3-level privacy & uncropped covers, 24-hour late-night dial & Top 5 core triggers offline commentary, physics pinball sync arena, Dec 20 – Jan 31 seasonal window, phone/iPhone Duo/tablet multi-form-factor layout & 3-mode high-res PNG export |
 | [**v1.13.3**](https://github.com/boitar/eros_fe/releases/tag/v1.13.3) | 2026-12-29 | Fixes Android release on-device image translation first-inference crash & adds automated release package checks (Fixes #59, #60); unifies macOS app bundle/display name & menus as `Eros-FE` and fixes full-screen reader white top strip occlusion (Fixes #55, #56) |
 | [**v1.13.2**](https://github.com/boitar/eros_fe/releases/tag/v1.13.2) | 2026-12-28 | Fixes repeated search text loss & stuck keyboard and adds full-screen back swipe in search (Fixes #44, #45, #49); fixes reader translate button hide toggle & adds Korean image translation (Fixes #46, #48); splits One-Step Favorite & Rule Favorite into independent settings (Fixes #47, #50) |
 | [**v1.13.1**](https://github.com/boitar/eros_fe/releases/tag/v1.13.1) | 2026-12-25 | Full-screen right-swipe back for vertical reading, gallery details & all 4 sub-pages, shorter reader slide-out threshold with fling/reverse cancel (Fixes #39, #40); portrait favorite sheet & centered overlay safe-area and keyboard spacing fix (#41) |
@@ -86,6 +87,15 @@ The native vertical bars sit on the right edge.
 | [**v1.10.1**](https://github.com/boitar/eros_fe/releases/tag/v1.10.1) | 2026-11-11 | "Show Full Title" mode displaying event/circle prefix, main title, and subtitle on separate lines |
 | **v1.10.0-nightly** | 2026-11-10 | First cross-platform launch of the redesigned UI & Liquid Glass system on Android and desktop (macOS / Windows) |
 | **v1.9.2+566 (custom)** | 2026-10-16 – 11-03 | Integrated 11 foundational fix modules from upstream `master`, built iOS 27.1 native shell, iPhone Duo adaptive layout & UI P1–P5 redesign |
+
+### 2027-01-02: v1.14.0, Annual Reading Report
+
+Tag: `v1.14.0` ([release](https://github.com/boitar/eros_fe/releases/tag/v1.14.0)).
+
+- **Instant offline aggregation & incremental cross-device cloud favorite sync ([#54](https://github.com/boitar/eros_fe/pull/54)):** Opens immediately by aggregating local history, reading progress, downloads, and local favorites offline; optionally runs incremental cloud sync across all 10 favorite categories and notes to fuse cross-device reading footprints from prior devices.
+- **Darkroom editorial themes, uncropped gallery covers & 3-level privacy:** Ships with four editorial paper themes (Darkroom Crimson Foil, Midnight Indigo, Washi Editorial, Gallery White) and three privacy levels (Explicit, Soft Blur, Safe Mode); frames covers with full uncropped double-layer gallery presentation alongside a 3D fanned book deck, 3D perspective crimson-gold foil summary card, and three 3D page-turn transitions (Stack, Flip, Curtain).
+- **24-hour late-night dial, Top 5 core triggers offline commentary & physics pinball sync arena:** Charts daily reading rhythm and late-night peaks on a precision 24-hour dial with a dual-tone monthly firepower curve (backed by 30-minute local session merging that filters out lock-screen inflation); filters generic noise tags to surface Top 5 core triggers, Top 3 guilty-pleasure reads, and personalized annual titles/commentary from a local offline tag dictionary; turns incoming synced gallery covers into live pinballs in a built-in dual-flipper physics pinball arena while syncing.
+- **Dec 20 – Jan 31 seasonal window, multi-form-factor layout & 3-mode high-res PNG export:** Automatically presents the seasonal entry from **December 20 through January 31** and locks onto the closing year across New Year's Day; adapts across phones, iPhone Duo postures (cover display, unfolded, book-folded, tabletop), tablets, and desktops, with one-tap high-resolution PNG export in Compact Card, Full Vertical Long Image, and Landscape Dual-Column Panorama layouts preserving theme and privacy settings.
 
 ### 2026-12-29: v1.13.3, Android image translation first-inference crash fix, macOS `Eros-FE` app naming & full-screen reader fix
 
