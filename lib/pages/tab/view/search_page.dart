@@ -78,7 +78,8 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
   TabNavigationStack? _observedTabStack;
   bool _isSplitPane = false;
   bool _wasRouteCurrent = true;
-  bool _wasCoveredByDetail = false;
+  bool _routeInDetailStack = false;
+  bool _wasCoveredByOtherPane = false;
   Worker? _selectionKeyboardWorker;
 
   GlobalKey centerKey = GlobalKey();
@@ -195,16 +196,44 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
     }
   }
 
+  bool _isRouteInDetailStack(TabNavigationStack stack) {
+    final route = _observedRoute;
+    if (route == null) {
+      return false;
+    }
+    if (stack.detailObserver.history.contains(route)) {
+      _routeInDetailStack = true;
+      return true;
+    }
+    if (stack.primaryObserver.history.contains(route)) {
+      _routeInDetailStack = false;
+      return false;
+    }
+    return _routeInDetailStack;
+  }
+
   void _syncDetailCoverage() {
     if (!mounted) {
       return;
     }
-    final coveredByDetail =
-        !_isSplitPane && (_observedTabStack?.detailOnTop ?? false);
-    final becameCoveredByDetail = !_wasCoveredByDetail && coveredByDetail;
-    _wasCoveredByDetail = coveredByDetail;
-    if (becameCoveredByDetail ||
-        (coveredByDetail && controller.searchFocusNode.hasFocus)) {
+    final tabStack = _observedTabStack;
+    final bool coveredByOtherPane;
+    if (_isSplitPane || tabStack == null) {
+      coveredByOtherPane = false;
+    } else if (_isRouteInDetailStack(tabStack)) {
+      // Search pushed onto the detail navigator (e.g. tapping a tag/uploader
+      // from a gallery detail page in single-column mode) owns the top pane
+      // while detailOnTop is true; it is covered only when the primary stack
+      // takes over the top pane. Same-stack pushes above it are handled by
+      // route.isCurrent in didChangeDependencies().
+      coveredByOtherPane = !tabStack.detailOnTop;
+    } else {
+      coveredByOtherPane = tabStack.detailOnTop;
+    }
+    final becameCovered = !_wasCoveredByOtherPane && coveredByOtherPane;
+    _wasCoveredByOtherPane = coveredByOtherPane;
+    if (becameCovered ||
+        (coveredByOtherPane && controller.searchFocusNode.hasFocus)) {
       controller.dismissKeyboard(
         hidePlatformKeyboard: controller.searchFocusNode.hasFocus,
       );
@@ -215,8 +244,10 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _isSplitPane = BrowsePaneScope.isSplit(context);
+    var routeOrStackChanged = false;
     final route = ModalRoute.of(context);
     if (!identical(route, _observedRoute)) {
+      routeOrStackChanged = true;
       if (_observedRoute != null) {
         GallerySearchPage._selectingRoutes.remove(_observedRoute);
       }
@@ -240,13 +271,23 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
     }
     final tabStack = TabNavigationScope.maybeOf(context);
     if (!identical(tabStack, _observedTabStack)) {
+      routeOrStackChanged = true;
+      _observedTabStack?.primaryObserver.revision.removeListener(
+        _syncDetailCoverage,
+      );
       _observedTabStack?.detailObserver.revision.removeListener(
         _syncDetailCoverage,
       );
       _observedTabStack = tabStack;
+      _observedTabStack?.primaryObserver.revision.addListener(
+        _syncDetailCoverage,
+      );
       _observedTabStack?.detailObserver.revision.addListener(
         _syncDetailCoverage,
       );
+    }
+    if (routeOrStackChanged) {
+      _routeInDetailStack = false;
     }
     _syncDetailCoverage();
   }
@@ -266,10 +307,14 @@ class _GallerySearchPageState extends State<GallerySearchPage> {
       _onRouteAnimationStatusChanged,
     );
     _observedRoute = null;
+    _observedTabStack?.primaryObserver.revision.removeListener(
+      _syncDetailCoverage,
+    );
     _observedTabStack?.detailObserver.revision.removeListener(
       _syncDetailCoverage,
     );
     _observedTabStack = null;
+    _routeInDetailStack = false;
     _selectionKeyboardWorker?.dispose();
     _selectionKeyboardWorker = null;
     controller.dismissKeyboard();

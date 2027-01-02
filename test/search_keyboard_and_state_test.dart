@@ -3,6 +3,7 @@
 
 import 'dart:async';
 
+import 'package:eros_fe/adaptive/adaptive_environment.dart';
 import 'package:eros_fe/adaptive/browse_layout.dart';
 import 'package:eros_fe/adaptive/native_navigation.dart';
 import 'package:eros_fe/adaptive/tab_navigation.dart';
@@ -924,6 +925,292 @@ void main() {
       await tester.pump(const Duration(milliseconds: 550));
       expect(controller.textIsGalleryUrl, isFalse);
       expect(openLinkBtnFinder, findsNothing);
+    },
+  );
+
+  testWidgets(
+    'single-column GallerySearchPage on detail stack (tag search from gallery detail) keeps focus across keyboard insets updates and supports editing/submitting and clean pop',
+    (WidgetTester tester) async {
+      final keyboardInsets = ValueNotifier<EdgeInsets>(EdgeInsets.zero);
+      addTearDown(keyboardInsets.dispose);
+
+      final controller = Get.put<SearchPageController>(
+        _TestSearchController(
+          tag: 'detail-tag-search',
+          repository: SearchRepository(searchText: 'female:catgirl\$'),
+          fakeResults: _sampleGalleries(3),
+        ),
+        tag: 'detail-tag-search',
+      ) as _TestSearchController;
+
+      final galleryCommentFocus = FocusNode();
+      final galleryCommentText = TextEditingController();
+      addTearDown(() {
+        galleryCommentFocus.dispose();
+        galleryCommentText.dispose();
+      });
+
+      final textInputMethods = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.textInput,
+        (MethodCall call) async {
+          textInputMethods.add(call.method);
+          return null;
+        },
+      );
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.textInput,
+          null,
+        );
+      });
+
+      final stack = TabNavigationStack('gallery', 201, 202);
+      final detailNavKey = GlobalKey<NavigatorState>();
+
+      await tester.pumpWidget(
+        _app(
+          home: ValueListenableBuilder<EdgeInsets>(
+            valueListenable: keyboardInsets,
+            builder: (BuildContext context, EdgeInsets insets, Widget? child) {
+              const size = Size(390, 844);
+              return MediaQuery(
+                data: MediaQueryData(
+                  size: size,
+                  viewInsets: insets,
+                ),
+                child: AdaptiveEnvironmentScope(
+                  snapshot: AdaptiveEnvironmentSnapshot(
+                    size: size,
+                    viewInsets: insets,
+                  ),
+                  child: child!,
+                ),
+              );
+            },
+            child: TabNavigationScope(
+              stack: stack,
+              child: BrowsePaneScope(
+                split: false,
+                child: Navigator(
+                  key: detailNavKey,
+                  observers: <NavigatorObserver>[stack.detailObserver],
+                  onGenerateRoute: (RouteSettings settings) =>
+                      CupertinoPageRoute<void>(
+                    settings: const RouteSettings(name: '/empty'),
+                    builder: (_) => const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Push a gallery detail page onto the detail stack (making detailOnTop true).
+      detailNavKey.currentState!.push(
+        CupertinoPageRoute<void>(
+          settings: const RouteSettings(name: '/galleryPage'),
+          builder: (_) => CupertinoPageScaffold(
+            child: Center(
+              child: CupertinoTextField(
+                key: const ValueKey<String>('gallery.detailInput'),
+                controller: galleryCommentText,
+                focusNode: galleryCommentFocus,
+                placeholder: 'Gallery detail comment',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(stack.detailOnTop, isTrue);
+
+      // Simulate tapping a tag on the gallery detail page: single-column
+      // listNavigatorId pushes GallerySearchPage onto the same detail stack.
+      detailNavKey.currentState!.push(
+        CupertinoPageRoute<void>(
+          settings: const RouteSettings(name: '/search'),
+          builder: (_) => const ControllerTagScope(
+            snapshot: ControllerTagSnapshot(searchTag: 'detail-tag-search'),
+            child: GallerySearchPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      controller.searchTextController.text = 'female:catgirl\$';
+      await tester.pump();
+      expect(stack.detailOnTop, isTrue);
+      expect(stack.detailObserver.history.length, 3);
+
+      // Tap the top search field; keyboard opens and updates MediaQuery +
+      // AdaptiveEnvironmentScope (triggering didChangeDependencies).
+      textInputMethods.clear();
+      await tester.tap(find.byType(CupertinoTextField));
+      await tester.pump();
+      expect(controller.searchFocusNode.hasFocus, isTrue);
+
+      keyboardInsets.value = const EdgeInsets.only(bottom: 336);
+      KeyboardVisibilityTesting.setVisibilityForTesting(true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(
+        controller.searchFocusNode.hasFocus,
+        isTrue,
+        reason:
+            'GallerySearchPage on detail stack must not self-dismiss focus when detailOnTop is true',
+      );
+      expect(
+        textInputMethods,
+        isNot(contains('TextInput.hide')),
+        reason:
+            'Opening keyboard on detail-stack GallerySearchPage must not call TextInput.hide',
+      );
+
+      // User can continue typing and submit a follow-up search.
+      await tester.enterText(
+        find.byType(CupertinoTextField),
+        'female:fox_girl\$',
+      );
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+
+      expect(controller.searchTextController.text, 'female:fox_girl\$');
+      expect(controller.listType, ListType.gallery);
+      expect(controller.fetchedQueries, <String>['female:fox_girl\$']);
+      expect(controller.searchFocusNode.hasFocus, isFalse);
+
+      // Popping search back to the gallery detail page must not throw or
+      // interfere with focusing an input on the revealed gallery detail page.
+      keyboardInsets.value = EdgeInsets.zero;
+      KeyboardVisibilityTesting.setVisibilityForTesting(false);
+      detailNavKey.currentState!.pop();
+      await tester.pumpAndSettle();
+
+      expect(stack.detailOnTop, isTrue);
+      await tester.tap(find.byKey(const ValueKey<String>('gallery.detailInput')));
+      await tester.pumpAndSettle();
+      expect(galleryCommentFocus.hasFocus, isTrue);
+    },
+  );
+
+  testWidgets(
+    'single-column GallerySearchPage on detail stack releases focus when covered by same-stack push or when primary stack takes over',
+    (WidgetTester tester) async {
+      final controller = Get.put<SearchPageController>(
+        _TestSearchController(
+          tag: 'detail-stack-cover',
+          repository: SearchRepository(),
+        ),
+        tag: 'detail-stack-cover',
+      );
+      final pushedInputFocus = FocusNode();
+      final pushedInputText = TextEditingController();
+      addTearDown(() {
+        pushedInputFocus.dispose();
+        pushedInputText.dispose();
+      });
+
+      final stack = TabNavigationStack('gallery', 203, 204);
+      final detailNavKey = GlobalKey<NavigatorState>();
+
+      // Seed primary root route so primaryObserver matches real app layout.
+      final primaryRoot = CupertinoPageRoute<void>(
+        settings: const RouteSettings(name: '/gallery'),
+        builder: (_) => const SizedBox.shrink(),
+      );
+      stack.primaryObserver.didPush(primaryRoot, null);
+
+      await tester.pumpWidget(
+        _app(
+          home: TabNavigationScope(
+            stack: stack,
+            child: BrowsePaneScope(
+              split: false,
+              child: Navigator(
+                key: detailNavKey,
+                observers: <NavigatorObserver>[stack.detailObserver],
+                onGenerateRoute: (RouteSettings settings) =>
+                    CupertinoPageRoute<void>(
+                  settings: const RouteSettings(name: '/empty'),
+                  builder: (_) => const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Push gallery detail then GallerySearchPage onto the detail stack.
+      detailNavKey.currentState!.push(
+        CupertinoPageRoute<void>(
+          settings: const RouteSettings(name: '/galleryPage'),
+          builder: (_) => const SizedBox.shrink(),
+        ),
+      );
+      detailNavKey.currentState!.push(
+        CupertinoPageRoute<void>(
+          settings: const RouteSettings(name: '/search'),
+          builder: (_) => const ControllerTagScope(
+            snapshot: ControllerTagSnapshot(searchTag: 'detail-stack-cover'),
+            child: GallerySearchPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(stack.detailOnTop, isTrue);
+
+      // 1) Pushing another route above GallerySearchPage on the same detail
+      //    stack (isCurrent == false) releases search focus and leaves the
+      //    foreground input undisturbed.
+      await tester.tap(find.byType(CupertinoTextField));
+      await tester.pump();
+      expect(controller.searchFocusNode.hasFocus, isTrue);
+
+      detailNavKey.currentState!.push(
+        CupertinoPageRoute<void>(
+          settings: const RouteSettings(name: '/galleryPage'),
+          builder: (_) => CupertinoPageScaffold(
+            child: Center(
+              child: CupertinoTextField(
+                key: const ValueKey<String>('pushed.galleryInput'),
+                controller: pushedInputText,
+                focusNode: pushedInputFocus,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(controller.searchFocusNode.hasFocus, isFalse);
+
+      await tester.tap(find.byKey(const ValueKey<String>('pushed.galleryInput')));
+      await tester.pumpAndSettle();
+      expect(pushedInputFocus.hasFocus, isTrue);
+
+      // Pop back to detail-stack GallerySearchPage and re-focus.
+      detailNavKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(CupertinoTextField));
+      await tester.pump();
+      expect(controller.searchFocusNode.hasFocus, isTrue);
+
+      // 2) When primary stack takes over the top pane (detailOnTop -> false),
+      //    detail-stack GallerySearchPage releases focus cleanly.
+      final primaryPushed = CupertinoPageRoute<void>(
+        settings: const RouteSettings(name: '/search'),
+        builder: (_) => const SizedBox.shrink(),
+      );
+      stack.primaryObserver.didPush(primaryPushed, primaryRoot);
+      await tester.pumpAndSettle();
+
+      expect(stack.detailOnTop, isFalse);
+      expect(controller.searchFocusNode.hasFocus, isFalse);
     },
   );
 }
