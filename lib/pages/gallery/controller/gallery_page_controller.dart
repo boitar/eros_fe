@@ -505,13 +505,37 @@ class GalleryPageController extends GetxController
     );
   }
 
+  /// Updates gallery comments in place (e.g. directly from a comment POST HTML
+  /// response) without triggering a redundant full gallery detail reload.
+  void applyComments(List<GalleryComment> comments) {
+    gState.comments(comments);
+    final current = gState.galleryProvider;
+    if (current != null) {
+      final updated = current.copyWith(galleryComment: comments.oN);
+      gState.galleryProvider = updated;
+      final gid = updated.gid;
+      if (gid != null && gid.isNotEmpty) {
+        final cached = _galleryCacheController.getGalleryProviderCache(gid);
+        _galleryCacheController.setGalleryProviderCache(
+          gid,
+          (cached ?? updated).copyWith(galleryComment: comments.oN),
+        );
+      }
+    }
+    update([GetIds.PAGE_VIEW_HEADER]);
+    gState.itemController?.update([gState.gid]);
+  }
+
   // 刷新重载
   Future<void> _reloadData() async {
     gState.isRefresh = true;
-    try {
-      Get.find<TorrentController>(tag: controllerTag).isRefresh = true;
-    } catch (e) {
-      logger.e('$e');
+    if (Get.isRegistered<TorrentController>(tag: controllerTag) &&
+        !Get.isPrepared<TorrentController>(tag: controllerTag)) {
+      try {
+        Get.find<TorrentController>(tag: controllerTag).isRefresh = true;
+      } catch (e) {
+        logger.e('$e');
+      }
     }
     await _loadData(refresh: true, showError: false);
   }

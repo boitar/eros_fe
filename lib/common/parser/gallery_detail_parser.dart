@@ -46,6 +46,25 @@ String parseErrGallery(String response) {
   return msg;
 }
 
+/// Extracts inline comment submission error message from `#cdiv p.br` when
+/// E-Hentai rejects a posted or edited comment (e.g. posting cooldown or
+/// validation error) while still returning HTTP 200 gallery HTML.
+String? parseGalleryCommentError(Document document) {
+  final Element? cdiv = document.querySelector('#cdiv');
+  if (cdiv == null) {
+    return null;
+  }
+  final List<String> messages = cdiv
+      .querySelectorAll('p.br')
+      .map((Element e) => e.text.trim())
+      .where((String text) => text.isNotEmpty)
+      .toList();
+  if (messages.isEmpty) {
+    return null;
+  }
+  return messages.join('\n');
+}
+
 // 评论解析
 List<GalleryComment> parseGalleryComment(Document document) {
   // 全部评论数据
@@ -58,14 +77,15 @@ List<GalleryComment> parseGalleryComment(Document document) {
       final childrenElms = userElm?.children;
 
       // 评论人
-      final Element? postElem = childrenElms?[0];
+      final Element? postElem = childrenElms?.firstOrNull;
       final String postName = postElem?.text.trim() ?? '';
 
       final Element? userIndexElm =
-          comment.querySelector('div.c2 > div.c3 > a:nth-child(3)');
+          userElm?.querySelector('a[href*="showuser="]') ??
+              comment.querySelector('div.c2 > div.c3 > a:nth-child(3)');
 
       final String userIndex = userIndexElm?.attributes['href']?.trim() ?? '';
-      final String userId = RegExp(r'.+index\.php\?showuser=(\d+)')
+      final String userId = RegExp(r'[?&]showuser=(\d+)')
               .firstMatch(userIndex)
               ?.group(1) ??
           '';
