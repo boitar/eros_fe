@@ -107,7 +107,7 @@ class _CommentPageState extends State<CommentPage>
                   right: kPadding,
                   bottom: _kComposerHeight +
                       _kComposerMargin * 2 +
-                      context.mediaQueryPadding.bottom),
+                      MediaQuery.paddingOf(context).bottom),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
@@ -315,7 +315,7 @@ class _CommentPageState extends State<CommentPage>
       valueListenable: controller.commentTextController,
       builder: (context, value, _) => Obx(() {
         final confirming = controller.isEditStat || controller.isReptyStat;
-        final enabled = value.text.trim().isNotEmpty;
+        final enabled = value.text.trim().isNotEmpty && !controller.isSending;
         final accent = CupertinoTheme.of(context).primaryColor;
         return CupertinoButton(
           padding: const EdgeInsets.all(6),

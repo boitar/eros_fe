@@ -9,6 +9,7 @@ import 'package:eros_fe/common/controller/favorite_state_store.dart';
 import 'package:eros_fe/common/controller/gallerycache_controller.dart';
 import 'package:eros_fe/common/controller/user_controller.dart';
 import 'package:eros_fe/common/parser/eh_parser.dart';
+import 'package:eros_fe/common/service/theme_service.dart';
 import 'package:eros_fe/component/exception/error.dart';
 import 'package:eros_fe/index.dart';
 import 'package:eros_fe/models/gallery_stats.dart';
@@ -1020,6 +1021,118 @@ Future<bool> uploadAvatarToForum(String filePath, {
   throw EhError(error: result.message ?? 'Avatar upload failed');
 }
 
+const String kCommentTooShortMessage = 'Your comment is too short.';
+
+class PostCommentResult {
+  const PostCommentResult({
+    required this.success,
+    this.comments,
+    this.errorMessage,
+  });
+
+  final bool success;
+
+  /// Parsed comments directly from the POST response `#cdiv` when available.
+  /// Null means the server accepted the request without returning gallery
+  /// comment DOM, so the caller should fall back to refreshing the gallery.
+  final List<GalleryComment>? comments;
+
+  /// Inline error reported by E-Hentai inside `#cdiv p.br`.
+  final String? errorMessage;
+
+  bool get hasParsedComments => comments != null;
+}
+
+Future<PostCommentResult> postCommentWithResult({
+  required String gid,
+  required String token,
+  required String comment,
+  String? commentId,
+  bool isEdit = false,
+  GalleryProvider? inGalleryItem,
+  bool notifyTooShort = true,
+  @visibleForTesting DioHttpClient? httpClient,
+}) async {
+  if (utf8.encode(comment).length < 10) {
+    if (notifyTooShort &&
+        Get.isRegistered<ThemeService>() &&
+        Get.context != null) {
+      showToast(kCommentTooShortMessage);
+    }
+    throw EhError(type: EhErrorType.def, error: kCommentTooShortMessage);
+  }
+
+  final String url = '/g/$gid/$token/';
+  final DioHttpClient dioHttpClient =
+      httpClient ?? DioHttpClient(dioConfig: globalDioConfig);
+
+  final data = <String, dynamic>{
+    isEdit ? 'commenttext_edit' : 'commenttext_new': comment,
+    if (isEdit && commentId != null) 'edit_comment': int.parse(commentId),
+  };
+
+  final DioHttpResponse httpResponse = await dioHttpClient.post(
+    url,
+    data: data,
+    httpTransformer: HttpTransformerBuilder(
+      (response) {
+        final statusCode = response.statusCode;
+        logger.d('statusCode $statusCode');
+        if (statusCode != 200 && statusCode != 302 && statusCode != 303) {
+          return DioHttpResponse<PostCommentResult>.success(
+            const PostCommentResult(success: false),
+          );
+        }
+        final body = response.data;
+        if (statusCode == 200 && body is String && body.isNotEmpty) {
+          final document = parse(body);
+          if (document.querySelector('#cdiv') != null) {
+            final serverError = parseGalleryCommentError(document);
+            if (serverError != null && serverError.isNotEmpty) {
+              return DioHttpResponse<PostCommentResult>.success(
+                PostCommentResult(
+                  success: false,
+                  errorMessage: serverError,
+                ),
+              );
+            }
+            return DioHttpResponse<PostCommentResult>.success(
+              PostCommentResult(
+                success: true,
+                comments: parseGalleryComment(document),
+              ),
+            );
+          }
+        }
+        return DioHttpResponse<PostCommentResult>.success(
+          const PostCommentResult(success: true),
+        );
+      },
+    ),
+    options: textFormOptions(getCacheOptions(refresh: true))
+      ..followRedirects = true
+      ..validateStatus = (status) => (status ?? 0) < 500,
+  );
+
+  if (httpResponse.ok && httpResponse.data is PostCommentResult) {
+    final result = httpResponse.data as PostCommentResult;
+    if (result.errorMessage != null && result.errorMessage!.isNotEmpty) {
+      throw EhError(type: EhErrorType.def, error: result.errorMessage);
+    }
+    if (result.success) {
+      try {
+        for (final base in [EHConst.EH_BASE_URL, EHConst.EX_BASE_URL]) {
+          await Api.cacheOption.store
+              ?.deleteFromPath(RegExp(RegExp.escape('$base/g/$gid/')));
+        }
+      } catch (_) {}
+    }
+    return result;
+  } else {
+    throw httpResponse.error ?? HttpException('error');
+  }
+}
+
 Future<bool?> postComment({
   required String gid,
   required String token,
@@ -1028,40 +1141,15 @@ Future<bool?> postComment({
   bool isEdit = false,
   GalleryProvider? inGalleryItem,
 }) async {
-  if (utf8.encode(comment).length < 10) {
-    showToast('Your comment is too short.');
-    throw EhError(type: EhErrorType.def, error: 'Your comment is too short.');
-  }
-
-  final String url = '/g/$gid/$token';
-  DioHttpClient dioHttpClient = DioHttpClient(dioConfig: globalDioConfig);
-
-  final data = {
-    isEdit ? 'commenttext_edit' : 'commenttext_new': comment,
-    if (isEdit && commentId != null) 'edit_comment': int.parse(commentId),
-  };
-
-  DioHttpResponse httpResponse = await dioHttpClient.post(
-    url,
-    data: data,
-    httpTransformer: HttpTransformerBuilder(
-      (response) {
-        logger.d('statusCode ${response.statusCode}');
-        return DioHttpResponse<bool>.success(response.statusCode == 200 ||
-            response.statusCode == 302 ||
-            response.statusCode == 303);
-      },
-    ),
-    options: textFormOptions(getCacheOptions(refresh: true))
-      ..followRedirects = true
-      ..validateStatus = (status) => (status ?? 0) < 500,
+  final result = await postCommentWithResult(
+    gid: gid,
+    token: token,
+    comment: comment,
+    commentId: commentId,
+    isEdit: isEdit,
+    inGalleryItem: inGalleryItem,
   );
-
-  if (httpResponse.ok && httpResponse.data is bool) {
-    return httpResponse.data as bool;
-  } else {
-    throw httpResponse.error ?? HttpException('error');
-  }
+  return result.success;
 }
 
 Options _favoriteRequestOptions({bool form = false}) =>

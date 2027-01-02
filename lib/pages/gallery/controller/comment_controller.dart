@@ -2,13 +2,17 @@ import 'dart:async';
 
 import 'package:eros_fe/common/controller/user_controller.dart';
 import 'package:eros_fe/common/service/controller_tag_service.dart';
+import 'package:eros_fe/common/service/theme_service.dart';
+import 'package:eros_fe/component/exception/error.dart';
 import 'package:eros_fe/index.dart';
 import 'package:eros_fe/network/api.dart';
+import 'package:eros_fe/network/app_dio/exception.dart';
 import 'package:eros_fe/network/request.dart';
 import 'package:eros_fe/utils/openl/translator_helper.dart';
 import 'package:eros_fe/widget/app_modal.dart';
 import 'package:eros_fe/widget/liquid_glass_popup.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
@@ -24,11 +28,47 @@ enum EditState {
   reptyComment,
 }
 
+typedef CommentPoster = Future<PostCommentResult> Function({
+  required String gid,
+  required String token,
+  required String comment,
+  String? commentId,
+  bool isEdit,
+});
+
 class CommentController extends GetxController {
-  CommentController({String? galleryTag})
-      : galleryTag = galleryTag ?? pageCtrlTag;
+  CommentController({
+    String? galleryTag,
+    @visibleForTesting CommentPoster? postCommentInvoker,
+    @visibleForTesting void Function(WidgetBuilder builder)? showLoading,
+    @visibleForTesting Future<void> Function()? dismissLoading,
+    @visibleForTesting void Function(String message)? notifyError,
+  })  : galleryTag = galleryTag ?? pageCtrlTag,
+        _postCommentInvoker = postCommentInvoker ??
+            (({
+              required String gid,
+              required String token,
+              required String comment,
+              String? commentId,
+              bool isEdit = false,
+            }) =>
+                postCommentWithResult(
+                  gid: gid,
+                  token: token,
+                  comment: comment,
+                  commentId: commentId,
+                  isEdit: isEdit,
+                  notifyTooShort: false,
+                )),
+        _showLoading = showLoading,
+        _dismissLoading = dismissLoading,
+        _notifyError = notifyError;
 
   final String galleryTag;
+  final CommentPoster _postCommentInvoker;
+  final void Function(WidgetBuilder builder)? _showLoading;
+  final Future<void> Function()? _dismissLoading;
+  final void Function(String message)? _notifyError;
 
   GalleryPageController get pageController {
     logger.t('CommentController -> pageCtrlDepth: $galleryTag');
@@ -66,6 +106,9 @@ class CommentController extends GetxController {
   EditState get editState => _editState.value;
 
   set editState(EditState val) => _editState.value = val;
+
+  final RxBool _isSending = false.obs;
+  bool get isSending => _isSending.value;
 
   bool get isEditStat => _editState.value == EditState.editComment;
   bool get isReptyStat => _editState.value == EditState.reptyComment;
@@ -401,21 +444,10 @@ class CommentController extends GetxController {
   }
 
   // 推送评论
-  Future<void> _postComment(String comment,
+  Future<bool> _postComment(String comment,
       {bool isEdit = false, String? commentId}) async {
     logger.d('_postComment\n$comment');
-    // final bool result = await Api.postComment(
-    //   gid: pageController.gid,
-    //   token: pageController.galleryProvider?.token ?? '',
-    //   comment: comment,
-    //   commentId: commentId,
-    //   isEdit: isEdit,
-    // );
-    //
-    // if (result) {
-    //   await pageController.handOnRefresh();
-    // }
-    final result = await postComment(
+    final result = await _postCommentInvoker(
       gid: _pageState.gid,
       token: _pageState.galleryProvider?.token ?? '',
       comment: comment,
@@ -423,9 +455,39 @@ class CommentController extends GetxController {
       isEdit: isEdit,
     );
 
-    if (result ?? false) {
-      logger.d('_postComment handOnRefresh');
+    if (!result.success) {
+      return false;
+    }
+
+    if (result.hasParsedComments) {
+      logger.d('_postComment inline apply ${result.comments!.length} comments');
+      pageController.applyComments(result.comments!);
+    } else {
+      logger.d('_postComment handOnRefresh fallback');
       await pageController.handOnRefresh();
+    }
+    return true;
+  }
+
+  void _showPostCommentError(Object error) {
+    final String message;
+    if (error is EhError && error.message.trim().isNotEmpty) {
+      message = error.message.trim();
+    } else if (error is HttpException && error.message.trim().isNotEmpty) {
+      message = error.message.trim();
+    } else {
+      message = error.toString();
+    }
+    if (message.isEmpty) {
+      return;
+    }
+    final notifyError = _notifyError;
+    if (notifyError != null) {
+      notifyError(message);
+      return;
+    }
+    if (Get.isRegistered<ThemeService>() && Get.context != null) {
+      showToast(message);
     }
   }
 
@@ -441,12 +503,14 @@ class CommentController extends GetxController {
       Get.context!,
       completer,
       () async {
-        await _postComment(
+        final succeeded = await _postComment(
           comment,
           isEdit: editState == EditState.editComment,
           commentId: commentId,
         );
-        pressCancel();
+        if (succeeded) {
+          pressCancel();
+        }
         // await Future.delayed(const Duration(seconds: 3));
         logger.t('_postComment $comment');
       },
@@ -454,10 +518,19 @@ class CommentController extends GetxController {
   }
 
   Future<void> pressSend() async {
+    if (_isSending.value) {
+      return;
+    }
     comment = commentTextController.text;
     logger.d('comment: $comment');
-    FocusScope.of(Get.context!).requestFocus(FocusNode());
+    final currentContext = Get.context;
+    if (currentContext != null) {
+      FocusScope.of(currentContext).unfocus();
+    } else {
+      focusNode.unfocus();
+    }
 
+    _isSending.value = true;
     final indicator = Center(
       child: EhPopupSurface(
         child: Container(
@@ -469,24 +542,43 @@ class CommentController extends GetxController {
             )),
       ),
     );
-    AppModal.showLoading(builder: (_) => indicator, backType: SmartBackType.block);
+    final showLoading = _showLoading;
+    if (showLoading != null) {
+      showLoading((_) => indicator);
+    } else {
+      AppModal.showLoading(
+        builder: (_) => indicator,
+        backType: SmartBackType.block,
+      );
+    }
 
-    // await Future.delayed(const Duration(seconds: 2));
     logger.t('_postComment $comment');
     try {
-      await _postComment(
+      final succeeded = await _postComment(
         comment,
         isEdit: editState == EditState.editComment,
         commentId: commentId,
       );
+      if (succeeded) {
+        pressCancel();
+      }
+    } catch (e, stack) {
+      logger.e('_postComment failed: $e\n$stack');
+      _showPostCommentError(e);
     } finally {
-      pressCancel();
-      SmartDialog.dismiss();
+      _isSending.value = false;
+      final dismissLoading = _dismissLoading;
+      if (dismissLoading != null) {
+        await dismissLoading();
+      } else {
+        await SmartDialog.dismiss<void>(status: SmartStatus.loading);
+      }
     }
   }
 
   void pressCancel() {
     oriComment = '';
+    commentId = null;
     commentTextController.clear();
     editState = EditState.newComment;
     // FocusScope.of(Get.context!).requestFocus(FocusNode());

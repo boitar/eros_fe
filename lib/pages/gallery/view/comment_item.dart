@@ -445,12 +445,11 @@ class _CommentUser extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final EhSettingService _ehSettingService = Get.find();
-    final AvatarController avatarController = Get.find();
+    final AvatarController? avatarController =
+        Get.isRegistered<AvatarController>() ? Get.find<AvatarController>() : null;
 
     final _name = comment.name;
-    final _userId = comment.memberId ?? '0';
-    final _commentId = comment.id ?? '0';
-    final _future = avatarController.getUser(_userId);
+    final _userId = (comment.memberId ?? '').trim();
 
     final _placeHold = Obx(() {
       final radius = _ehSettingService.avatarBorderRadiusType ==
@@ -480,18 +479,20 @@ class _CommentUser extends StatelessWidget {
     }
 
     return Obx(() {
+      final showAvatar = _ehSettingService.showCommentAvatar;
       final userCtrl =
           Get.isRegistered<UserController>() ? Get.find<UserController>() : null;
       final activeMemberId = userCtrl != null
           ? UserController.maybeUserRx(userCtrl)?.value.memberId
           : null;
-      final isCurrentUserComment = _userId.isNotEmpty &&
+      final isCurrentUserComment = AvatarController.isValidUserId(_userId) &&
           activeMemberId != null &&
           _userId == activeMemberId;
       final avatarVersion = isCurrentUserComment
           ? (UserController.maybeAvatarVersionRx(userCtrl!)?.value ?? 0)
           : 0;
-      final avatarUrl = avatarController.getAvatarUrl(_userId);
+      final avatarUrl =
+          showAvatar ? avatarController?.getAvatarUrl(_userId) : null;
       final radius = _ehSettingService.avatarBorderRadiusType ==
               AvatarBorderRadiusType.roundedRect
           ? 8.0
@@ -519,38 +520,43 @@ class _CommentUser extends StatelessWidget {
         );
       }
 
+      Widget buildAvatarContent() {
+        if (avatarUrl != null && avatarUrl.isNotEmpty) {
+          return buildCommentAvatarImage(avatarUrl);
+        }
+        if (avatarController == null ||
+            !AvatarController.isValidUserId(_userId) ||
+            avatarController.isCached(_userId) ||
+            avatarController.isInFailureCooldown(_userId)) {
+          return _placeHold;
+        }
+        return FutureBuilder<User?>(
+          future: avatarController.getUser(_userId),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.done) {
+              final resolvedAvatarUrl = snapshot.data?.avatarUrl;
+              if (resolvedAvatarUrl != null && resolvedAvatarUrl.isNotEmpty) {
+                return buildCommentAvatarImage(resolvedAvatarUrl);
+              }
+            }
+            return _placeHold;
+          },
+        );
+      }
+
       return GestureDetector(
         onTap: tapName,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (_ehSettingService.showCommentAvatar)
+            if (showAvatar)
               Container(
                 width: avatarSize,
                 height: avatarSize,
                 margin: const EdgeInsets.only(right: 8),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(radius),
-                  child: (avatarUrl != null && avatarUrl.isNotEmpty)
-                      ? buildCommentAvatarImage(avatarUrl)
-                      : avatarController.isCached(_userId)
-                          ? _placeHold
-                          : FutureBuilder<User?>(
-                          future: _future,
-                          builder: (context, snapshot) {
-                            late final String? avatarUrl;
-                            if (snapshot.connectionState ==
-                                ConnectionState.done) {
-                              avatarUrl = snapshot.data?.avatarUrl;
-                              if (avatarUrl != null && avatarUrl.isNotEmpty) {
-                                return buildCommentAvatarImage(avatarUrl);
-                              } else {
-                                return _placeHold;
-                              }
-                            } else {
-                              return _placeHold;
-                            }
-                          }),
+                  child: buildAvatarContent(),
                 ),
               ),
             Text(
