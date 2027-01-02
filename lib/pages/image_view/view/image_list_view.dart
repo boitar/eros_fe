@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:eros_fe/const/const.dart';
+import 'package:eros_fe/models/index.dart';
 import 'package:eros_fe/route/full_screen_back_gesture.dart';
 import 'package:eros_fe/utils/logger.dart';
 import 'package:extended_image/extended_image.dart';
@@ -21,6 +22,67 @@ import 'view_image.dart';
 
 class ImageListView extends StatefulWidget {
   const ImageListView({super.key});
+
+  /// 根据已缓存图片尺寸、大图元数据或缩略图尺寸估算竖屏容器高度。
+  @visibleForTesting
+  static double? estimateItemHeight(
+    int itemSer,
+    ViewExtState vState,
+    double contentWidth,
+  ) {
+    if (contentWidth <= 0 || !contentWidth.isFinite) {
+      return null;
+    }
+
+    GalleryImage? curImage;
+    // 从已下载进入阅读的情况 imageMap 会未初始化
+    try {
+      curImage = vState.imageMap?[itemSer];
+      if (curImage?.hide ?? false) {
+        return 150.0;
+      }
+    } catch (_) {}
+
+    // 如果存在缓存的图片尺寸信息
+    final Size? imageSize = vState.imageSizeMap[itemSer];
+    if (imageSize != null &&
+        imageSize.width > 0 &&
+        imageSize.height > 0 &&
+        imageSize.width.isFinite &&
+        imageSize.height.isFinite) {
+      return imageSize.height * (contentWidth / imageSize.width);
+    }
+
+    if (curImage == null) {
+      return null;
+    }
+
+    // 不存在则根据大图进行计算
+    final double? imageWidth = curImage.imageWidth;
+    final double? imageHeight = curImage.imageHeight;
+    if (imageWidth != null &&
+        imageHeight != null &&
+        imageWidth > 0 &&
+        imageHeight > 0 &&
+        imageWidth.isFinite &&
+        imageHeight.isFinite) {
+      return imageHeight * (contentWidth / imageWidth);
+    }
+
+    // 根据缩略图进行计算
+    final double? thumbWidth = curImage.thumbWidth;
+    final double? thumbHeight = curImage.thumbHeight;
+    if (thumbWidth != null &&
+        thumbHeight != null &&
+        thumbWidth > 0 &&
+        thumbHeight > 0 &&
+        thumbWidth.isFinite &&
+        thumbHeight.isFinite) {
+      return thumbHeight * (contentWidth / thumbWidth);
+    }
+
+    return null;
+  }
 
   @override
   State<ImageListView> createState() => _ImageListViewState();
@@ -250,32 +312,8 @@ class _ImageListViewState extends State<ImageListView>
     int itemSer,
     ViewExtState vState,
     double contentWidth,
-  ) {
-    // 从已下载进入阅读的情况 imageMap 会未初始化
-    try {
-      if (vState.imageMap?[itemSer]?.hide ?? false) {
-        return 150.0;
-      }
-    } catch (_) {}
-
-    // 如果存在缓存的图片尺寸信息
-    if (vState.imageSizeMap[itemSer] != null) {
-      final imageSize = vState.imageSizeMap[itemSer]!;
-      return imageSize.height * (contentWidth / imageSize.width);
-    }
-
-    // 不存在则根据大图进行计算
-    try {
-      final curImage = vState.imageMap?[itemSer];
-      return curImage!.imageHeight! * (contentWidth / curImage.imageWidth!);
-    } on Exception catch (_) {
-      // 根据缩略图进行计算
-      final curImage = vState.imageMap?[itemSer];
-      return curImage!.thumbHeight! * (contentWidth / curImage.thumbWidth!);
-    } catch (e) {
-      return null;
-    }
-  }
+  ) =>
+      ImageListView.estimateItemHeight(itemSer, vState, contentWidth);
 
   Widget Function(BuildContext context, int index) itemBuilder(
     double contentWidth,
@@ -334,17 +372,8 @@ class _ImageListViewState extends State<ImageListView>
     };
   }
 
-  double? calcHeight2(int itemSer, ViewExtState vState) {
-    try {
-      final curImage = vState.imageMap?[itemSer];
-      return curImage!.imageHeight! * (context.width / curImage.imageWidth!);
-    } on Exception catch (_) {
-      final curImage = vState.imageMap?[itemSer];
-      return curImage!.thumbHeight! * (context.width / curImage.thumbWidth!);
-    } catch (e) {
-      return null;
-    }
-  }
+  double? calcHeight2(int itemSer, ViewExtState vState) =>
+      ImageListView.estimateItemHeight(itemSer, vState, context.width);
 
   Widget Function(BuildContext context, int index) itemBuilder2() {
     return (BuildContext context, int index) {

@@ -401,6 +401,7 @@ class ImageExt extends GetView<ViewExtController> {
           case LoadState.failed:
             logger.d('Failed url: $url');
             fadeAnimationController.reset();
+            controller.onLoadFailed(ser);
 
             final reload = controller.scheduleAutoRetry(
               ser,
@@ -547,6 +548,7 @@ class ImageExtProvider extends GetView<ViewExtController> {
 
           case LoadState.failed:
             fadeAnimationController.reset();
+            controller.onLoadFailed(ser);
 
             // logger.d('Failed e: ${state.lastException}\n${state.lastStack}');
 
@@ -667,6 +669,7 @@ class _ImageWithHideState extends State<ImageWithHide> {
                     (value) => viewController.update(
                         [idSlidePage, '$idImageListView${widget.ser}']));
               }
+              viewController.markPriorityPageSettled(widget.ser);
               return ViewAD(ser: widget.ser);
             } else {
               return widget.child;

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:archive_async/archive_async.dart';
 import 'package:collection/collection.dart';
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:eros_fe/adaptive/native_navigation.dart';
 import 'package:eros_fe/common/controller/archiver_download_controller.dart';
 import 'package:eros_fe/common/controller/download_controller.dart';
@@ -19,7 +20,8 @@ import 'package:eros_fe/pages/image_view/translate/reader_translate_bridge.dart'
 import 'package:eros_fe/pages/image_view/translate/view_ext_reader_image_source.dart';
 import 'package:eros_fe/pages/image_view/view/view_widget.dart';
 import 'package:eros_fe/store/archive_async.dart';
-import 'package:eros_fe/translate/translate.dart';
+import 'package:eros_fe/store/db/entity/gallery_image_task.dart';
+import 'package:eros_fe/translate/translate.dart' hide CancelToken;
 import 'package:eros_fe/utils/orientation_helper.dart';
 import 'package:eros_fe/utils/saf_helper.dart';
 import 'package:eros_fe/widget/liquid_glass_popup.dart';
@@ -83,10 +85,63 @@ const String idProcess = 'Process';
 const int _speedMaxCount = 50;
 const int _speedInv = 10;
 
+typedef PrecacheStreamFactory =
+    Stream<GalleryImage?> Function({
+      required Map<int, GalleryImage>? imageMap,
+      required int itemSer,
+      required int max,
+      String? showKey,
+      String? gid,
+      CancelToken? cancelToken,
+    });
+
 /// 支持在线以及本地（已下载）阅读的组件
 class ViewExtController extends GetxController with WidgetsBindingObserver {
-  ViewExtController({ViewExtState? state, ViewRepository? repository})
-    : vState = state ?? ViewExtState(repository: repository);
+  ViewExtController({
+    ViewExtState? state,
+    ViewRepository? repository,
+    @visibleForTesting Duration? priorityGateTimeout,
+    @visibleForTesting this.precacheStreamFactory,
+    @visibleForTesting this.taskDirPathResolver,
+    @visibleForTesting this.imageTasksLoader,
+  }) : vState = state ?? ViewExtState(repository: repository),
+       _priorityGateTimeout =
+           priorityGateTimeout ?? defaultPriorityGateTimeout;
+
+  /// Fallback timeout before releasing the current-page priority gate so a
+  /// stalled image host or headless fetch can never block subsequent pages.
+  static const Duration defaultPriorityGateTimeout = Duration(seconds: 6);
+
+  final Duration _priorityGateTimeout;
+  @visibleForTesting
+  final PrecacheStreamFactory? precacheStreamFactory;
+  @visibleForTesting
+  final Future<String?> Function(int gid)? taskDirPathResolver;
+  @visibleForTesting
+  final Future<List<GalleryImageTask>> Function(int gid)? imageTasksLoader;
+
+  bool _priorityDisposed = false;
+  bool _galleryPriorityInitialized = false;
+  int _priorityGateGeneration = 0;
+  List<int> _prioritySers = const <int>[];
+  final Set<int> _settledPrioritySers = <int>{};
+  final Set<int> _completedLoadSers = <int>{};
+  bool _priorityGateReleased = true;
+  bool _pendingPrecacheOnRelease = false;
+  bool _precacheStartedForGeneration = false;
+  Timer? _priorityGateTimer;
+
+  final Map<int, List<Completer<void>>> _waitingFetchCompleters =
+      <int, List<Completer<void>>>{};
+  final Map<int, Completer<void>> _inFlightMetadataCompleters =
+      <int, Completer<void>>{};
+  final Map<int, Future<GalleryImage?>> _inFlightInitFutures =
+      <int, Future<GalleryImage?>>{};
+
+  StreamSubscription<GalleryImage?>? _precacheSubscription;
+  CancelToken? _precacheCancelToken;
+
+  bool get _isPriorityDisposed => isClosed || _priorityDisposed;
 
   bool _lifecycleObserverAttached = false;
 
@@ -190,7 +245,7 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
 
   EhSettingService get _ehSettingService => vState.ehSettingService;
 
-  late final ArchiverDownloadController archiverDownloadController;
+  ArchiverDownloadController? archiverDownloadController;
 
   // 使用 PhotoView
   // PageViewType get pageViewType => _ehSettingService.readViewCompatibleMode
@@ -205,7 +260,8 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
       _ehSettingService.enableSlideOutPage = val;
 
   Map<String, DownloadArchiverTaskInfo> get archiverTaskMap =>
-      archiverDownloadController.archiverTaskMap;
+      archiverDownloadController?.archiverTaskMap ??
+      const <String, DownloadArchiverTaskInfo>{};
 
   Map<int, Future<GalleryImage?>> imageFutureMap = {};
 
@@ -373,18 +429,17 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
   @override
   void onReady() {
     super.onReady();
+    if (_isPriorityDisposed) {
+      return;
+    }
 
     logger.t('Read onReady');
 
-    /// 初始预载
-    /// 后续的预载触发放在翻页事件中
+    /// 初始优先页门控：等待首屏当前可见页就绪后再放行后台预载，
+    /// 避免首帧预载抢占限频队列。
     if (vState.loadFrom == LoadFrom.gallery) {
-      // 预载
-      logger.t('初始预载');
-      _startPrecacheImages(
-        imageMap: vState.imageMap,
-        itemSer: vState.currentItemIndex,
-      );
+      logger.t('初始化优先页门控与延迟预载');
+      _activatePriorityWindow(schedulePrecache: true);
     }
 
     logger.t('旋转设置');
@@ -415,6 +470,15 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
 
   @override
   void onClose() {
+    _priorityDisposed = true;
+    _cancelActivePrecache();
+    _priorityGateTimer?.cancel();
+    _priorityGateTimer = null;
+    _priorityGateReleased = true;
+    _pendingPrecacheOnRelease = false;
+    _completeAllPriorityWaiters();
+    _inFlightInitFutures.clear();
+
     if (_lifecycleObserverAttached) {
       try {
         WidgetsBinding.instance.removeObserver(this);
@@ -509,7 +573,23 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
   }
 
   Future<void> initFuture(int ser) async {
-    imageFutureMap[ser] = fetchImage(ser);
+    final Future<GalleryImage?>? inFlight = _inFlightInitFutures[ser];
+    if (inFlight != null) {
+      imageFutureMap[ser] = inFlight;
+      return;
+    }
+    final Future<GalleryImage?> future = fetchImage(ser);
+    _inFlightInitFutures[ser] = future;
+    imageFutureMap[ser] = future;
+    unawaited(
+      future
+          .whenComplete(() {
+            if (identical(_inFlightInitFutures[ser], future)) {
+              _inFlightInitFutures.remove(ser);
+            }
+          })
+          .catchError((_) => null),
+    );
   }
 
   Future<File> getArchiveFile(String? gid, AsyncArchiveFile file) async {
@@ -596,6 +676,9 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
     ]);
     _setPageSliderValue(updateSlider: true);
     notifyTranslateVisibleGroup(jump: false);
+    if (_galleryPriorityInitialized && vState.loadFrom == LoadFrom.gallery) {
+      _activatePriorityWindow(schedulePrecache: true);
+    }
   }
 
   void setColumnPreference(ReaderColumnPreference preference) {
@@ -619,12 +702,8 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
     );
 
     if (vState.loadFrom == LoadFrom.gallery) {
-      // 预载图片
-      // logger.t('页码切换时的回调 预载图片');
-      _startPrecacheImages(
-        imageMap: _galleryPageStat?.imageMap,
-        itemSer: vState.currentItemIndex,
-      );
+      // 翻页立即移交当前可见页优先级，并在新可见页就绪后再触发后续预载
+      _activatePriorityWindow(schedulePrecache: true);
     }
 
     // if (vState.currentItemIndex >= vState.fileCount - 1) {
@@ -717,14 +796,16 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
     String? dir, {
     bool reloadDB = false,
   }) async {
-    if (dir == null) {
+    if (dir == null || dir.isEmpty) {
       return null;
     }
 
     if (reloadDB) {
-      vState.imageTasks = await isarHelper.findImageTaskAllByGidIsolate(
-        int.tryParse(_galleryPageStat?.gid ?? '') ?? 0,
-      );
+      final int gid = int.tryParse(_galleryPageStat?.gid ?? '') ?? 0;
+      final loader = imageTasksLoader;
+      vState.imageTasks = loader != null
+          ? await loader(gid)
+          : await isarHelper.findImageTaskAllByGidIsolate(gid);
     }
 
     final imageTask = vState.imageTasks.firstWhereOrNull(
@@ -778,6 +859,7 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
   void markImage509(int itemSer) {
     _pendingRetryTimers.remove(itemSer)?.cancel();
     _hit509Sers.add(itemSer);
+    markPriorityPageSettled(itemSer);
   }
 
   void clearImage509(int itemSer) {
@@ -824,111 +906,512 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
     return true;
   }
 
+  /// Returns the 1-based page serials visible for [anchorIndex] (defaults to
+  /// [ViewExtState.currentItemIndex]), ordered in reading order so
+  /// `first` is the primary reading page and `last` is the precache anchor.
+  @visibleForTesting
+  List<int> currentPrioritySers({int? anchorIndex}) {
+    final int total = vState.fileCount;
+    if (total <= 0) {
+      return const <int>[];
+    }
+    final int rawIndex = anchorIndex ?? vState.currentItemIndex;
+    final int clampedIndex = rawIndex.clamp(0, total - 1).toInt();
+    if (vState.viewMode == ViewMode.topToBottom) {
+      return <int>[clampedIndex + 1];
+    }
+    final pagination = vState.pagination;
+    final int pageIdx = pagination.pageForImage(clampedIndex);
+    final List<int> images = pagination.imagesForPage(pageIdx);
+    if (images.isEmpty) {
+      return <int>[clampedIndex + 1];
+    }
+    return images.map((int index) => index + 1).toList(growable: false);
+  }
+
+  bool _isPrioritySerAlreadySettled(int ser) {
+    if (_completedLoadSers.contains(ser) || _hit509Sers.contains(ser)) {
+      return true;
+    }
+    final GalleryImage? image = _galleryPageStat?.imageMap[ser];
+    if (image?.hide ?? false) {
+      return true;
+    }
+    return false;
+  }
+
+  void _activatePriorityWindow({
+    int? anchorIndex,
+    required bool schedulePrecache,
+    bool forceReset = false,
+  }) {
+    if (_isPriorityDisposed) {
+      return;
+    }
+    _galleryPriorityInitialized = true;
+    final List<int> nextPrioritySers = currentPrioritySers(
+      anchorIndex: anchorIndex,
+    );
+    final bool sameTarget =
+        !forceReset && const ListEquality<int>().equals(
+          _prioritySers,
+          nextPrioritySers,
+        );
+    if (sameTarget) {
+      if (schedulePrecache) {
+        if (_priorityGateReleased) {
+          if (!_precacheStartedForGeneration) {
+            _precacheStartedForGeneration = true;
+            _triggerPrecacheForCurrentPriority();
+          }
+        } else {
+          _pendingPrecacheOnRelease = true;
+        }
+      }
+      return;
+    }
+
+    _cancelActivePrecache();
+    _priorityGateTimer?.cancel();
+    _priorityGateTimer = null;
+    _priorityGateGeneration++;
+    _prioritySers = nextPrioritySers;
+    _settledPrioritySers.clear();
+    _precacheStartedForGeneration = false;
+    _pendingPrecacheOnRelease = schedulePrecache;
+
+    for (final int ser in _prioritySers) {
+      if (_isPrioritySerAlreadySettled(ser)) {
+        _settledPrioritySers.add(ser);
+      }
+    }
+
+    if (_prioritySers.isEmpty ||
+        _settledPrioritySers.length >= _prioritySers.length) {
+      _priorityGateReleased = true;
+      _wakeEligibleFetchWaiters();
+      if (_pendingPrecacheOnRelease) {
+        _pendingPrecacheOnRelease = false;
+        _precacheStartedForGeneration = true;
+        _triggerPrecacheForCurrentPriority();
+      }
+      return;
+    }
+
+    _priorityGateReleased = false;
+    final int gateGen = _priorityGateGeneration;
+    _priorityGateTimer = Timer(_priorityGateTimeout, () {
+      _releasePriorityGate(generation: gateGen);
+    });
+    _wakeEligibleFetchWaiters();
+  }
+
+  /// Marks [ser] as settled for the active priority gate (loaded, failed,
+  /// local/archive hit, ad-hidden, or 509). Once every page in the active
+  /// priority set settles, offscreen fetches and background precache are
+  /// released.
+  void markPriorityPageSettled(int ser) {
+    if (_isPriorityDisposed || _priorityGateReleased) {
+      return;
+    }
+    if (!_prioritySers.contains(ser)) {
+      return;
+    }
+    _settledPrioritySers.add(ser);
+    if (_settledPrioritySers.length >= _prioritySers.length) {
+      _releasePriorityGate(generation: _priorityGateGeneration);
+    }
+  }
+
+  /// Called when an image widget transitions to `LoadState.failed` so a broken
+  /// or failing image host releases the priority gate immediately instead of
+  /// stalling subsequent pages.
+  void onLoadFailed(int ser) {
+    markPriorityPageSettled(ser);
+  }
+
+  void _releasePriorityGate({required int generation}) {
+    if (_isPriorityDisposed ||
+        generation != _priorityGateGeneration ||
+        _priorityGateReleased) {
+      return;
+    }
+    _priorityGateReleased = true;
+    _priorityGateTimer?.cancel();
+    _priorityGateTimer = null;
+    _wakeEligibleFetchWaiters();
+    if (_pendingPrecacheOnRelease && !_precacheStartedForGeneration) {
+      _pendingPrecacheOnRelease = false;
+      _precacheStartedForGeneration = true;
+      _triggerPrecacheForCurrentPriority();
+    }
+  }
+
+  void _triggerPrecacheForCurrentPriority() {
+    if (_isPriorityDisposed || _prioritySers.isEmpty) {
+      return;
+    }
+    _startPrecacheImages(
+      imageMap: _galleryPageStat?.imageMap,
+      itemSer: _prioritySers.last,
+    );
+  }
+
+  int _fetchWakePriorityCompare(int a, int b) {
+    final int idxA = _prioritySers.indexOf(a);
+    final int idxB = _prioritySers.indexOf(b);
+    if (idxA != -1 || idxB != -1) {
+      if (idxA == -1) {
+        return 1;
+      }
+      if (idxB == -1) {
+        return -1;
+      }
+      return idxA.compareTo(idxB);
+    }
+    final int anchorMax = _prioritySers.isNotEmpty
+        ? _prioritySers.last
+        : vState.currentItemIndex + 1;
+    final int anchorMin = _prioritySers.isNotEmpty
+        ? _prioritySers.first
+        : anchorMax;
+    final bool aForward = a > anchorMax;
+    final bool bForward = b > anchorMax;
+    if (aForward && bForward) {
+      return a.compareTo(b);
+    }
+    if (aForward != bForward) {
+      return aForward ? -1 : 1;
+    }
+    final int distA = (anchorMin - a).abs();
+    final int distB = (anchorMin - b).abs();
+    final int cmp = distA.compareTo(distB);
+    return cmp != 0 ? cmp : a.compareTo(b);
+  }
+
+  void _wakeEligibleFetchWaiters() {
+    if (_waitingFetchCompleters.isEmpty) {
+      return;
+    }
+    final bool releaseAll = _isPriorityDisposed || _priorityGateReleased;
+    final List<int> eligibleSers = _waitingFetchCompleters.keys
+        .where((int ser) => releaseAll || _prioritySers.contains(ser))
+        .toList()
+      ..sort(_fetchWakePriorityCompare);
+
+    for (final int ser in eligibleSers) {
+      final List<Completer<void>>? waiters = _waitingFetchCompleters.remove(
+        ser,
+      );
+      if (waiters == null) {
+        continue;
+      }
+      for (final Completer<void> completer in waiters) {
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+      }
+    }
+  }
+
+  void _completeAllPriorityWaiters() {
+    if (_waitingFetchCompleters.isNotEmpty) {
+      final List<Completer<void>> all = _waitingFetchCompleters.values
+          .expand((List<Completer<void>> list) => list)
+          .toList();
+      _waitingFetchCompleters.clear();
+      for (final Completer<void> completer in all) {
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+      }
+    }
+    if (_inFlightMetadataCompleters.isNotEmpty) {
+      final List<Completer<void>> all =
+          _inFlightMetadataCompleters.values.toList();
+      _inFlightMetadataCompleters.clear();
+      for (final Completer<void> completer in all) {
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+      }
+    }
+  }
+
+  bool _shouldWaitBeforeFetch(int itemSer) {
+    if (_isPriorityDisposed || _priorityGateReleased) {
+      return false;
+    }
+    if (!_prioritySers.contains(itemSer)) {
+      return true;
+    }
+    if (_prioritySers.length > 1 && itemSer != _prioritySers.first) {
+      final int primarySer = _prioritySers.first;
+      return !_settledPrioritySers.contains(primarySer) &&
+          !_isPrioritySerAlreadySettled(primarySer);
+    }
+    return false;
+  }
+
+  Future<bool> _waitForPriorityTurn(int itemSer) async {
+    while (!_isPriorityDisposed) {
+      if (!_priorityGateReleased && !_prioritySers.contains(itemSer)) {
+        final Completer<void> completer = Completer<void>();
+        _waitingFetchCompleters
+            .putIfAbsent(itemSer, () => <Completer<void>>[])
+            .add(completer);
+        await completer.future;
+        continue;
+      }
+
+      if (!_priorityGateReleased &&
+          _prioritySers.length > 1 &&
+          _prioritySers.contains(itemSer) &&
+          itemSer != _prioritySers.first) {
+        final int primarySer = _prioritySers.first;
+        if (!_settledPrioritySers.contains(primarySer) &&
+            !_isPrioritySerAlreadySettled(primarySer)) {
+          Completer<void>? primaryMetadata =
+              _inFlightMetadataCompleters[primarySer];
+          if (primaryMetadata == null) {
+            // Allow a sibling primary page mounted in the same synchronous
+            // frame to register its metadata fetch before proceeding.
+            await Future<void>.microtask(() {});
+            if (_isPriorityDisposed) {
+              return false;
+            }
+            if (!_priorityGateReleased && !_prioritySers.contains(itemSer)) {
+              continue;
+            }
+            primaryMetadata = _inFlightMetadataCompleters[primarySer];
+          }
+          if (primaryMetadata != null && !primaryMetadata.isCompleted) {
+            await primaryMetadata.future;
+            if (_isPriorityDisposed) {
+              return false;
+            }
+            if (!_priorityGateReleased && !_prioritySers.contains(itemSer)) {
+              continue;
+            }
+          }
+        }
+      }
+
+      return !_isPriorityDisposed;
+    }
+    return false;
+  }
+
+  Completer<void>? _beginMetadataFetch(int itemSer) {
+    if (_inFlightMetadataCompleters.containsKey(itemSer)) {
+      return null;
+    }
+    final Completer<void> completer = Completer<void>();
+    _inFlightMetadataCompleters[itemSer] = completer;
+    return completer;
+  }
+
+  void _finishMetadataFetch(int itemSer, Completer<void>? completer) {
+    if (completer == null) {
+      return;
+    }
+    if (identical(_inFlightMetadataCompleters[itemSer], completer)) {
+      _inFlightMetadataCompleters.remove(itemSer);
+    }
+    if (!completer.isCompleted) {
+      completer.complete();
+    }
+  }
+
+  void _cancelActivePrecache() {
+    final CancelToken? token = _precacheCancelToken;
+    _precacheCancelToken = null;
+    if (token != null && !token.isCancelled) {
+      token.cancel('precache cancelled');
+    }
+    final StreamSubscription<GalleryImage?>? sub = _precacheSubscription;
+    _precacheSubscription = null;
+    if (sub != null) {
+      unawaited(sub.cancel());
+    }
+  }
+
+  Future<String?> _resolveTaskDirPath(int gid) {
+    final resolver = taskDirPathResolver;
+    if (resolver != null) {
+      return resolver(gid);
+    }
+    return _getTaskDirPath(gid);
+  }
+
   /// 拉取图片信息
   Future<GalleryImage?> fetchImage(
     int itemSer, {
     bool changeSource = false,
     bool refresh = false,
   }) async {
+    if (_isPriorityDisposed) {
+      return null;
+    }
     logger.t('fetchImage ser:$itemSer');
 
-    // 首先检查下载记录中是否有记录
-    vState.dirPath ??= await _getTaskDirPath(
-      int.tryParse(_galleryPageStat?.gid ?? '') ?? 0,
-    );
-
-    late GalleryImage? image;
-
-    // 检查是否已下载
-    image = await _getImageFromImageTasks(itemSer, vState.dirPath);
-    image ??= await _getImageFromImageTasks(
-      itemSer,
-      vState.dirPath,
-      reloadDB: true,
-    );
-    if (image != null) {
-      logger.d('fetchImage ser:$itemSer 从下载记录中获取');
-      return image;
+    if (vState.loadFrom == LoadFrom.gallery) {
+      if (!_galleryPriorityInitialized) {
+        _activatePriorityWindow(schedulePrecache: true);
+      }
+      if (_shouldWaitBeforeFetch(itemSer)) {
+        final bool proceed = await _waitForPriorityTurn(itemSer);
+        if (!proceed || _isPriorityDisposed) {
+          return null;
+        }
+      }
     }
 
-    // 检查是否已下载archive
-    if (GetPlatform.isMobile) {
-      image ??= await getFromArchiverTask(itemSer);
-    }
+    final Completer<void>? metadataGate = _beginMetadataFetch(itemSer);
+    try {
+      final GalleryImage? existing = _galleryPageStat?.imageMap[itemSer];
+      if (!refresh && !changeSource && (existing?.hide ?? false)) {
+        markPriorityPageSettled(itemSer);
+        return existing;
+      }
 
-    // 请求页面 解析为 [GalleryImage]
-    if (image == null) {
+      // 首先检查下载记录中是否有记录
+      vState.dirPath ??= await _resolveTaskDirPath(
+        int.tryParse(_galleryPageStat?.gid ?? '') ?? 0,
+      );
+      if (_isPriorityDisposed) {
+        return null;
+      }
+
+      GalleryImage? image;
+
+      // 检查是否已下载
+      image = await _getImageFromImageTasks(itemSer, vState.dirPath);
+      image ??= await _getImageFromImageTasks(
+        itemSer,
+        vState.dirPath,
+        reloadDB: true,
+      );
+      if (image != null) {
+        logger.d('fetchImage ser:$itemSer 从下载记录中获取');
+        markPriorityPageSettled(itemSer);
+        return image;
+      }
+
+      // 检查是否已下载archive
+      if (GetPlatform.isMobile && archiverDownloadController != null) {
+        image ??= await getFromArchiverTask(itemSer);
+      }
+      if (image != null) {
+        markPriorityPageSettled(itemSer);
+        return image;
+      }
+
+      // 请求页面 解析为 [GalleryImage]
       final tImage = _galleryPageStat?.imageMap[itemSer];
       if (tImage == null) {
         logger.d('ser:$itemSer 所在页尚未获取， 开始获取');
 
         // 直接获取所在页数据
         await _galleryPageController?.loadImagesForSer(itemSer);
+        if (_isPriorityDisposed) {
+          return null;
+        }
       }
 
-      var needShowKey =
-          vState.pageState?.galleryProvider?.showKey?.isEmpty ?? true;
-
-      if (needShowKey) {
-        // fetchAndParserImageInfo() then ehPrecacheImages()
-        // make sure showKey is parsed before ehPrecacheImages()
-        image = await _galleryPageController?.fetchAndParserImageInfo(
-          itemSer,
-          cancelToken: vState.getMoreCancelToken,
-          changeSource: changeSource,
-          refresh: refresh,
-        );
-      }
-
-      _startPrecacheImages(
-        imageMap: _galleryPageStat?.imageMap,
-        itemSer: itemSer,
+      // 无论 showKey 是否已存在，始终先解析当前页元数据，
+      // 后台预载由当前可见页就绪/终态后通过优先门控统一触发。
+      image = await _galleryPageController?.fetchAndParserImageInfo(
+        itemSer,
+        cancelToken: vState.getMoreCancelToken,
+        changeSource: changeSource,
+        refresh: refresh,
       );
 
-      if (!needShowKey) {
-        // ehPrecacheImages() then fetchAndParserImageInfo()
-        // the original logic
-        image = await _galleryPageController?.fetchAndParserImageInfo(
-          itemSer,
-          cancelToken: vState.getMoreCancelToken,
-          changeSource: changeSource,
-          refresh: refresh,
-        );
+      final bool hasLocalFile =
+          (image?.filePath?.isNotEmpty ?? false) ||
+          (image?.tempPath?.isNotEmpty ?? false);
+      final bool hasNetworkUrl = image?.imageUrl?.isNotEmpty ?? false;
+      if (image == null ||
+          (image.hide ?? false) ||
+          hasLocalFile ||
+          !hasNetworkUrl) {
+        markPriorityPageSettled(itemSer);
       }
-    }
 
-    return image;
+      return image;
+    } catch (_) {
+      markPriorityPageSettled(itemSer);
+      rethrow;
+    } finally {
+      _finishMetadataFetch(itemSer, metadataGate);
+    }
   }
 
   void _startPrecacheImages({
     required Map<int, GalleryImage>? imageMap,
     required int itemSer,
   }) {
+    if (_isPriorityDisposed || imageMap == null) {
+      return;
+    }
+    final int max = resolveEffectivePreloadCount();
+    if (max <= 0) {
+      return;
+    }
+    _cancelActivePrecache();
+    final CancelToken cancelToken = CancelToken();
+    _precacheCancelToken = cancelToken;
     final fetchGens =
         _galleryPageController?.snapshotImageInfoFetchGenerations() ??
             const <int, int>{};
     final reloadGens = Map<int, int>.from(_reloadGeneration);
-    GalleryPara.instance
-        .ehPrecacheImages(
-          imageMap: imageMap,
-          itemSer: itemSer,
-          max: resolveEffectivePreloadCount(),
-          showKey: vState.pageState?.galleryProvider?.showKey,
-        )
-        .listen(
-          (GalleryImage? event) {
-            if (event != null) {
-              applyPrecachedImage(
-                event,
-                fetchGenerationsAtStart: fetchGens,
-                reloadGenerationsAtStart: reloadGens,
-              );
-            }
-          },
-          onError: (Object error, StackTrace stack) {
-            logger.d('ehPrecacheImages error: $error');
-          },
-        );
+    final PrecacheStreamFactory streamFactory =
+        precacheStreamFactory ?? GalleryPara.instance.ehPrecacheImages;
+    final Stream<GalleryImage?> stream = streamFactory(
+      imageMap: imageMap,
+      itemSer: itemSer,
+      max: max,
+      showKey: vState.pageState?.galleryProvider?.showKey,
+      gid: vState.gid ?? vState.pageState?.gid,
+      cancelToken: cancelToken,
+    );
+    StreamSubscription<GalleryImage?>? subscription;
+    bool done = false;
+    subscription = stream.listen(
+      (GalleryImage? event) {
+        if (_isPriorityDisposed || cancelToken.isCancelled) {
+          return;
+        }
+        if (event != null) {
+          applyPrecachedImage(
+            event,
+            fetchGenerationsAtStart: fetchGens,
+            reloadGenerationsAtStart: reloadGens,
+          );
+        }
+      },
+      onError: (Object error, StackTrace stack) {
+        if (_isPriorityDisposed || cancelToken.isCancelled) {
+          return;
+        }
+        logger.d('ehPrecacheImages error: $error');
+      },
+      onDone: () {
+        done = true;
+        if (identical(_precacheSubscription, subscription)) {
+          _precacheSubscription = null;
+        }
+        if (identical(_precacheCancelToken, cancelToken)) {
+          _precacheCancelToken = null;
+        }
+      },
+    );
+    if (!done && identical(_precacheCancelToken, cancelToken)) {
+      _precacheSubscription = subscription;
+    } else if (done && identical(_precacheCancelToken, cancelToken)) {
+      _precacheCancelToken = null;
+    }
   }
 
   /// Applies a precache completion event only if neither a reload nor a direct
@@ -1027,6 +1510,8 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
       return;
     }
     _pendingRetryTimers.remove(itemSer)?.cancel();
+    _inFlightInitFutures.remove(itemSer);
+    _completedLoadSers.remove(itemSer);
     if (resetRetryCount) {
       vState.errCountMap.remove(itemSer);
     }
@@ -1393,12 +1878,17 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
 
   void jumpToPage(int index) {
     vState.currentItemIndex = vState.pagination.clampImage(index);
+    if (vState.loadFrom == LoadFrom.gallery) {
+      _activatePriorityWindow(schedulePrecache: true);
+    }
     if (vState.viewMode != ViewMode.topToBottom) {
       // pageControllerCallBack(() => pageController.jumpToPage(vState.pageIndex),
       //     () => extendedPageController.jumpToPage(vState.pageIndex));
       changePage(vState.pageIndex, animate: false);
     } else {
-      itemScrollController.jumpTo(index: vState.currentItemIndex);
+      if (itemScrollController.isAttached) {
+        itemScrollController.jumpTo(index: vState.currentItemIndex);
+      }
       update([idViewTopBar]);
     }
     // Picking the other image in the same spread does not emit onPageChanged.
@@ -1616,11 +2106,15 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
 
   Future<void> onLoadCompleted(int ser) async {
     _hit509Sers.remove(ser);
+    _completedLoadSers.add(ser);
     vState.loadCompleMap[ser] = true;
+    markPriorityPageSettled(ser);
     vState.recordPresentedPage();
     await Future.delayed(const Duration(milliseconds: 100));
 
-    if (vState.autoRead && !(autoNextTimer?.isActive ?? false)) {
+    if (!_isPriorityDisposed &&
+        vState.autoRead &&
+        !(autoNextTimer?.isActive ?? false)) {
       _startAutoRead();
     }
   }
@@ -1664,6 +2158,21 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
       vState.minImageIndex = min;
       vState.maxImageIndex = max;
 
+      if (_galleryPriorityInitialized &&
+          !_priorityGateReleased &&
+          _prioritySers.isNotEmpty) {
+        final bool anyPriorityVisible = _prioritySers.any((int ser) {
+          final int idx = ser - 1;
+          return idx >= min && idx <= max;
+        });
+        if (!anyPriorityVisible) {
+          _activatePriorityWindow(
+            anchorIndex: vState.tempIndex,
+            schedulePrecache: false,
+          );
+        }
+      }
+
       // logger.d('${positions.elementAt(index).itemLeadingEdge} ');
       if (vState.tempIndex != vState.currentItemIndex &&
           vState.conditionItemIndex) {
@@ -1678,6 +2187,9 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
           vState.sliderValue = vState.currentItemIndex / 1.0;
           update([idViewTopBar, idViewPageSlider]);
           notifyTranslateVisibleGroup(jump: false);
+          if (_galleryPriorityInitialized) {
+            _activatePriorityWindow(schedulePrecache: true);
+          }
           if (vState.syncThumbList) {
             thumbScrollTo();
           }
@@ -1945,6 +2457,9 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
       idViewTopBar,
     ]);
     notifyTranslateVisibleGroup(jump: false);
+    if (_galleryPriorityInitialized && vState.loadFrom == LoadFrom.gallery) {
+      _activatePriorityWindow(schedulePrecache: true);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (isClosed || generation != _paginationGeneration) return;
       vState.currentItemIndex = itemIndex;

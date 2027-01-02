@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart' show CancelToken, DioException;
 import 'package:eros_fe/extension.dart';
 import 'package:eros_fe/models/index.dart';
 import 'package:eros_fe/network/request.dart';
@@ -63,30 +64,38 @@ class GalleryPara {
   /// 单例对象
   static GalleryPara? _instance;
 
-  final Set<int> _processingSerSet = <int>{};
+  final Set<String> _processingKeySet = <String>{};
 
   final Map<String, Future<GalleryImage?>> _map =
       <String, Future<GalleryImage?>>{};
 
-  /// 一个很傻的预载功能 需要优化
+  /// 预载当前锚点页之后的若干页元数据与图片缓存（[itemSer] 为 1-based 基准页码）。
   Stream<GalleryImage?> ehPrecacheImages({
     required Map<int, GalleryImage>? imageMap,
     required int itemSer,
     required int max,
     String? showKey,
+    String? gid,
+    CancelToken? cancelToken,
+    @visibleForTesting
+    Future<GalleryImage?> Function(String href, {CancelToken? cancelToken})?
+    imageInfoFetcher,
+    @visibleForTesting
+    Future<GalleryImage?> Function(String url, GalleryImage image)?
+    imagePrecacher,
   }) async* {
-    if (imageMap == null) {
+    if (imageMap == null || max <= 0) {
       return;
     }
 
     for (int add = 1; add < max + 1; add++) {
+      if (cancelToken?.isCancelled ?? false) {
+        return;
+      }
+
       final int ser = itemSer + add;
 
       logger.t('开始预载 ser $ser');
-
-      if (_processingSerSet.contains(ser)) {
-        continue;
-      }
 
       final GalleryImage? imageTemp = imageMap[ser];
       if (imageTemp == null) {
@@ -95,6 +104,11 @@ class GalleryPara {
       }
 
       GalleryImage image = imageTemp;
+
+      if (image.hide ?? false) {
+        logger.t('ser $ser 已隐藏 跳过预载');
+        continue;
+      }
 
       if (image.completeCache ?? false) {
         logger.t('ser $ser 已预载完成 跳过');
@@ -106,25 +120,46 @@ class GalleryPara {
         continue;
       }
 
+      final String href = (image.href ?? '').trim();
+      final String processingKey = href.isNotEmpty
+          ? href
+          : '${gid ?? image.gid ?? ''}:$ser';
+
+      if (_processingKeySet.contains(processingKey)) {
+        continue;
+      }
+
       String url = '';
       if (image.imageUrl?.isEmpty ?? true) {
-        if (showKey == null) {
-          logger.d('ser $ser, showKey is null, skip precache');
+        if (showKey == null || showKey.isEmpty) {
+          logger.d('ser $ser, showKey is empty, skip precache');
+          continue;
+        }
+        if (href.isEmpty) {
           continue;
         }
 
-        _processingSerSet.add(ser);
-        final String href = imageMap[ser]?.href ?? '';
+        _processingKeySet.add(processingKey);
 
         GalleryImage? imageFetch;
         try {
           // paraImageLageInfoFromHtml
-          imageFetch = await fetchImageInfoByHtml(href);
+          final fetcher = imageInfoFetcher ?? fetchImageInfoByHtml;
+          imageFetch = await fetcher(href, cancelToken: cancelToken);
+        } on DioException catch (e) {
+          if (CancelToken.isCancel(e) || (cancelToken?.isCancelled ?? false)) {
+            return;
+          }
+          rethrow;
         } finally {
-          _processingSerSet.remove(ser);
+          _processingKeySet.remove(processingKey);
         }
         // final GalleryImage? imageFetch =
         //     await fetchImageInfoByApi(href, showKey: showKey);
+
+        if (cancelToken?.isCancelled ?? false) {
+          return;
+        }
 
         url = imageFetch?.imageUrl ?? '';
 
@@ -145,18 +180,33 @@ class GalleryPara {
         continue;
       }
 
+      if (cancelToken?.isCancelled ?? false) {
+        return;
+      }
+
+      final precacher = imagePrecacher ?? _precacheSingleImage;
       _map.putIfAbsent(url, () {
         logger.d('ser $ser, 开始预载图片 $url');
-        return _precacheSingleImage(url, image);
+        return precacher(url, image);
       });
 
       final Future<GalleryImage?>? futureImage = _map[url];
 
       if (futureImage != null) {
-        final GalleryImage? value = await futureImage;
-        // logger.d('yield rult ser ${value?.ser}  ${value?.toJson()}');
-        yield value?.copyWith(completeCache: true.oN);
-        _map.remove(url);
+        try {
+          final GalleryImage? value = await futureImage;
+          if (cancelToken?.isCancelled ?? false) {
+            return;
+          }
+          if (value != null) {
+            // logger.d('yield rult ser ${value.ser}  ${value.toJson()}');
+            yield value.copyWith(completeCache: true.oN);
+          }
+        } finally {
+          if (identical(_map[url], futureImage)) {
+            _map.remove(url);
+          }
+        }
         continue;
       }
     }
@@ -166,6 +216,10 @@ class GalleryPara {
     String url,
     GalleryImage image,
   ) async {
+    final BuildContext? context = Get.context;
+    if (context == null || !context.mounted) {
+      return null;
+    }
     final cacheKey = image.getCacheKey(url);
     logger.d('_precacheSingleImage, 开始预载图片 $url,\ncacheKey: $cacheKey');
     final ImageProvider imageProvider = ExtendedNetworkImageProvider(
@@ -178,7 +232,7 @@ class GalleryPara {
 
     /// 预缓存图片
     try {
-      await precacheImage(imageProvider, Get.context!);
+      await precacheImage(imageProvider, context);
       logger.d('预载图片完成 $url');
       return image.copyWith(completeCache: true.oN);
     } catch (e, stack) {
