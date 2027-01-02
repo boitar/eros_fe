@@ -6,6 +6,7 @@ import 'package:eros_fe/models/base/eh_models.dart';
 import 'package:eros_fe/pages/gallery/controller/gallery_page_controller.dart';
 import 'package:eros_fe/pages/image_view/common.dart';
 import 'package:eros_fe/pages/image_view/controller/view_controller.dart';
+import 'package:eros_fe/translate/providers/cancel_token_impl.dart';
 import 'package:eros_fe/translate/translate.dart';
 import 'package:eros_fe/utils/saf_helper.dart';
 import 'package:extended_image/extended_image.dart';
@@ -213,9 +214,12 @@ class ViewExtReaderImageSource implements ReaderImageSource {
     }
     // Metadata already carries an imageUrl (hot entry / precached): still honor
     // the reader's current-page priority gate before prefetching network bytes.
+    final Future<void>? cancelFuture =
+        cancel is SimpleCancelToken ? cancel.whenCancelled : null;
     final bool slotAllowed = await controller.waitForPriorityNetworkSlot(
       ser,
       isCancelled: () => cancel?.isCancelled ?? false,
+      cancelFuture: cancelFuture,
     );
     if (!slotAllowed || cancel?.isCancelled == true) {
       return null;
@@ -224,11 +228,23 @@ class ViewExtReaderImageSource implements ReaderImageSource {
     final keyFromHref = _tryEhKey(image.href);
 
     Future<Uint8List> loadNetworkBytes() async {
+      if (cancel?.isCancelled == true) {
+        throw const TranslateCancelled();
+      }
       final File? cached = cachedFileResolver != null
           ? await cachedFileResolver!(url, cacheKey: cacheKey)
           : await getCachedImageFile(url, cacheKey: cacheKey);
+      if (cancel?.isCancelled == true) {
+        throw const TranslateCancelled();
+      }
       if (cached != null && await cached.exists()) {
+        if (cancel?.isCancelled == true) {
+          throw const TranslateCancelled();
+        }
         final bytes = await cached.readAsBytes();
+        if (cancel?.isCancelled == true) {
+          throw const TranslateCancelled();
+        }
         if (bytes.isNotEmpty) {
           return bytes;
         }
@@ -236,6 +252,7 @@ class ViewExtReaderImageSource implements ReaderImageSource {
       final bool networkAllowed = await controller.waitForPriorityNetworkSlot(
         ser,
         isCancelled: () => cancel?.isCancelled ?? false,
+        cancelFuture: cancelFuture,
       );
       if (!networkAllowed || cancel?.isCancelled == true) {
         throw const TranslateCancelled();

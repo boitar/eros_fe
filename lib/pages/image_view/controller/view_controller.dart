@@ -1161,9 +1161,13 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
   /// Waits until [itemSer] is cleared by the reader's current-page priority
   /// gate before initiating a network image download (e.g. from translation
   /// prefetch when `imageUrl` is already populated).
+  ///
+  /// When [cancelFuture] completes, any active waiter is woken and removed
+  /// immediately without waiting for the priority gate or fallback timeout.
   Future<bool> waitForPriorityNetworkSlot(
     int itemSer, {
     bool Function()? isCancelled,
+    Future<void>? cancelFuture,
   }) async {
     if (_isPriorityDisposed || (isCancelled?.call() ?? false)) {
       return false;
@@ -1180,6 +1184,7 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
     final bool proceed = await _waitForPriorityTurn(
       itemSer,
       isCancelled: isCancelled,
+      cancelFuture: cancelFuture,
     );
     return proceed && !_isPriorityDisposed && !(isCancelled?.call() ?? false);
   }
@@ -1310,14 +1315,54 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
   Future<bool> _waitForPriorityTurn(
     int itemSer, {
     bool Function()? isCancelled,
+    Future<void>? cancelFuture,
   }) async {
-    while (!_isPriorityDisposed && !(isCancelled?.call() ?? false)) {
+    bool cancelledBySignal = false;
+    Completer<void>? activeGateWaiter;
+    Completer<void>? activeMetadataRace;
+
+    void wakeOnCancel() {
+      cancelledBySignal = true;
+      final Completer<void>? waiter = activeGateWaiter;
+      if (waiter != null) {
+        final List<Completer<void>>? list = _waitingFetchCompleters[itemSer];
+        list?.remove(waiter);
+        if (list != null && list.isEmpty) {
+          _waitingFetchCompleters.remove(itemSer);
+        }
+        if (!waiter.isCompleted) {
+          waiter.complete();
+        }
+      }
+      final Completer<void>? metaRace = activeMetadataRace;
+      if (metaRace != null && !metaRace.isCompleted) {
+        metaRace.complete();
+      }
+    }
+
+    if (cancelFuture != null) {
+      unawaited(
+        cancelFuture.whenComplete(wakeOnCancel).catchError((_) {}),
+      );
+    }
+
+    bool shouldAbort() =>
+        _isPriorityDisposed ||
+        cancelledBySignal ||
+        (isCancelled?.call() ?? false);
+
+    while (!shouldAbort()) {
       if (!_priorityGateReleased && !_prioritySers.contains(itemSer)) {
         final Completer<void> completer = Completer<void>();
+        activeGateWaiter = completer;
         _waitingFetchCompleters
             .putIfAbsent(itemSer, () => <Completer<void>>[])
             .add(completer);
+        if (shouldAbort()) {
+          wakeOnCancel();
+        }
         await completer.future;
+        activeGateWaiter = null;
         continue;
       }
 
@@ -1334,7 +1379,7 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
             // Allow a sibling primary page mounted in the same synchronous
             // frame to register its metadata fetch before proceeding.
             await Future<void>.microtask(() {});
-            if (_isPriorityDisposed || (isCancelled?.call() ?? false)) {
+            if (shouldAbort()) {
               return false;
             }
             if (!_priorityGateReleased && !_prioritySers.contains(itemSer)) {
@@ -1343,8 +1388,25 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
             primaryMetadata = _inFlightMetadataCompleters[primarySer];
           }
           if (primaryMetadata != null && !primaryMetadata.isCompleted) {
-            await primaryMetadata.future;
-            if (_isPriorityDisposed || (isCancelled?.call() ?? false)) {
+            if (cancelFuture == null) {
+              await primaryMetadata.future;
+            } else {
+              final Completer<void> race = Completer<void>();
+              activeMetadataRace = race;
+              unawaited(
+                primaryMetadata.future.whenComplete(() {
+                  if (!race.isCompleted) {
+                    race.complete();
+                  }
+                }),
+              );
+              if (shouldAbort() && !race.isCompleted) {
+                race.complete();
+              }
+              await race.future;
+              activeMetadataRace = null;
+            }
+            if (shouldAbort()) {
               return false;
             }
             if (!_priorityGateReleased && !_prioritySers.contains(itemSer)) {
@@ -1354,7 +1416,7 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
         }
       }
 
-      return !_isPriorityDisposed && !(isCancelled?.call() ?? false);
+      return !shouldAbort();
     }
     return false;
   }

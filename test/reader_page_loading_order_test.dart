@@ -19,6 +19,7 @@ import 'package:eros_fe/pages/image_view/view/image_page_view.dart';
 import 'package:eros_fe/pages/image_view/view/view_image.dart';
 import 'package:eros_fe/pages/image_view/view/view_page.dart';
 import 'package:eros_fe/store/db/entity/gallery_image_task.dart';
+import 'package:eros_fe/translate/providers/cancel_token_impl.dart';
 import 'package:eros_fe/translate/translate.dart' as translate;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
@@ -107,6 +108,18 @@ class _SimpleTranslateCancelToken implements translate.CancelToken {
   void cancel() {
     _cancelled = true;
   }
+}
+
+class _ControlledAsyncFile extends Fake implements File {
+  _ControlledAsyncFile(this.readCompleter);
+
+  final Completer<Uint8List> readCompleter;
+
+  @override
+  Future<bool> exists() async => true;
+
+  @override
+  Future<Uint8List> readAsBytes() => readCompleter.future;
 }
 
 mixin _InertLifecycle {
@@ -1772,6 +1785,151 @@ void main() {
         cancelToken.cancel();
         unawaited(controller.onLoadCompleted(3));
         expect(await cancelledResolve, isNull);
+      },
+    );
+
+    test(
+      'cancelling SimpleCancelToken wakes gated waitForPriorityNetworkSlot and source.resolve immediately without waiting for gate release or timeout',
+      () async {
+        final precache = _PrecacheRecorder();
+        addTearDown(precache.dispose);
+        final hotMap = <int, GalleryImage>{
+          1: _resolvedImage(1, gid: '9506', showKey: 'sk-imm'),
+          2: _resolvedImage(2, gid: '9506', showKey: 'sk-imm'),
+          3: _resolvedImage(3, gid: '9506', showKey: 'sk-imm'),
+        };
+        final gallery = _ControlledGalleryController(
+          gid: '9506',
+          imageMap: hotMap,
+          provider: const GalleryProvider(
+            gid: '9506',
+            filecount: '3',
+            showKey: 'sk-imm',
+          ),
+        );
+        final controller = createController(
+          gallery: gallery,
+          precache: precache,
+          initialIndex: 0,
+          tag: 'immediate-cancel-wakeup',
+          priorityGateTimeout: const Duration(hours: 1),
+        );
+        addTearDown(controller.onClose);
+        controller.onReady();
+
+        final source = ViewExtReaderImageSource(
+          controller,
+          cachedFileResolver: (String url, {String? cacheKey}) async => null,
+          networkBytesLoader: (String url, {String? cacheKey}) async =>
+              _onePixelPng,
+        );
+
+        // 1) Gated offscreen source.resolve(2) wakes immediately upon SimpleCancelToken.cancel()
+        //    while page 1 gate is STILL closed (never calling onLoadCompleted(1) or waiting 1h).
+        final token1 = SimpleCancelToken();
+        bool resolveFinished = false;
+        final Future<translate.TranslateImageRef?> gatedResolve = source
+            .resolve(2, cancel: token1)
+            .then((ref) {
+              resolveFinished = true;
+              return ref;
+            });
+        await pumpEventQueue();
+        expect(resolveFinished, isFalse);
+
+        token1.cancel();
+        expect(await gatedResolve, isNull);
+        expect(resolveFinished, isTrue);
+
+        // 2) Direct waitForPriorityNetworkSlot also wakes immediately on cancelFuture
+        //    while page 1 remains unsettled.
+        final token2 = SimpleCancelToken();
+        bool slotFinished = false;
+        final Future<bool> slotFuture = controller
+            .waitForPriorityNetworkSlot(
+              3,
+              isCancelled: () => token2.isCancelled,
+              cancelFuture: token2.whenCancelled,
+            )
+            .then((allowed) {
+              slotFinished = true;
+              return allowed;
+            });
+        await pumpEventQueue();
+        expect(slotFinished, isFalse);
+
+        token2.cancel();
+        expect(await slotFuture, isFalse);
+        expect(slotFinished, isTrue);
+        // Gate itself is still closed -> precache has NOT fired.
+        expect(precache.calls, isEmpty);
+      },
+    );
+
+    test(
+      'cancelling CancelToken during cached file lookup or async readAsBytes throws TranslateCancelled without returning bytes',
+      () async {
+        final precache = _PrecacheRecorder();
+        addTearDown(precache.dispose);
+        final hotMap = <int, GalleryImage>{
+          1: _resolvedImage(1, gid: '9507', showKey: 'sk-cache-cancel'),
+        };
+        final gallery = _ControlledGalleryController(
+          gid: '9507',
+          imageMap: hotMap,
+          provider: const GalleryProvider(
+            gid: '9507',
+            filecount: '1',
+            showKey: 'sk-cache-cancel',
+          ),
+        );
+        final controller = createController(
+          gallery: gallery,
+          precache: precache,
+          initialIndex: 0,
+          tag: 'cache-read-cancel',
+        );
+        addTearDown(controller.onClose);
+        controller.onReady();
+
+        // Case A: cancelled while cachedFileResolver is suspended.
+        final lookupCompleter = Completer<File?>();
+        final readCompleterA = Completer<Uint8List>();
+        final sourceA = ViewExtReaderImageSource(
+          controller,
+          cachedFileResolver: (String url, {String? cacheKey}) =>
+              lookupCompleter.future,
+          networkBytesLoader: (String url, {String? cacheKey}) async =>
+              _onePixelPng,
+        );
+        final tokenA = SimpleCancelToken();
+        final refA = await sourceA.resolve(1, cancel: tokenA);
+        expect(refA, isNotNull);
+
+        final Future<Uint8List> loadA = refA!.loadBytes();
+        await pumpEventQueue();
+        tokenA.cancel();
+        lookupCompleter.complete(_ControlledAsyncFile(readCompleterA));
+        await expectLater(loadA, throwsA(isA<translate.TranslateCancelled>()));
+
+        // Case B: cancelled while cached File.readAsBytes() is suspended.
+        final readCompleterB = Completer<Uint8List>();
+        final sourceB = ViewExtReaderImageSource(
+          controller,
+          cachedFileResolver: (String url, {String? cacheKey}) async =>
+              _ControlledAsyncFile(readCompleterB),
+          networkBytesLoader: (String url, {String? cacheKey}) async =>
+              _onePixelPng,
+        );
+        final tokenB = SimpleCancelToken();
+        final refB = await sourceB.resolve(1, cancel: tokenB);
+        expect(refB, isNotNull);
+
+        final Future<Uint8List> loadB = refB!.loadBytes();
+        await pumpEventQueue();
+        tokenB.cancel();
+        readCompleterB.complete(_onePixelPng);
+        await expectLater(loadB, throwsA(isA<translate.TranslateCancelled>()));
       },
     );
 
