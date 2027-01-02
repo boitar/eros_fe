@@ -473,8 +473,15 @@ class CommentController extends GetxController {
     final String message;
     if (error is EhError && error.message.trim().isNotEmpty) {
       message = error.message.trim();
-    } else if (error is HttpException && error.message.trim().isNotEmpty) {
-      message = error.message.trim();
+    } else if (error is HttpException) {
+      final rawMessage = error.message.trim();
+      if (rawMessage.isNotEmpty && rawMessage != error.runtimeType.toString()) {
+        message = rawMessage;
+      } else if (error.code > 0) {
+        message = 'Comment post failed (HTTP ${error.code}).';
+      } else {
+        message = rawMessage;
+      }
     } else {
       message = error.toString();
     }
@@ -530,30 +537,34 @@ class CommentController extends GetxController {
       focusNode.unfocus();
     }
 
-    _isSending.value = true;
-    final indicator = Center(
-      child: EhPopupSurface(
-        child: Container(
-            height: 80,
-            width: 80,
-            alignment: Alignment.center,
-            child: const CupertinoActivityIndicator(
-              radius: 20,
-            )),
-      ),
-    );
-    final showLoading = _showLoading;
-    if (showLoading != null) {
-      showLoading((_) => indicator);
-    } else {
-      AppModal.showLoading(
-        builder: (_) => indicator,
-        backType: SmartBackType.block,
-      );
-    }
-
-    logger.t('_postComment $comment');
+    var loadingShown = false;
     try {
+      _isSending.value = true;
+      final indicator = Center(
+        child: EhPopupSurface(
+          child: Container(
+              height: 80,
+              width: 80,
+              alignment: Alignment.center,
+              child: const CupertinoActivityIndicator(
+                radius: 20,
+              )),
+        ),
+      );
+      final showLoading = _showLoading;
+      if (showLoading != null) {
+        showLoading((_) => indicator);
+      } else {
+        unawaited(
+          AppModal.showLoading<void>(
+            builder: (_) => indicator,
+            backType: SmartBackType.block,
+          ).catchError((Object _) {}),
+        );
+      }
+      loadingShown = true;
+
+      logger.t('_postComment $comment');
       final succeeded = await _postComment(
         comment,
         isEdit: editState == EditState.editComment,
@@ -567,11 +578,13 @@ class CommentController extends GetxController {
       _showPostCommentError(e);
     } finally {
       _isSending.value = false;
-      final dismissLoading = _dismissLoading;
-      if (dismissLoading != null) {
-        await dismissLoading();
-      } else {
-        await SmartDialog.dismiss<void>(status: SmartStatus.loading);
+      if (loadingShown) {
+        final dismissLoading = _dismissLoading;
+        if (dismissLoading != null) {
+          await dismissLoading();
+        } else {
+          await SmartDialog.dismiss<void>(status: SmartStatus.loading);
+        }
       }
     }
   }

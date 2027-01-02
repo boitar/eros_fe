@@ -522,6 +522,8 @@ class GalleryPageController extends GetxController
         );
       }
     }
+    update([GetIds.PAGE_VIEW_HEADER]);
+    gState.itemController?.update([gState.gid]);
   }
 
   // 刷新重载

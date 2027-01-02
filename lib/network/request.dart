@@ -13,6 +13,7 @@ import 'package:eros_fe/common/service/theme_service.dart';
 import 'package:eros_fe/component/exception/error.dart';
 import 'package:eros_fe/index.dart';
 import 'package:eros_fe/models/gallery_stats.dart';
+import 'package:eros_fe/network/dio_interceptor/eh_cookie_interceptor/eh_cookie_interceptor.dart';
 import 'package:eros_fe/pages/gallery/controller/archiver_controller.dart';
 import 'package:eros_fe/pages/gallery/controller/torrent_controller.dart';
 import 'package:eros_fe/pages/tab/fetch_list.dart';
@@ -1022,12 +1023,96 @@ Future<bool> uploadAvatarToForum(String filePath, {
 }
 
 const String kCommentTooShortMessage = 'Your comment is too short.';
+const String _kCommentLoginRequiredMessage =
+    'Login required or session expired. Please sign in and try again.';
+const String _kCommentAdminRejectedMessage =
+    'Request forbidden by administrative rules.';
+const String _kCommentUnexpectedRedirectMessage =
+    'Unexpected redirect or gallery response when posting comment.';
+const String _kCommentMissingContainerMessage =
+    'Unexpected gallery response when posting comment.';
+
+final RegExp _kCommentLoginFormPattern = RegExp(
+  r'''<form\b[^>]*(?:id|name)\s*=\s*["']login''',
+  caseSensitive: false,
+);
+final RegExp _kCommentPasswordInputPattern = RegExp(
+  r'''<input\b[^>]*(?:type\s*=\s*["']?password["']?|name\s*=\s*["']?PassWord["']?)''',
+  caseSensitive: false,
+);
+
+bool _isEhGallerySiteHost(String host) {
+  final normalized = host.trim().toLowerCase();
+  return normalized == 'e-hentai.org' || normalized == 'exhentai.org';
+}
+
+bool _isTargetGalleryUri(
+  Uri uri,
+  String gid, {
+  String? expectedHost,
+}) {
+  if (uri.hasScheme) {
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'https' && scheme != 'http') {
+      return false;
+    }
+  }
+  final host = uri.host.trim().toLowerCase();
+  if (!_isEhGallerySiteHost(host)) {
+    return false;
+  }
+  if (expectedHost != null &&
+      _isEhGallerySiteHost(expectedHost) &&
+      host != expectedHost.trim().toLowerCase()) {
+    return false;
+  }
+  final normalizedPath = uri.normalizePath().path;
+  return normalizedPath == '/g/$gid' || normalizedPath.startsWith('/g/$gid/');
+}
+
+bool _isCommentLoginUri(Uri? uri, {String? rawLocation}) {
+  final host = uri?.host.trim().toLowerCase() ?? '';
+  final path = uri?.path.toLowerCase() ?? '';
+  final raw = rawLocation?.toLowerCase() ?? '';
+  if (host == 'forums.e-hentai.org') {
+    return true;
+  }
+  if (path.contains('bounce_login.php') || raw.contains('bounce_login.php')) {
+    return true;
+  }
+  if (path.contains('login.php') || raw.contains('login.php')) {
+    return true;
+  }
+  return false;
+}
+
+bool _isCommentLoginBody(String body) {
+  if (body.isEmpty) {
+    return false;
+  }
+  final trimmed = body.trim();
+  if (trimmed == 'Failed login redirect setup' ||
+      (!body.contains('id="cdiv"') &&
+          body.contains('Failed login redirect setup'))) {
+    return true;
+  }
+  return _kCommentLoginFormPattern.hasMatch(body) ||
+      _kCommentPasswordInputPattern.hasMatch(body);
+}
+
+bool _isCommentAdminRejectedBody(String body) {
+  if (body.isEmpty) {
+    return false;
+  }
+  return body.contains('Request forbidden by administrative rules');
+}
 
 class PostCommentResult {
   const PostCommentResult({
     required this.success,
     this.comments,
     this.errorMessage,
+    this.errorType,
   });
 
   final bool success;
@@ -1037,10 +1122,149 @@ class PostCommentResult {
   /// comment DOM, so the caller should fall back to refreshing the gallery.
   final List<GalleryComment>? comments;
 
-  /// Inline error reported by E-Hentai inside `#cdiv p.br`.
+  /// Inline error reported by E-Hentai inside `#cdiv p.br`, or validation error.
   final String? errorMessage;
 
+  /// Error category associated with [errorMessage].
+  final EhErrorType? errorType;
+
   bool get hasParsedComments => comments != null;
+}
+
+PostCommentResult _parsePostCommentResponse(
+  Response<dynamic> response, {
+  required String gid,
+}) {
+  final statusCode = response.statusCode;
+  logger.d('statusCode $statusCode');
+
+  final requestUri = response.requestOptions.uri;
+  final rawLocation = response.headers.value('location')?.trim() ?? '';
+  Uri? locationUri;
+  if (rawLocation.isNotEmpty) {
+    final parsedLocation = Uri.tryParse(rawLocation);
+    if (parsedLocation != null) {
+      locationUri = requestUri.resolveUri(parsedLocation);
+    }
+  }
+
+  final redirectUris = <Uri>[];
+  var hopUri = requestUri;
+  for (final redirect in response.redirects) {
+    hopUri = hopUri.resolveUri(redirect.location);
+    redirectUris.add(hopUri);
+  }
+
+  final verifiedFinalUri =
+      EhCookieInterceptor.resolveVerifiedFinalResponseUri(response);
+  final realUri = response.realUri;
+  final isUnverifiedFinalUri =
+      response.extra[kUnverifiedFinalResponseUriExtraKey] == true;
+  final effectiveFinalUri =
+      verifiedFinalUri ?? (isUnverifiedFinalUri ? null : realUri);
+
+  final body = response.data is String ? response.data as String : '';
+
+  // 1. Detect login redirects / login page signatures across Location,
+  //    redirect chain, final URI, and body before considering success.
+  if (_isCommentLoginUri(locationUri, rawLocation: rawLocation) ||
+      redirectUris.any((uri) => _isCommentLoginUri(uri)) ||
+      _isCommentLoginUri(verifiedFinalUri) ||
+      _isCommentLoginUri(realUri) ||
+      _isCommentLoginBody(body)) {
+    return const PostCommentResult(
+      success: false,
+      errorType: EhErrorType.login,
+      errorMessage: _kCommentLoginRequiredMessage,
+    );
+  }
+
+  // 2. Detect administrative refusal pages.
+  if (_isCommentAdminRejectedBody(body)) {
+    return const PostCommentResult(
+      success: false,
+      errorType: EhErrorType.def,
+      errorMessage: _kCommentAdminRejectedMessage,
+    );
+  }
+
+  // 3. Validate 200 HTML response: must stay on target gallery `/g/$gid/`
+  //    and contain `#cdiv`.
+  if (statusCode == 200) {
+    if (effectiveFinalUri == null ||
+        !_isTargetGalleryUri(effectiveFinalUri, gid)) {
+      return const PostCommentResult(
+        success: false,
+        errorType: EhErrorType.def,
+        errorMessage: _kCommentUnexpectedRedirectMessage,
+      );
+    }
+    if (body.isEmpty) {
+      return const PostCommentResult(
+        success: false,
+        errorType: EhErrorType.def,
+        errorMessage: _kCommentMissingContainerMessage,
+      );
+    }
+    final document = parse(body);
+    if (document.querySelector('#cdiv') == null) {
+      return const PostCommentResult(
+        success: false,
+        errorType: EhErrorType.def,
+        errorMessage: _kCommentMissingContainerMessage,
+      );
+    }
+    final serverError = parseGalleryCommentError(document);
+    if (serverError != null && serverError.isNotEmpty) {
+      return PostCommentResult(
+        success: false,
+        errorType: EhErrorType.def,
+        errorMessage: serverError,
+      );
+    }
+    return PostCommentResult(
+      success: true,
+      comments: parseGalleryComment(document),
+    );
+  }
+
+  // 4. Validate unfollowed 302/303 redirect responses: Location (if present)
+  //    must point to the same-site E-Hentai/ExHentai target gallery `/g/$gid/`.
+  if (statusCode == 302 || statusCode == 303) {
+    if (rawLocation.isNotEmpty) {
+      if (locationUri == null ||
+          !_isTargetGalleryUri(
+            locationUri,
+            gid,
+            expectedHost: requestUri.host,
+          )) {
+        return const PostCommentResult(
+          success: false,
+          errorType: EhErrorType.def,
+          errorMessage: _kCommentUnexpectedRedirectMessage,
+        );
+      }
+    } else if (redirectUris.isNotEmpty &&
+        !_isTargetGalleryUri(
+          redirectUris.last,
+          gid,
+          expectedHost: requestUri.host,
+        )) {
+      return const PostCommentResult(
+        success: false,
+        errorType: EhErrorType.def,
+        errorMessage: _kCommentUnexpectedRedirectMessage,
+      );
+    }
+    return const PostCommentResult(success: true);
+  }
+
+  // 5. Explicitly fail on unexpected status codes (e.g. 204, 304, 301).
+  return PostCommentResult(
+    success: false,
+    errorType: EhErrorType.def,
+    errorMessage: 'Comment post failed (HTTP ${statusCode ?? 'unknown'}).',
+  );
 }
 
 Future<PostCommentResult> postCommentWithResult({
@@ -1075,39 +1299,9 @@ Future<PostCommentResult> postCommentWithResult({
     url,
     data: data,
     httpTransformer: HttpTransformerBuilder(
-      (response) {
-        final statusCode = response.statusCode;
-        logger.d('statusCode $statusCode');
-        if (statusCode != 200 && statusCode != 302 && statusCode != 303) {
-          return DioHttpResponse<PostCommentResult>.success(
-            const PostCommentResult(success: false),
-          );
-        }
-        final body = response.data;
-        if (statusCode == 200 && body is String && body.isNotEmpty) {
-          final document = parse(body);
-          if (document.querySelector('#cdiv') != null) {
-            final serverError = parseGalleryCommentError(document);
-            if (serverError != null && serverError.isNotEmpty) {
-              return DioHttpResponse<PostCommentResult>.success(
-                PostCommentResult(
-                  success: false,
-                  errorMessage: serverError,
-                ),
-              );
-            }
-            return DioHttpResponse<PostCommentResult>.success(
-              PostCommentResult(
-                success: true,
-                comments: parseGalleryComment(document),
-              ),
-            );
-          }
-        }
-        return DioHttpResponse<PostCommentResult>.success(
-          const PostCommentResult(success: true),
-        );
-      },
+      (response) => DioHttpResponse<PostCommentResult>.success(
+        _parsePostCommentResponse(response, gid: gid),
+      ),
     ),
     options: textFormOptions(getCacheOptions(refresh: true))
       ..followRedirects = true
@@ -1117,16 +1311,23 @@ Future<PostCommentResult> postCommentWithResult({
   if (httpResponse.ok && httpResponse.data is PostCommentResult) {
     final result = httpResponse.data as PostCommentResult;
     if (result.errorMessage != null && result.errorMessage!.isNotEmpty) {
-      throw EhError(type: EhErrorType.def, error: result.errorMessage);
+      throw EhError(
+        type: result.errorType ?? EhErrorType.def,
+        error: result.errorMessage,
+      );
     }
-    if (result.success) {
-      try {
-        for (final base in [EHConst.EH_BASE_URL, EHConst.EX_BASE_URL]) {
-          await Api.cacheOption.store
-              ?.deleteFromPath(RegExp(RegExp.escape('$base/g/$gid/')));
-        }
-      } catch (_) {}
+    if (!result.success) {
+      throw EhError(
+        type: result.errorType ?? EhErrorType.def,
+        error: _kCommentMissingContainerMessage,
+      );
     }
+    try {
+      for (final base in [EHConst.EH_BASE_URL, EHConst.EX_BASE_URL]) {
+        await Api.cacheOption.store
+            ?.deleteFromPath(RegExp(RegExp.escape('$base/g/$gid/')));
+      }
+    } catch (_) {}
     return result;
   } else {
     throw httpResponse.error ?? HttpException('error');

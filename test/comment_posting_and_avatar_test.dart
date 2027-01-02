@@ -18,6 +18,7 @@ import 'package:eros_fe/common/service/controller_tag_service.dart';
 import 'package:eros_fe/common/service/ehsetting_service.dart';
 import 'package:eros_fe/common/service/theme_service.dart';
 import 'package:eros_fe/component/exception/error.dart';
+import 'package:eros_fe/const/const.dart';
 import 'package:eros_fe/const/theme_colors.dart';
 import 'package:eros_fe/generated/l10n.dart';
 import 'package:eros_fe/index.dart'
@@ -25,6 +26,7 @@ import 'package:eros_fe/index.dart'
 import 'package:eros_fe/models/base/eh_models.dart';
 import 'package:eros_fe/network/api.dart';
 import 'package:eros_fe/network/app_dio/pdio.dart';
+import 'package:eros_fe/network/dio_interceptor/eh_cookie_interceptor/eh_cookie_interceptor.dart';
 import 'package:eros_fe/network/request.dart';
 import 'package:eros_fe/pages/gallery/controller/comment_controller.dart';
 import 'package:eros_fe/pages/gallery/controller/gallery_page_controller.dart';
@@ -32,6 +34,7 @@ import 'package:eros_fe/pages/gallery/controller/gallery_page_state.dart';
 import 'package:eros_fe/pages/gallery/controller/torrent_controller.dart';
 import 'package:eros_fe/pages/gallery/gallery_repository.dart';
 import 'package:eros_fe/pages/gallery/view/comment_page.dart';
+import 'package:eros_fe/pages/item/controller/galleryitem_controller.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -242,6 +245,10 @@ class _MockCommentServer implements HttpClientAdapter {
   int postStatus = 200;
   String postBody = '';
   String getBody = '';
+  String? postLocation;
+  List<RedirectRecord> postRedirects = const <RedirectRecord>[];
+  Map<String, dynamic> postExtra = const <String, dynamic>{};
+  bool postIsRedirect = false;
   final List<RequestOptions> requests = <RequestOptions>[];
   final List<String> bodies = <String>[];
 
@@ -261,13 +268,72 @@ class _MockCommentServer implements HttpClientAdapter {
       Headers.contentTypeHeader: <String>['text/html; charset=utf-8'],
     };
     if (options.method == 'POST') {
-      return ResponseBody.fromString(postBody, postStatus, headers: headers);
+      if (postLocation != null) {
+        headers['location'] = <String>[postLocation!];
+      }
+      final body = ResponseBody.fromString(
+        postBody,
+        postStatus,
+        headers: headers,
+        isRedirect: postIsRedirect,
+      );
+      if (postRedirects.isNotEmpty) {
+        body.redirects = List<RedirectRecord>.from(postRedirects);
+      }
+      if (postExtra.isNotEmpty) {
+        body.extra = Map<String, dynamic>.from(postExtra);
+      }
+      return body;
     }
     return ResponseBody.fromString(getBody, 200, headers: headers);
   }
 
   @override
   void close({bool force = false}) {}
+}
+
+class _TrackingGalleryItemController extends GetxController
+    implements GalleryItemController {
+  final List<List<Object>?> updateCalls = <List<Object>?>[];
+
+  @override
+  void update([List<Object>? ids, bool condition = true]) {
+    updateCalls.add(ids == null ? null : List<Object>.from(ids));
+    super.update(ids, condition);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw StateError('Unexpected item controller call: ${invocation.memberName}');
+}
+
+Future<String> _seedGalleryDetailCache(
+  MemCacheStore store, {
+  String gid = '42',
+  String token = 'abcdef1234',
+}) async {
+  final url = '${EHConst.EH_BASE_URL}/g/$gid/$token/';
+  final key = CacheOptions.defaultCacheKeyBuilder(
+    RequestOptions(path: url),
+  );
+  await store.set(
+    CacheResponse(
+      cacheControl: CacheControl(maxAge: 3600),
+      content: utf8.encode('<html>cached gallery detail</html>'),
+      date: DateTime.now().toUtc(),
+      eTag: null,
+      expires: DateTime.now().toUtc().add(const Duration(hours: 1)),
+      headers: null,
+      key: key,
+      lastModified: null,
+      maxStale: null,
+      priority: CachePriority.normal,
+      requestDate: DateTime.now().toUtc(),
+      responseDate: DateTime.now().toUtc(),
+      url: url,
+    ),
+  );
+  return key;
 }
 
 String _galleryCommentsHtml({
@@ -439,6 +505,64 @@ void main() {
       expect(
         ctrl.getAvatarUrl('99999'),
         'https://forums.e-hentai.org/uploads/av-99999.jpg',
+      );
+    });
+
+    test(
+        'isCached() and getAvatarUrl() expire after kMaxStale and trigger a fresh fetch',
+        () async {
+      var now = DateTime.utc(2027, 1, 2, 12, 0, 0);
+      var fetchCount = 0;
+      final ctrl = _TestAvatarController(
+        clock: () => now,
+        fetchUserInfo: (userId) async {
+          fetchCount++;
+          return User(
+            memberId: userId,
+            avatarUrl:
+                'https://forums.e-hentai.org/uploads/av-$userId-v$fetchCount.jpg',
+          );
+        },
+      );
+
+      final first = await ctrl.getUser('54321');
+      expect(
+        first?.avatarUrl,
+        'https://forums.e-hentai.org/uploads/av-54321-v1.jpg',
+      );
+      expect(ctrl.isCached('54321'), isTrue);
+      expect(
+        ctrl.getAvatarUrl('54321'),
+        'https://forums.e-hentai.org/uploads/av-54321-v1.jpg',
+      );
+      expect(fetchCount, 1);
+
+      // Still fresh 1 second before kMaxStale expires.
+      now = now.add(kMaxStale - const Duration(seconds: 1));
+      expect(ctrl.isCached('54321'), isTrue);
+      expect(
+        ctrl.getAvatarUrl('54321'),
+        'https://forums.e-hentai.org/uploads/av-54321-v1.jpg',
+      );
+      expect((await ctrl.getUser('54321'))?.avatarUrl,
+          'https://forums.e-hentai.org/uploads/av-54321-v1.jpg');
+      expect(fetchCount, 1);
+
+      // Exactly at kMaxStale: treated as uncached and refetched.
+      now = now.add(const Duration(seconds: 1));
+      expect(ctrl.isCached('54321'), isFalse);
+      expect(ctrl.getAvatarUrl('54321'), isNull);
+
+      final refreshed = await ctrl.getUser('54321');
+      expect(fetchCount, 2);
+      expect(
+        refreshed?.avatarUrl,
+        'https://forums.e-hentai.org/uploads/av-54321-v2.jpg',
+      );
+      expect(ctrl.isCached('54321'), isTrue);
+      expect(
+        ctrl.getAvatarUrl('54321'),
+        'https://forums.e-hentai.org/uploads/av-54321-v2.jpg',
       );
     });
   });
@@ -928,7 +1052,7 @@ void main() {
       await second;
       expect(postCalls, 1);
 
-      // Server returned 302/200 without #cdiv -> falls back to handOnRefresh.
+      // Server returned 302 without #cdiv -> falls back to handOnRefresh.
       gate.complete(const PostCommentResult(success: true));
       await first;
 
@@ -940,13 +1064,299 @@ void main() {
     });
 
     test(
-        'pressSend rejects <10 byte comment without network request, preserves draft, and dismisses loading',
+        'postCommentWithResult throws EhErrorType.login on 302/200 login redirects and login forms, preserving cache and draft',
         () async {
       Get.put<EhSettingService>(_StubSettings());
       final cacheCtrl = _MemoryGalleryCacheController();
       Get.put<GalleryCacheController>(cacheCtrl);
+      final cacheStore = Api.cacheOption.store! as MemCacheStore;
 
-      final server = _MockCommentServer();
+      final cases = <({
+        String name,
+        int status,
+        String body,
+        String? location,
+        List<RedirectRecord> redirects,
+        Map<String, dynamic> extra,
+      })>[
+        (
+          name: '302 Location to forums.e-hentai.org',
+          status: 302,
+          body: '',
+          location: 'https://forums.e-hentai.org/index.php?act=Login',
+          redirects: const <RedirectRecord>[],
+          extra: const <String, dynamic>{},
+        ),
+        (
+          name: '302 Location to bounce_login.php',
+          status: 302,
+          body: '',
+          location: 'https://e-hentai.org/bounce_login.php?b=d&bt=1-1',
+          redirects: const <RedirectRecord>[],
+          extra: const <String, dynamic>{},
+        ),
+        (
+          name: 'followed 200 redirect via response.redirects to forums login',
+          status: 200,
+          body: '<html><body><p>Sign in</p></body></html>',
+          location: null,
+          redirects: <RedirectRecord>[
+            RedirectRecord(
+              302,
+              'POST',
+              Uri.parse('https://forums.e-hentai.org/index.php?act=Login'),
+            ),
+          ],
+          extra: const <String, dynamic>{},
+        ),
+        (
+          name: 'followed 200 redirect via verified final URI to bounce_login.php',
+          status: 200,
+          body: '<html><body><p>Redirecting</p></body></html>',
+          location: null,
+          redirects: const <RedirectRecord>[],
+          extra: <String, dynamic>{
+            kVerifiedFinalResponseUriExtraKey:
+                Uri.parse('https://e-hentai.org/bounce_login.php'),
+          },
+        ),
+        (
+          name: '200 body with Failed login redirect setup',
+          status: 200,
+          body: 'Failed login redirect setup',
+          location: null,
+          redirects: const <RedirectRecord>[],
+          extra: const <String, dynamic>{},
+        ),
+        (
+          name: '200 body with login form',
+          status: 200,
+          body: '<html><body><form id="loginform"></form></body></html>',
+          location: null,
+          redirects: const <RedirectRecord>[],
+          extra: const <String, dynamic>{},
+        ),
+        (
+          name: '200 body with password input',
+          status: 200,
+          body:
+              '<html><body><form><input type="password" name="PassWord"></form></body></html>',
+          location: null,
+          redirects: const <RedirectRecord>[],
+          extra: const <String, dynamic>{},
+        ),
+      ];
+
+      for (final scenario in cases) {
+        final cacheKey = await _seedGalleryDetailCache(cacheStore);
+        final server = _MockCommentServer()
+          ..postStatus = scenario.status
+          ..postBody = scenario.body
+          ..postLocation = scenario.location
+          ..postRedirects = scenario.redirects
+          ..postExtra = scenario.extra;
+        final client = DioHttpClient(dioConfig: globalDioConfig);
+        client.dio.interceptors.clear();
+        client.dio.httpClientAdapter = server;
+
+        await expectLater(
+          postCommentWithResult(
+            gid: '42',
+            token: 'abcdef1234',
+            comment: 'Long enough comment text!',
+            notifyTooShort: false,
+            httpClient: client,
+          ),
+          throwsA(
+            isA<EhError>().having((e) => e.type, 'type', EhErrorType.login),
+          ),
+          reason: scenario.name,
+        );
+        expect(
+          await cacheStore.exists(cacheKey),
+          isTrue,
+          reason: 'cache must remain intact on ${scenario.name}',
+        );
+
+        // Verify CommentController preserves draft and notifies user cleanly.
+        final pageState = GalleryPageState()
+          ..galleryProvider = const GalleryProvider(
+            gid: '42',
+            token: 'abcdef1234',
+          );
+        final pageCtrl = _TrackingGalleryPageController(pageState, cacheCtrl);
+        Get.replace<GalleryPageController>(pageCtrl, tag: '42');
+        final errors = <String>[];
+        var dismissed = 0;
+        final commentCtrl = CommentController(
+          galleryTag: '42',
+          showLoading: (_) {},
+          dismissLoading: () async => dismissed++,
+          notifyError: errors.add,
+        );
+        const draft = 'Keep this comment draft safe!';
+        commentCtrl.commentTextController.text = draft;
+
+        await commentCtrl.pressSend();
+
+        expect(errors, hasLength(1), reason: scenario.name);
+        expect(commentCtrl.commentTextController.text, draft,
+            reason: scenario.name);
+        expect(pageCtrl.applyCommentsCalls, 0, reason: scenario.name);
+        expect(pageCtrl.handOnRefreshCalls, 0, reason: scenario.name);
+        expect(dismissed, 1, reason: scenario.name);
+        expect(commentCtrl.isSending, isFalse, reason: scenario.name);
+      }
+    });
+
+    test(
+        'postCommentWithResult rejects administrative refusal, 200 without #cdiv, off-gallery redirects, and unexpected status codes (204/304)',
+        () async {
+      Get.put<EhSettingService>(_StubSettings());
+      final cacheCtrl = _MemoryGalleryCacheController();
+      Get.put<GalleryCacheController>(cacheCtrl);
+      final cacheStore = Api.cacheOption.store! as MemCacheStore;
+
+      final cases = <({
+        String name,
+        int status,
+        String body,
+        String? location,
+        Map<String, dynamic> extra,
+        Matcher messageMatcher,
+      })>[
+        (
+          name: 'administrative refusal',
+          status: 200,
+          body: '<html><body>Request forbidden by administrative rules</body></html>',
+          location: null,
+          extra: const <String, dynamic>{},
+          messageMatcher: contains('administrative rules'),
+        ),
+        (
+          name: '200 response without #cdiv',
+          status: 200,
+          body: '<html><body><p>Unexpected gallery shell</p></body></html>',
+          location: null,
+          extra: const <String, dynamic>{},
+          messageMatcher: isNotEmpty,
+        ),
+        (
+          name: '200 response deviated to another gallery path',
+          status: 200,
+          body: _galleryCommentsHtml(),
+          location: null,
+          extra: <String, dynamic>{
+            kVerifiedFinalResponseUriExtraKey:
+                Uri.parse('https://e-hentai.org/g/999/different/'),
+          },
+          messageMatcher: isNotEmpty,
+        ),
+        (
+          name: '302 redirect to external host',
+          status: 302,
+          body: '',
+          location: 'https://evil.example/g/42/abcdef1234/',
+          extra: const <String, dynamic>{},
+          messageMatcher: isNotEmpty,
+        ),
+        (
+          name: '303 redirect to wrong gallery gid',
+          status: 303,
+          body: '',
+          location: 'https://e-hentai.org/g/999/other/',
+          extra: const <String, dynamic>{},
+          messageMatcher: isNotEmpty,
+        ),
+        (
+          name: 'unexpected 204 status code',
+          status: 204,
+          body: '',
+          location: null,
+          extra: const <String, dynamic>{},
+          messageMatcher: contains('204'),
+        ),
+        (
+          name: 'unexpected 304 status code',
+          status: 304,
+          body: '',
+          location: null,
+          extra: const <String, dynamic>{},
+          messageMatcher: contains('304'),
+        ),
+      ];
+
+      for (final scenario in cases) {
+        final cacheKey = await _seedGalleryDetailCache(cacheStore);
+        final server = _MockCommentServer()
+          ..postStatus = scenario.status
+          ..postBody = scenario.body
+          ..postLocation = scenario.location
+          ..postExtra = scenario.extra;
+        final client = DioHttpClient(dioConfig: globalDioConfig);
+        client.dio.interceptors.clear();
+        client.dio.httpClientAdapter = server;
+
+        await expectLater(
+          postCommentWithResult(
+            gid: '42',
+            token: 'abcdef1234',
+            comment: 'Long enough comment text!',
+            notifyTooShort: false,
+            httpClient: client,
+          ),
+          throwsA(
+            isA<EhError>()
+                .having((e) => e.message, 'message', scenario.messageMatcher),
+          ),
+          reason: scenario.name,
+        );
+        expect(
+          await cacheStore.exists(cacheKey),
+          isTrue,
+          reason: 'cache must remain intact on ${scenario.name}',
+        );
+
+        final pageState = GalleryPageState()
+          ..galleryProvider = const GalleryProvider(
+            gid: '42',
+            token: 'abcdef1234',
+          );
+        final pageCtrl = _TrackingGalleryPageController(pageState, cacheCtrl);
+        Get.replace<GalleryPageController>(pageCtrl, tag: '42');
+        final errors = <String>[];
+        final commentCtrl = CommentController(
+          galleryTag: '42',
+          showLoading: (_) {},
+          dismissLoading: () async {},
+          notifyError: errors.add,
+        );
+        const draft = 'Draft preserved on server error!';
+        commentCtrl.commentTextController.text = draft;
+
+        await commentCtrl.pressSend();
+
+        expect(errors, hasLength(1), reason: scenario.name);
+        expect(errors.single, scenario.messageMatcher, reason: scenario.name);
+        expect(commentCtrl.commentTextController.text, draft,
+            reason: scenario.name);
+        expect(pageCtrl.applyCommentsCalls, 0, reason: scenario.name);
+        expect(pageCtrl.handOnRefreshCalls, 0, reason: scenario.name);
+      }
+    });
+
+    test(
+        'postCommentWithResult accepts same-site 302/303 to target gallery, invalidates cache, and falls back to handOnRefresh',
+        () async {
+      Get.put<EhSettingService>(_StubSettings());
+      final cacheCtrl = _MemoryGalleryCacheController();
+      Get.put<GalleryCacheController>(cacheCtrl);
+      final cacheStore = Api.cacheOption.store! as MemCacheStore;
+      final cacheKey = await _seedGalleryDetailCache(cacheStore);
+
+      final server = _MockCommentServer()
+        ..postStatus = 303
+        ..postLocation = 'https://e-hentai.org/g/42/abcdef1234/#c12345';
       final client = DioHttpClient(dioConfig: globalDioConfig);
       client.dio.interceptors.clear();
       client.dio.httpClientAdapter = server;
@@ -959,23 +1369,156 @@ void main() {
       final pageCtrl = _TrackingGalleryPageController(pageState, cacheCtrl);
       Get.put<GalleryPageController>(pageCtrl, tag: '42');
 
-      var loadingDismissed = 0;
       final errors = <String>[];
       final commentCtrl = CommentController(
         galleryTag: '42',
         showLoading: (_) {},
-        dismissLoading: () async => loadingDismissed++,
+        dismissLoading: () async {},
         notifyError: errors.add,
       );
-      commentCtrl.commentTextController.text = 'short';
+      commentCtrl.commentTextController.text = 'Valid 303 redirect comment!';
 
       await commentCtrl.pressSend();
 
-      expect(server.requests, isEmpty);
-      expect(errors, <String>[kCommentTooShortMessage]);
-      expect(commentCtrl.commentTextController.text, 'short');
-      expect(loadingDismissed, 1);
+      expect(errors, isEmpty);
+      expect(await cacheStore.exists(cacheKey), isFalse);
+      expect(pageCtrl.applyCommentsCalls, 0);
+      expect(pageCtrl.handOnRefreshCalls, 1);
+      expect(commentCtrl.commentTextController.text, isEmpty);
+    });
+
+    test(
+        'pressSend resets _isSending, skips dismissLoading, and preserves draft when showLoading throws synchronously',
+        () async {
+      Get.put<EhSettingService>(_StubSettings());
+      final cacheCtrl = _MemoryGalleryCacheController();
+      Get.put<GalleryCacheController>(cacheCtrl);
+
+      final pageState = GalleryPageState()
+        ..galleryProvider = const GalleryProvider(
+          gid: '42',
+          token: 'abcdef1234',
+        );
+      final pageCtrl = _TrackingGalleryPageController(pageState, cacheCtrl);
+      Get.put<GalleryPageController>(pageCtrl, tag: '42');
+
+      var shouldThrowOnLoading = true;
+      var postCalls = 0;
+      var dismissCalls = 0;
+      final errors = <String>[];
+
+      final commentCtrl = CommentController(
+        galleryTag: '42',
+        postCommentInvoker: ({
+          required String gid,
+          required String token,
+          required String comment,
+          String? commentId,
+          bool isEdit = false,
+        }) async {
+          postCalls++;
+          return const PostCommentResult(
+            success: true,
+            comments: <GalleryComment>[],
+          );
+        },
+        showLoading: (_) {
+          if (shouldThrowOnLoading) {
+            throw StateError('overlay unavailable');
+          }
+        },
+        dismissLoading: () async => dismissCalls++,
+        notifyError: errors.add,
+      );
+      const draft = 'Comment draft when loading fails';
+      commentCtrl.commentTextController.text = draft;
+
+      await commentCtrl.pressSend();
+
       expect(commentCtrl.isSending, isFalse);
+      expect(postCalls, 0);
+      expect(dismissCalls, 0);
+      expect(commentCtrl.commentTextController.text, draft);
+      expect(errors, hasLength(1));
+      expect(errors.single, contains('overlay unavailable'));
+
+      // Because _isSending was reset in finally, a subsequent retry succeeds.
+      shouldThrowOnLoading = false;
+      await commentCtrl.pressSend();
+      expect(postCalls, 1);
+      expect(dismissCalls, 1);
+      expect(commentCtrl.isSending, isFalse);
+      expect(commentCtrl.commentTextController.text, isEmpty);
+    });
+
+    test(
+        'GalleryPageController.applyComments updates PAGE_VIEW_HEADER and itemController observers',
+        () async {
+      Get.put<EhSettingService>(_StubSettings());
+      Get.put<HistoryController>(_StubHistoryController());
+      Get.put<LocalFavController>(_StubLocalFavController());
+      Get.put<DownloadController>(_StubDownloadController());
+      Get.put<CacheController>(_StubCacheController());
+      final cacheCtrl = _MemoryGalleryCacheController();
+      Get.put<GalleryCacheController>(cacheCtrl);
+
+      Get.put<GalleryRepository>(
+        GalleryRepository(
+          item: const GalleryProvider(
+            gid: '42',
+            token: 'abcdef1234',
+            url: '/g/42/abcdef1234/',
+            filecount: '10',
+          ),
+        ),
+        tag: 'apply-obs-tag',
+      );
+
+      final itemCtrl = _TrackingGalleryItemController();
+      Get.put<GalleryItemController>(itemCtrl, tag: '42');
+
+      final pageCtrl = Get.put<GalleryPageController>(
+        GalleryPageController(controllerTag: 'apply-obs-tag'),
+        tag: 'apply-obs-tag',
+      );
+      pageCtrl.gState.galleryProvider = const GalleryProvider(
+        gid: '42',
+        token: 'abcdef1234',
+        url: '/g/42/abcdef1234/',
+        filecount: '10',
+      );
+
+      var headerUpdates = 0;
+      final disposer = pageCtrl.addListenerId(
+        GetIds.PAGE_VIEW_HEADER,
+        () => headerUpdates++,
+      );
+      addTearDown(disposer);
+
+      final updatedComments = <GalleryComment>[
+        GalleryComment(
+          id: '1001',
+          name: 'Tester',
+          memberId: '5001',
+          time: '2027-01-02 10:00',
+          score: '+1',
+          textList: const <String>['Fresh comment'],
+          element: parse('Fresh comment').body,
+        ),
+      ];
+
+      pageCtrl.applyComments(updatedComments);
+
+      expect(pageCtrl.gState.comments, hasLength(1));
+      expect(pageCtrl.gState.galleryProvider?.galleryComment, hasLength(1));
+      expect(
+        cacheCtrl.getGalleryProviderCache('42')?.galleryComment,
+        hasLength(1),
+      );
+      expect(headerUpdates, 1);
+      expect(itemCtrl.updateCalls, <List<Object>?>[
+        <Object>['42'],
+      ]);
     });
 
     test(

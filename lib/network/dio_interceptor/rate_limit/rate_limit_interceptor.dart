@@ -17,6 +17,7 @@ class _RateLimitBucket {
   DateTime? lastDispatchTime;
   final Queue<_QueuedRequest> queue = Queue<_QueuedRequest>();
   Timer? timer;
+  Timer? cleanupTimer;
 }
 
 class RateLimitInterceptor extends Interceptor {
@@ -59,8 +60,13 @@ class RateLimitInterceptor extends Interceptor {
   final Map<String, _RateLimitBucket> _buckets = <String, _RateLimitBucket>{};
 
   @visibleForTesting
-  int get activeTimerCount =>
-      _buckets.values.where((bucket) => bucket.timer != null).length;
+  int get activeTimerCount => _buckets.values.fold<int>(
+        0,
+        (count, bucket) =>
+            count +
+            (bucket.timer != null ? 1 : 0) +
+            (bucket.cleanupTimer != null ? 1 : 0),
+      );
 
   @visibleForTesting
   int get activeBucketCount => _buckets.length;
@@ -72,12 +78,24 @@ class RateLimitInterceptor extends Interceptor {
   }
 
   void dispose() {
-    for (final bucket in _buckets.values) {
+    final buckets = _buckets.values.toList(growable: false);
+    _buckets.clear();
+    for (final bucket in buckets) {
       bucket.timer?.cancel();
       bucket.timer = null;
+      bucket.cleanupTimer?.cancel();
+      bucket.cleanupTimer = null;
+      final queuedItems = bucket.queue.toList(growable: false);
       bucket.queue.clear();
+      for (final queued in queuedItems) {
+        queued.handler.reject(
+          DioException.requestCancelled(
+            requestOptions: queued.options,
+            reason: 'RateLimitInterceptor disposed',
+          ),
+        );
+      }
     }
-    _buckets.clear();
   }
 
   String _bucketKeyFor(RequestOptions options) {
@@ -96,8 +114,13 @@ class RateLimitInterceptor extends Interceptor {
         return false;
       }
       final lastDispatch = bucket.lastDispatchTime;
-      return lastDispatch == null ||
+      final expired = lastDispatch == null ||
           now.difference(lastDispatch) >= rateLimitInterval;
+      if (expired) {
+        bucket.cleanupTimer?.cancel();
+        bucket.cleanupTimer = null;
+      }
+      return expired;
     });
   }
 
@@ -116,12 +139,15 @@ class RateLimitInterceptor extends Interceptor {
 
     final bucketKey = _bucketKeyFor(options);
     final bucket = _buckets.putIfAbsent(bucketKey, _RateLimitBucket.new);
+    bucket.cleanupTimer?.cancel();
+    bucket.cleanupTimer = null;
 
     if (bucket.queue.isEmpty && bucket.timer == null) {
       final lastDispatch = bucket.lastDispatchTime;
       if (lastDispatch == null ||
           now.difference(lastDispatch) >= rateLimitInterval) {
         bucket.lastDispatchTime = now;
+        _scheduleIdleCleanup(bucketKey, bucket);
         handler.next(options);
         return;
       }
@@ -153,8 +179,41 @@ class RateLimitInterceptor extends Interceptor {
     _RateLimitBucket bucket,
     Duration delay,
   ) {
+    bucket.cleanupTimer?.cancel();
+    bucket.cleanupTimer = null;
     bucket.timer?.cancel();
     bucket.timer = Timer(delay, () => _drainBucket(bucketKey));
+  }
+
+  void _scheduleIdleCleanup(
+    String bucketKey,
+    _RateLimitBucket bucket, [
+    Duration? delay,
+  ]) {
+    bucket.cleanupTimer?.cancel();
+    final effectiveDelay =
+        (delay != null && delay > Duration.zero) ? delay : rateLimitInterval;
+    bucket.cleanupTimer = Timer(effectiveDelay, () {
+      final current = _buckets[bucketKey];
+      if (!identical(current, bucket)) {
+        return;
+      }
+      bucket.cleanupTimer = null;
+      if (bucket.queue.isNotEmpty || bucket.timer != null) {
+        return;
+      }
+      final lastDispatch = bucket.lastDispatchTime;
+      if (lastDispatch == null) {
+        _buckets.remove(bucketKey);
+        return;
+      }
+      final elapsed = _clock().difference(lastDispatch);
+      if (elapsed >= rateLimitInterval) {
+        _buckets.remove(bucketKey);
+      } else {
+        _scheduleIdleCleanup(bucketKey, bucket, rateLimitInterval - elapsed);
+      }
+    });
   }
 
   void _drainBucket(String bucketKey) {
@@ -178,18 +237,29 @@ class RateLimitInterceptor extends Interceptor {
       }
 
       bucket.lastDispatchTime = _clock();
-      queued.handler.next(queued.options);
-
       if (bucket.queue.isNotEmpty) {
         _scheduleBucket(bucketKey, bucket, rateLimitInterval);
+      } else {
+        _scheduleIdleCleanup(bucketKey, bucket);
       }
+      queued.handler.next(queued.options);
       return;
     }
 
     final lastDispatch = bucket.lastDispatchTime;
-    if (lastDispatch == null ||
-        _clock().difference(lastDispatch) >= rateLimitInterval) {
+    if (lastDispatch == null) {
+      bucket.cleanupTimer?.cancel();
+      bucket.cleanupTimer = null;
       _buckets.remove(bucketKey);
+      return;
+    }
+    final elapsed = _clock().difference(lastDispatch);
+    if (elapsed >= rateLimitInterval) {
+      bucket.cleanupTimer?.cancel();
+      bucket.cleanupTimer = null;
+      _buckets.remove(bucketKey);
+    } else {
+      _scheduleIdleCleanup(bucketKey, bucket, rateLimitInterval - elapsed);
     }
   }
 }

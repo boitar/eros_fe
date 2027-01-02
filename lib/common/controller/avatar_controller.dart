@@ -71,18 +71,27 @@ class AvatarController extends GetxController {
     return false;
   }
 
+  bool _isFresh(User user) =>
+      _clock().millisecondsSinceEpoch - (user.lastUptTime ?? 0) <
+      kMaxStale.inMilliseconds;
+
+  User? _findFreshCachedUser(String normalizedId) {
+    final cached =
+        _cacheUsers.firstWhereOrNull((e) => e.memberId == normalizedId);
+    if (cached == null || !_isFresh(cached)) {
+      return null;
+    }
+    return cached;
+  }
+
   Future<User?> getUser(String userId) {
     final normalizedId = userId.trim();
     if (!isValidUserId(normalizedId)) {
       return Future<User?>.value(null);
     }
 
-    final userFromCache =
-        _cacheUsers.firstWhereOrNull((e) => e.memberId == normalizedId);
-
-    final nowTime = _clock().millisecondsSinceEpoch;
-    if (userFromCache != null &&
-        nowTime - (userFromCache.lastUptTime ?? 0) < kMaxStale.inMilliseconds) {
+    final userFromCache = _findFreshCachedUser(normalizedId);
+    if (userFromCache != null) {
       return Future<User?>.value(userFromCache);
     }
 
@@ -166,7 +175,7 @@ class AvatarController extends GetxController {
     if (!isValidUserId(normalizedId)) {
       return false;
     }
-    return _cacheUsers.any((e) => e.memberId == normalizedId);
+    return _findFreshCachedUser(normalizedId) != null;
   }
 
   String? getAvatarUrl(String userId) {
@@ -174,9 +183,7 @@ class AvatarController extends GetxController {
     if (!isValidUserId(normalizedId)) {
       return null;
     }
-    return _cacheUsers
-        .firstWhereOrNull((e) => e.memberId == normalizedId)
-        ?.avatarUrl;
+    return _findFreshCachedUser(normalizedId)?.avatarUrl;
   }
 
   /// Syncs a refreshed/uploaded forum avatar for [memberId] into the comment
