@@ -45,6 +45,14 @@ enum LoadFrom {
 
 Map<String, bool> _throttles = {};
 
+class _SharedMetadataFetch {
+  _SharedMetadataFetch({required this.future, required this.cancelToken});
+
+  final Future<GalleryImage?> future;
+  final CancelToken cancelToken;
+  int activeWaiters = 0;
+}
+
 class GalleryPara {
   /// 内部构造方法，可避免外部暴露构造函数，进行实例化
   GalleryPara._internal();
@@ -64,10 +72,143 @@ class GalleryPara {
   /// 单例对象
   static GalleryPara? _instance;
 
-  final Set<String> _processingKeySet = <String>{};
+  final Map<String, _SharedMetadataFetch> _inFlightMetadataByKey =
+      <String, _SharedMetadataFetch>{};
 
-  final Map<String, Future<GalleryImage?>> _map =
-      <String, Future<GalleryImage?>>{};
+  final Map<String, Future<bool>> _inFlightPrecacheByKey =
+      <String, Future<bool>>{};
+
+  Future<T?> _awaitWithCancel<T>(
+    Future<T?> future,
+    CancelToken? cancelToken, {
+    VoidCallback? onCallerCancelled,
+  }) async {
+    if (cancelToken == null) {
+      return future;
+    }
+    if (cancelToken.isCancelled) {
+      onCallerCancelled?.call();
+      return null;
+    }
+    final Completer<T?> completer = Completer<T?>();
+    bool settled = false;
+    bool callerCancelled = false;
+
+    unawaited(
+      cancelToken.whenCancel.then((_) {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        callerCancelled = true;
+        onCallerCancelled?.call();
+        if (!completer.isCompleted) {
+          completer.complete(null);
+        }
+      }),
+    );
+
+    unawaited(
+      future.then(
+        (T? value) {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          if (!completer.isCompleted) {
+            completer.complete(value);
+          }
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          if (!completer.isCompleted) {
+            completer.completeError(error, stackTrace);
+          }
+        },
+      ),
+    );
+
+    final T? result = await completer.future;
+    if (callerCancelled || cancelToken.isCancelled) {
+      return null;
+    }
+    return result;
+  }
+
+  Future<GalleryImage?> _fetchSharedMetadata({
+    required String processingKey,
+    required String href,
+    required CancelToken? cancelToken,
+    required Future<GalleryImage?> Function(
+      String href, {
+      CancelToken? cancelToken,
+    })
+    fetcher,
+  }) async {
+    final _SharedMetadataFetch entry = _inFlightMetadataByKey.putIfAbsent(
+      processingKey,
+      () {
+        final CancelToken sharedCancelToken = CancelToken();
+        final Future<GalleryImage?> fetchFuture = fetcher(
+          href,
+          cancelToken: sharedCancelToken,
+        );
+        final _SharedMetadataFetch created = _SharedMetadataFetch(
+          future: fetchFuture,
+          cancelToken: sharedCancelToken,
+        );
+        unawaited(
+          fetchFuture
+              .whenComplete(() {
+                if (identical(
+                  _inFlightMetadataByKey[processingKey],
+                  created,
+                )) {
+                  _inFlightMetadataByKey.remove(processingKey);
+                }
+              })
+              .catchError((_) => null),
+        );
+        return created;
+      },
+    );
+
+    entry.activeWaiters++;
+    bool detached = false;
+    void detach({required bool cancelled}) {
+      if (detached) {
+        return;
+      }
+      detached = true;
+      entry.activeWaiters--;
+      if (cancelled && entry.activeWaiters <= 0) {
+        if (identical(_inFlightMetadataByKey[processingKey], entry)) {
+          _inFlightMetadataByKey.remove(processingKey);
+        }
+        if (!entry.cancelToken.isCancelled) {
+          entry.cancelToken.cancel('all precache waiters cancelled');
+        }
+      }
+    }
+
+    try {
+      return await _awaitWithCancel<GalleryImage>(
+        entry.future,
+        cancelToken,
+        onCallerCancelled: () => detach(cancelled: true),
+      );
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e) || (cancelToken?.isCancelled ?? false)) {
+        return null;
+      }
+      rethrow;
+    } finally {
+      detach(cancelled: cancelToken?.isCancelled ?? false);
+    }
+  }
 
   /// 预载当前锚点页之后的若干页元数据与图片缓存（[itemSer] 为 1-based 基准页码）。
   Stream<GalleryImage?> ehPrecacheImages({
@@ -125,10 +266,6 @@ class GalleryPara {
           ? href
           : '${gid ?? image.gid ?? ''}:$ser';
 
-      if (_processingKeySet.contains(processingKey)) {
-        continue;
-      }
-
       String url = '';
       if (image.imageUrl?.isEmpty ?? true) {
         if (showKey == null || showKey.isEmpty) {
@@ -139,23 +276,13 @@ class GalleryPara {
           continue;
         }
 
-        _processingKeySet.add(processingKey);
-
-        GalleryImage? imageFetch;
-        try {
-          // paraImageLageInfoFromHtml
-          final fetcher = imageInfoFetcher ?? fetchImageInfoByHtml;
-          imageFetch = await fetcher(href, cancelToken: cancelToken);
-        } on DioException catch (e) {
-          if (CancelToken.isCancel(e) || (cancelToken?.isCancelled ?? false)) {
-            return;
-          }
-          rethrow;
-        } finally {
-          _processingKeySet.remove(processingKey);
-        }
-        // final GalleryImage? imageFetch =
-        //     await fetchImageInfoByApi(href, showKey: showKey);
+        final fetcher = imageInfoFetcher ?? fetchImageInfoByHtml;
+        final GalleryImage? imageFetch = await _fetchSharedMetadata(
+          processingKey: processingKey,
+          href: href,
+          cancelToken: cancelToken,
+          fetcher: fetcher,
+        );
 
         if (cancelToken?.isCancelled ?? false) {
           return;
@@ -184,41 +311,52 @@ class GalleryPara {
         return;
       }
 
-      final precacher = imagePrecacher ?? _precacheSingleImage;
-      _map.putIfAbsent(url, () {
-        logger.d('ser $ser, 开始预载图片 $url');
-        return precacher(url, image);
-      });
+      final String cacheKey = image.getCacheKey(url);
+      final String precacheKey = '$url\u0000$cacheKey';
+      final Future<bool> precacheFuture = _inFlightPrecacheByKey.putIfAbsent(
+        precacheKey,
+        () {
+          logger.d('ser $ser, 开始预载图片 $url');
+          final Future<bool> run = imagePrecacher != null
+              ? imagePrecacher(
+                  url,
+                  image,
+                ).then((GalleryImage? value) => value != null)
+              : _precacheSingleImage(url, image);
+          unawaited(
+            run
+                .whenComplete(() {
+                  if (identical(_inFlightPrecacheByKey[precacheKey], run)) {
+                    _inFlightPrecacheByKey.remove(precacheKey);
+                  }
+                })
+                .catchError((_) => false),
+          );
+          return run;
+        },
+      );
 
-      final Future<GalleryImage?>? futureImage = _map[url];
-
-      if (futureImage != null) {
-        try {
-          final GalleryImage? value = await futureImage;
-          if (cancelToken?.isCancelled ?? false) {
-            return;
-          }
-          if (value != null) {
-            // logger.d('yield rult ser ${value.ser}  ${value.toJson()}');
-            yield value.copyWith(completeCache: true.oN);
-          }
-        } finally {
-          if (identical(_map[url], futureImage)) {
-            _map.remove(url);
-          }
-        }
-        continue;
+      final bool? cachedOk = await _awaitWithCancel<bool>(
+        precacheFuture,
+        cancelToken,
+      );
+      if (cancelToken?.isCancelled ?? false) {
+        return;
+      }
+      if (cachedOk ?? false) {
+        // 始终以当前调用方自身的 image（保留本页 ser/gid/href）构造 yield 事件
+        yield image.copyWith(completeCache: true.oN);
       }
     }
   }
 
-  Future<GalleryImage?> _precacheSingleImage(
+  Future<bool> _precacheSingleImage(
     String url,
     GalleryImage image,
   ) async {
     final BuildContext? context = Get.context;
     if (context == null || !context.mounted) {
-      return null;
+      return false;
     }
     final cacheKey = image.getCacheKey(url);
     logger.d('_precacheSingleImage, 开始预载图片 $url,\ncacheKey: $cacheKey');
@@ -234,10 +372,10 @@ class GalleryPara {
     try {
       await precacheImage(imageProvider, context);
       logger.d('预载图片完成 $url');
-      return image.copyWith(completeCache: true.oN);
+      return true;
     } catch (e, stack) {
       logger.e('$e /n $stack');
-      return null;
+      return false;
     }
   }
 }

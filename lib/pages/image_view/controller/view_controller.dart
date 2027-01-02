@@ -95,6 +95,16 @@ typedef PrecacheStreamFactory =
       CancelToken? cancelToken,
     });
 
+class _InFlightImageRequest {
+  _InFlightImageRequest({
+    required this.future,
+    required this.reloadGeneration,
+  });
+
+  final Future<GalleryImage?> future;
+  final int reloadGeneration;
+}
+
 /// 支持在线以及本地（已下载）阅读的组件
 class ViewExtController extends GetxController with WidgetsBindingObserver {
   ViewExtController({
@@ -135,13 +145,54 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
       <int, List<Completer<void>>>{};
   final Map<int, Completer<void>> _inFlightMetadataCompleters =
       <int, Completer<void>>{};
-  final Map<int, Future<GalleryImage?>> _inFlightInitFutures =
-      <int, Future<GalleryImage?>>{};
+  final Map<int, _InFlightImageRequest> _inFlightImageRequests =
+      <int, _InFlightImageRequest>{};
+  final Expando<int> _futureReloadGenerations = Expando<int>(
+    'imageFutureReloadGen',
+  );
 
   StreamSubscription<GalleryImage?>? _precacheSubscription;
   CancelToken? _precacheCancelToken;
 
   bool get _isPriorityDisposed => isClosed || _priorityDisposed;
+
+  /// Current per-page reload generation (monotonically incremented by
+  /// [reloadImage]). Used to reject stale callbacks from superseded widgets.
+  int reloadGenerationFor(int itemSer) => _reloadGeneration[itemSer] ?? 0;
+
+  /// Active priority gate generation (incremented whenever visible target
+  /// changes).
+  int get priorityGateGeneration => _priorityGateGeneration;
+
+  /// Returns the reload generation bound to [future] when registered via
+  /// [initFuture] or [reloadImage], if known.
+  int? reloadGenerationForFuture(Future<GalleryImage?> future) =>
+      _futureReloadGenerations[future];
+
+  /// Returns `true` when optional generation tokens match the controller's
+  /// active state for [ser].
+  bool isCallbackGenerationCurrent(
+    int ser, {
+    int? reloadGeneration,
+    int? paginationGeneration,
+    int? gateGeneration,
+  }) {
+    if (_isPriorityDisposed) {
+      return false;
+    }
+    if (reloadGeneration != null &&
+        reloadGeneration != (_reloadGeneration[ser] ?? 0)) {
+      return false;
+    }
+    if (paginationGeneration != null &&
+        paginationGeneration != _paginationGeneration) {
+      return false;
+    }
+    if (gateGeneration != null && gateGeneration != _priorityGateGeneration) {
+      return false;
+    }
+    return true;
+  }
 
   bool _lifecycleObserverAttached = false;
 
@@ -477,7 +528,7 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
     _priorityGateReleased = true;
     _pendingPrecacheOnRelease = false;
     _completeAllPriorityWaiters();
-    _inFlightInitFutures.clear();
+    _inFlightImageRequests.clear();
 
     if (_lifecycleObserverAttached) {
       try {
@@ -572,23 +623,41 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
     imageArchiveFutureMap[ser] = getArchiveFile(vState.gid, file);
   }
 
-  Future<void> initFuture(int ser) async {
-    final Future<GalleryImage?>? inFlight = _inFlightInitFutures[ser];
-    if (inFlight != null) {
-      imageFutureMap[ser] = inFlight;
-      return;
-    }
-    final Future<GalleryImage?> future = fetchImage(ser);
-    _inFlightInitFutures[ser] = future;
+  void _registerInFlightImageRequest(
+    int ser,
+    Future<GalleryImage?> future, {
+    required int reloadGeneration,
+  }) {
+    _futureReloadGenerations[future] = reloadGeneration;
+    final _InFlightImageRequest request = _InFlightImageRequest(
+      future: future,
+      reloadGeneration: reloadGeneration,
+    );
+    _inFlightImageRequests[ser] = request;
     imageFutureMap[ser] = future;
     unawaited(
       future
           .whenComplete(() {
-            if (identical(_inFlightInitFutures[ser], future)) {
-              _inFlightInitFutures.remove(ser);
+            if (identical(_inFlightImageRequests[ser], request)) {
+              _inFlightImageRequests.remove(ser);
             }
           })
           .catchError((_) => null),
+    );
+  }
+
+  Future<void> initFuture(int ser) async {
+    final int currentReloadGen = _reloadGeneration[ser] ?? 0;
+    final _InFlightImageRequest? inFlight = _inFlightImageRequests[ser];
+    if (inFlight != null && inFlight.reloadGeneration == currentReloadGen) {
+      imageFutureMap[ser] = inFlight.future;
+      return;
+    }
+    final Future<GalleryImage?> future = fetchImage(ser);
+    _registerInFlightImageRequest(
+      ser,
+      future,
+      reloadGeneration: currentReloadGen,
     );
   }
 
@@ -856,10 +925,28 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
 
   bool isImage509(int itemSer) => _hit509Sers.contains(itemSer);
 
-  void markImage509(int itemSer) {
+  void markImage509(
+    int itemSer, {
+    int? reloadGeneration,
+    int? paginationGeneration,
+    int? gateGeneration,
+  }) {
+    if (!isCallbackGenerationCurrent(
+      itemSer,
+      reloadGeneration: reloadGeneration,
+      paginationGeneration: paginationGeneration,
+      gateGeneration: gateGeneration,
+    )) {
+      return;
+    }
     _pendingRetryTimers.remove(itemSer)?.cancel();
     _hit509Sers.add(itemSer);
-    markPriorityPageSettled(itemSer);
+    markPriorityPageSettled(
+      itemSer,
+      reloadGeneration: reloadGeneration,
+      paginationGeneration: paginationGeneration,
+      gateGeneration: gateGeneration,
+    );
   }
 
   void clearImage509(int itemSer) {
@@ -1010,8 +1097,19 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
   /// local/archive hit, ad-hidden, or 509). Once every page in the active
   /// priority set settles, offscreen fetches and background precache are
   /// released.
-  void markPriorityPageSettled(int ser) {
-    if (_isPriorityDisposed || _priorityGateReleased) {
+  void markPriorityPageSettled(
+    int ser, {
+    int? reloadGeneration,
+    int? paginationGeneration,
+    int? gateGeneration,
+  }) {
+    if (!isCallbackGenerationCurrent(
+          ser,
+          reloadGeneration: reloadGeneration,
+          paginationGeneration: paginationGeneration,
+          gateGeneration: gateGeneration,
+        ) ||
+        _priorityGateReleased) {
       return;
     }
     if (!_prioritySers.contains(ser)) {
@@ -1026,8 +1124,64 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
   /// Called when an image widget transitions to `LoadState.failed` so a broken
   /// or failing image host releases the priority gate immediately instead of
   /// stalling subsequent pages.
-  void onLoadFailed(int ser) {
-    markPriorityPageSettled(ser);
+  void onLoadFailed(
+    int ser, {
+    int? reloadGeneration,
+    int? paginationGeneration,
+    int? gateGeneration,
+  }) {
+    markPriorityPageSettled(
+      ser,
+      reloadGeneration: reloadGeneration,
+      paginationGeneration: paginationGeneration,
+      gateGeneration: gateGeneration,
+    );
+  }
+
+  /// Generation-guarded wrapper around [onLoadCompleted] used by image widgets
+  /// so late callbacks from superseded reloads or disposed layouts cannot
+  /// pollute `_completedLoadSers` or release a newer priority gate.
+  Future<void> onLoadCompletedForGeneration(
+    int ser, {
+    int? reloadGeneration,
+    int? paginationGeneration,
+    int? gateGeneration,
+  }) async {
+    if (!isCallbackGenerationCurrent(
+      ser,
+      reloadGeneration: reloadGeneration,
+      paginationGeneration: paginationGeneration,
+      gateGeneration: gateGeneration,
+    )) {
+      return;
+    }
+    await onLoadCompleted(ser);
+  }
+
+  /// Waits until [itemSer] is cleared by the reader's current-page priority
+  /// gate before initiating a network image download (e.g. from translation
+  /// prefetch when `imageUrl` is already populated).
+  Future<bool> waitForPriorityNetworkSlot(
+    int itemSer, {
+    bool Function()? isCancelled,
+  }) async {
+    if (_isPriorityDisposed || (isCancelled?.call() ?? false)) {
+      return false;
+    }
+    if (vState.loadFrom != LoadFrom.gallery) {
+      return true;
+    }
+    if (!_galleryPriorityInitialized) {
+      _activatePriorityWindow(schedulePrecache: false);
+    }
+    if (!_shouldWaitBeforeFetch(itemSer)) {
+      return !_isPriorityDisposed && !(isCancelled?.call() ?? false);
+    }
+    final bool proceed = await _waitForPriorityTurn(
+      itemSer,
+      isCancelled: isCancelled,
+    );
+    return proceed && !_isPriorityDisposed && !(isCancelled?.call() ?? false);
   }
 
   void _releasePriorityGate({required int generation}) {
@@ -1153,8 +1307,11 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
     return false;
   }
 
-  Future<bool> _waitForPriorityTurn(int itemSer) async {
-    while (!_isPriorityDisposed) {
+  Future<bool> _waitForPriorityTurn(
+    int itemSer, {
+    bool Function()? isCancelled,
+  }) async {
+    while (!_isPriorityDisposed && !(isCancelled?.call() ?? false)) {
       if (!_priorityGateReleased && !_prioritySers.contains(itemSer)) {
         final Completer<void> completer = Completer<void>();
         _waitingFetchCompleters
@@ -1177,7 +1334,7 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
             // Allow a sibling primary page mounted in the same synchronous
             // frame to register its metadata fetch before proceeding.
             await Future<void>.microtask(() {});
-            if (_isPriorityDisposed) {
+            if (_isPriorityDisposed || (isCancelled?.call() ?? false)) {
               return false;
             }
             if (!_priorityGateReleased && !_prioritySers.contains(itemSer)) {
@@ -1187,7 +1344,7 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
           }
           if (primaryMetadata != null && !primaryMetadata.isCompleted) {
             await primaryMetadata.future;
-            if (_isPriorityDisposed) {
+            if (_isPriorityDisposed || (isCancelled?.call() ?? false)) {
               return false;
             }
             if (!_priorityGateReleased && !_prioritySers.contains(itemSer)) {
@@ -1197,7 +1354,7 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
         }
       }
 
-      return !_isPriorityDisposed;
+      return !_isPriorityDisposed && !(isCancelled?.call() ?? false);
     }
     return false;
   }
@@ -1267,11 +1424,12 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
       }
     }
 
+    final int requestReloadGen = _reloadGeneration[itemSer] ?? 0;
     final Completer<void>? metadataGate = _beginMetadataFetch(itemSer);
     try {
       final GalleryImage? existing = _galleryPageStat?.imageMap[itemSer];
       if (!refresh && !changeSource && (existing?.hide ?? false)) {
-        markPriorityPageSettled(itemSer);
+        markPriorityPageSettled(itemSer, reloadGeneration: requestReloadGen);
         return existing;
       }
 
@@ -1294,7 +1452,7 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
       );
       if (image != null) {
         logger.d('fetchImage ser:$itemSer 从下载记录中获取');
-        markPriorityPageSettled(itemSer);
+        markPriorityPageSettled(itemSer, reloadGeneration: requestReloadGen);
         return image;
       }
 
@@ -1303,7 +1461,7 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
         image ??= await getFromArchiverTask(itemSer);
       }
       if (image != null) {
-        markPriorityPageSettled(itemSer);
+        markPriorityPageSettled(itemSer, reloadGeneration: requestReloadGen);
         return image;
       }
 
@@ -1336,12 +1494,12 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
           (image.hide ?? false) ||
           hasLocalFile ||
           !hasNetworkUrl) {
-        markPriorityPageSettled(itemSer);
+        markPriorityPageSettled(itemSer, reloadGeneration: requestReloadGen);
       }
 
       return image;
     } catch (_) {
-      markPriorityPageSettled(itemSer);
+      markPriorityPageSettled(itemSer, reloadGeneration: requestReloadGen);
       rethrow;
     } finally {
       _finishMetadataFetch(itemSer, metadataGate);
@@ -1506,11 +1664,10 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
     bool changeSource = false,
     bool resetRetryCount = true,
   }) async {
-    if (isClosed) {
+    if (_isPriorityDisposed) {
       return;
     }
     _pendingRetryTimers.remove(itemSer)?.cancel();
-    _inFlightInitFutures.remove(itemSer);
     _completedLoadSers.remove(itemSer);
     if (resetRetryCount) {
       vState.errCountMap.remove(itemSer);
@@ -1521,11 +1678,21 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
     final int generation = (_reloadGeneration[itemSer] ?? 0) + 1;
     _reloadGeneration[itemSer] = generation;
 
-    final GalleryImage? _currentImage = _galleryPageStat?.imageMap[itemSer];
+    // 原子替换统一在途槽位（覆盖清缓存异步阶段至网络返回全周期），避免重建
+    // ViewImage 时 initFuture(ser) 并发再起一个普通 fetchImage(ser)。
+    final Completer<GalleryImage?> attemptCompleter =
+        Completer<GalleryImage?>();
+    _registerInFlightImageRequest(
+      itemSer,
+      attemptCompleter.future,
+      reloadGeneration: generation,
+    );
+
+    final GalleryImage? currentImage = _galleryPageStat?.imageMap[itemSer];
     // 清除 extended_image 磁盘与内存缓存（即使 509 页 imageUrl 为空也按 cacheKey 清理）
     try {
-      final imageUrl = _currentImage?.imageUrl ?? '';
-      final cacheKey = _currentImage?.cacheKey ?? '';
+      final imageUrl = currentImage?.imageUrl ?? '';
+      final cacheKey = currentImage?.cacheKey ?? '';
       if (cacheKey.isNotEmpty) {
         await clearDiskCachedImage(imageUrl, cacheKey: cacheKey);
       }
@@ -1535,10 +1702,16 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
       clearMemoryImageCache();
     } catch (_) {}
 
-    if (isClosed || _reloadGeneration[itemSer] != generation) {
+    if (_isPriorityDisposed || _reloadGeneration[itemSer] != generation) {
+      if (!attemptCompleter.isCompleted) {
+        attemptCompleter.complete(null);
+      }
       return;
     }
-    if (_currentImage == null) {
+    if (currentImage == null) {
+      if (!attemptCompleter.isCompleted) {
+        attemptCompleter.complete(null);
+      }
       return;
     }
     _galleryPageController?.uptImageBySer(
@@ -1550,32 +1723,36 @@ class ViewExtController extends GetxController with WidgetsBindingObserver {
       ),
     );
 
-    final Future<GalleryImage?> attempt = fetchImage(
-      itemSer,
-      changeSource: effectiveChangeSource,
-      refresh: true,
-    ).then(
-      (GalleryImage? result) {
-        if (!isClosed && _reloadGeneration[itemSer] == generation) {
-          if (result != null) {
-            _hit509Sers.remove(itemSer);
+    unawaited(
+      fetchImage(
+        itemSer,
+        changeSource: effectiveChangeSource,
+        refresh: true,
+      ).then(
+        (GalleryImage? result) {
+          if (!_isPriorityDisposed && _reloadGeneration[itemSer] == generation) {
+            if (result != null) {
+              _hit509Sers.remove(itemSer);
+            }
           }
-        }
-        return result;
-      },
-      onError: (Object error, StackTrace stackTrace) {
-        if (!isClosed && _reloadGeneration[itemSer] == generation) {
-          if (error is EhError && error.type == EhErrorType.image509) {
-            _hit509Sers.add(itemSer);
-          } else {
-            _hit509Sers.remove(itemSer);
+          if (!attemptCompleter.isCompleted) {
+            attemptCompleter.complete(result);
           }
-        }
-        Error.throwWithStackTrace(error, stackTrace);
-      },
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (!_isPriorityDisposed && _reloadGeneration[itemSer] == generation) {
+            if (error is EhError && error.type == EhErrorType.image509) {
+              _hit509Sers.add(itemSer);
+            } else {
+              _hit509Sers.remove(itemSer);
+            }
+          }
+          if (!attemptCompleter.isCompleted) {
+            attemptCompleter.completeError(error, stackTrace);
+          }
+        },
+      ),
     );
-
-    imageFutureMap[itemSer] = attempt;
 
     // update();
     update(['$idImageListView$itemSer', idImagePageView]);

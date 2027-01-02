@@ -23,6 +23,26 @@ import 'view_image.dart';
 class ImageListView extends StatefulWidget {
   const ImageListView({super.key});
 
+  static double? _scaleHeightForWidth({
+    required double? width,
+    required double? height,
+    required double contentWidth,
+  }) {
+    if (width == null ||
+        height == null ||
+        width <= 0 ||
+        height <= 0 ||
+        !width.isFinite ||
+        !height.isFinite) {
+      return null;
+    }
+    final double scaled = height * (contentWidth / width);
+    if (!scaled.isFinite || scaled <= 0) {
+      return null;
+    }
+    return scaled;
+  }
+
   /// 根据已缓存图片尺寸、大图元数据或缩略图尺寸估算竖屏容器高度。
   @visibleForTesting
   static double? estimateItemHeight(
@@ -45,12 +65,13 @@ class ImageListView extends StatefulWidget {
 
     // 如果存在缓存的图片尺寸信息
     final Size? imageSize = vState.imageSizeMap[itemSer];
-    if (imageSize != null &&
-        imageSize.width > 0 &&
-        imageSize.height > 0 &&
-        imageSize.width.isFinite &&
-        imageSize.height.isFinite) {
-      return imageSize.height * (contentWidth / imageSize.width);
+    final double? cachedHeight = _scaleHeightForWidth(
+      width: imageSize?.width,
+      height: imageSize?.height,
+      contentWidth: contentWidth,
+    );
+    if (cachedHeight != null) {
+      return cachedHeight;
     }
 
     if (curImage == null) {
@@ -58,30 +79,21 @@ class ImageListView extends StatefulWidget {
     }
 
     // 不存在则根据大图进行计算
-    final double? imageWidth = curImage.imageWidth;
-    final double? imageHeight = curImage.imageHeight;
-    if (imageWidth != null &&
-        imageHeight != null &&
-        imageWidth > 0 &&
-        imageHeight > 0 &&
-        imageWidth.isFinite &&
-        imageHeight.isFinite) {
-      return imageHeight * (contentWidth / imageWidth);
+    final double? largeHeight = _scaleHeightForWidth(
+      width: curImage.imageWidth,
+      height: curImage.imageHeight,
+      contentWidth: contentWidth,
+    );
+    if (largeHeight != null) {
+      return largeHeight;
     }
 
     // 根据缩略图进行计算
-    final double? thumbWidth = curImage.thumbWidth;
-    final double? thumbHeight = curImage.thumbHeight;
-    if (thumbWidth != null &&
-        thumbHeight != null &&
-        thumbWidth > 0 &&
-        thumbHeight > 0 &&
-        thumbWidth.isFinite &&
-        thumbHeight.isFinite) {
-      return thumbHeight * (contentWidth / thumbWidth);
-    }
-
-    return null;
+    return _scaleHeightForWidth(
+      width: curImage.thumbWidth,
+      height: curImage.thumbHeight,
+      contentWidth: contentWidth,
+    );
   }
 
   @override

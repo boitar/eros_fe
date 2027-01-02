@@ -321,6 +321,8 @@ class ImageExt extends GetView<ViewExtController> {
     required this.onDoubleTap,
     this.mode = ExtendedImageMode.none,
     this.enableSlideOutPage = false,
+    this.reloadGeneration,
+    this.paginationGeneration,
   });
 
   final String url;
@@ -335,6 +337,8 @@ class ImageExt extends GetView<ViewExtController> {
   final DoubleTap? onDoubleTap;
   final ExtendedImageMode mode;
   final bool enableSlideOutPage;
+  final int? reloadGeneration;
+  final int? paginationGeneration;
 
   final EhSettingService ehSettingService = Get.find();
 
@@ -392,6 +396,8 @@ class ImageExt extends GetView<ViewExtController> {
                 ser: ser,
                 checkPHashHide: checkPHashHide,
                 checkQRCodeHide: checkQRCodeHide,
+                reloadGeneration: reloadGeneration,
+                paginationGeneration: paginationGeneration,
                 child: image,
               );
             }
@@ -401,7 +407,18 @@ class ImageExt extends GetView<ViewExtController> {
           case LoadState.failed:
             logger.d('Failed url: $url');
             fadeAnimationController.reset();
-            controller.onLoadFailed(ser);
+            controller.onLoadFailed(
+              ser,
+              reloadGeneration: reloadGeneration,
+              paginationGeneration: paginationGeneration,
+            );
+            if (!controller.isCallbackGenerationCurrent(
+              ser,
+              reloadGeneration: reloadGeneration,
+              paginationGeneration: paginationGeneration,
+            )) {
+              return const SizedBox.shrink();
+            }
 
             final reload = controller.scheduleAutoRetry(
               ser,
@@ -476,6 +493,8 @@ class ImageExtProvider extends GetView<ViewExtController> {
     required this.onDoubleTap,
     this.mode = ExtendedImageMode.none,
     this.enableSlideOutPage = false,
+    this.reloadGeneration,
+    this.paginationGeneration,
   });
 
   final ImageProvider image;
@@ -490,6 +509,8 @@ class ImageExtProvider extends GetView<ViewExtController> {
   final DoubleTap? onDoubleTap;
   final ExtendedImageMode mode;
   final bool enableSlideOutPage;
+  final int? reloadGeneration;
+  final int? paginationGeneration;
 
   final EhSettingService ehSettingService = Get.find();
 
@@ -548,7 +569,18 @@ class ImageExtProvider extends GetView<ViewExtController> {
 
           case LoadState.failed:
             fadeAnimationController.reset();
-            controller.onLoadFailed(ser);
+            controller.onLoadFailed(
+              ser,
+              reloadGeneration: reloadGeneration,
+              paginationGeneration: paginationGeneration,
+            );
+            if (!controller.isCallbackGenerationCurrent(
+              ser,
+              reloadGeneration: reloadGeneration,
+              paginationGeneration: paginationGeneration,
+            )) {
+              return const SizedBox.shrink();
+            }
 
             // logger.d('Failed e: ${state.lastException}\n${state.lastStack}');
 
@@ -613,6 +645,8 @@ class ImageWithHide extends StatefulWidget {
     this.checkPHashHide = false,
     this.checkQRCodeHide = false,
     this.sourceRect,
+    this.reloadGeneration,
+    this.paginationGeneration,
   });
   final String url;
   final Widget child;
@@ -622,6 +656,8 @@ class ImageWithHide extends StatefulWidget {
   final bool checkQRCodeHide;
 
   final Rect? sourceRect;
+  final int? reloadGeneration;
+  final int? paginationGeneration;
 
   @override
   State<ImageWithHide> createState() => _ImageWithHideState();
@@ -658,6 +694,13 @@ class _ImageWithHideState extends State<ImageWithHide> {
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.done) {
             if (snapshot.data ?? false) {
+              if (!viewController.isCallbackGenerationCurrent(
+                widget.ser,
+                reloadGeneration: widget.reloadGeneration,
+                paginationGeneration: widget.paginationGeneration,
+              )) {
+                return widget.child;
+              }
               final GalleryImage? _tmpImage = vState.imageMap?[widget.ser];
               if (_tmpImage != null) {
                 vState.galleryPageController?.uptImageBySer(
@@ -669,7 +712,11 @@ class _ImageWithHideState extends State<ImageWithHide> {
                     (value) => viewController.update(
                         [idSlidePage, '$idImageListView${widget.ser}']));
               }
-              viewController.markPriorityPageSettled(widget.ser);
+              viewController.markPriorityPageSettled(
+                widget.ser,
+                reloadGeneration: widget.reloadGeneration,
+                paginationGeneration: widget.paginationGeneration,
+              );
               return ViewAD(ser: widget.ser);
             } else {
               return widget.child;

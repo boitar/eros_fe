@@ -9,6 +9,7 @@ import 'package:eros_fe/pages/image_view/controller/view_controller.dart';
 import 'package:eros_fe/translate/translate.dart';
 import 'package:eros_fe/utils/saf_helper.dart';
 import 'package:extended_image/extended_image.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// Matches E-Hentai single-image hrefs such as `/s/<imgkey10>/<gid>-<ser>`.
 final RegExp _kEhHrefKeyPattern = RegExp(r'/s/([0-9a-fA-F]{10,})/');
@@ -37,9 +38,19 @@ ImageKey deriveTranslateImageKey({String? href, Uint8List? bytes}) {
 /// Adapts [ViewExtController] to the frozen [ReaderImageSource] contract across
 /// network gallery pages, downloaded files (including SAF), and archives.
 class ViewExtReaderImageSource implements ReaderImageSource {
-  ViewExtReaderImageSource(this.controller);
+  ViewExtReaderImageSource(
+    this.controller, {
+    @visibleForTesting this.cachedFileResolver,
+    @visibleForTesting this.networkBytesLoader,
+  });
 
   final ViewExtController controller;
+  @visibleForTesting
+  final Future<File?> Function(String url, {String? cacheKey})?
+  cachedFileResolver;
+  @visibleForTesting
+  final Future<Uint8List?> Function(String url, {String? cacheKey})?
+  networkBytesLoader;
 
   @override
   int get fileCount => controller.vState.fileCount;
@@ -146,11 +157,13 @@ class ViewExtReaderImageSource implements ReaderImageSource {
     CancelToken? cancel,
   }) async {
     GalleryImage? image = controller.vState.imageMap?[ser];
+    final bool hasLocalOnCachedMeta =
+        image != null &&
+        ((image.filePath?.isNotEmpty ?? false) ||
+            (image.tempPath?.isNotEmpty ?? false));
     if (image == null ||
-        ((image.filePath?.isEmpty ?? true) &&
-            (image.tempPath?.isEmpty ?? true) &&
-            (image.imageUrl?.isEmpty ?? true))) {
-      controller.initFuture(ser);
+        (!hasLocalOnCachedMeta && (image.imageUrl?.isEmpty ?? true))) {
+      await controller.initFuture(ser);
       image =
           await (controller.imageFutureMap[ser] ?? controller.fetchImage(ser));
     }
@@ -198,25 +211,45 @@ class ViewExtReaderImageSource implements ReaderImageSource {
     if (url == null || url.isEmpty) {
       return null;
     }
+    // Metadata already carries an imageUrl (hot entry / precached): still honor
+    // the reader's current-page priority gate before prefetching network bytes.
+    final bool slotAllowed = await controller.waitForPriorityNetworkSlot(
+      ser,
+      isCancelled: () => cancel?.isCancelled ?? false,
+    );
+    if (!slotAllowed || cancel?.isCancelled == true) {
+      return null;
+    }
     final cacheKey = image.cacheKey;
     final keyFromHref = _tryEhKey(image.href);
 
     Future<Uint8List> loadNetworkBytes() async {
-      final File? cached = await getCachedImageFile(url, cacheKey: cacheKey);
+      final File? cached = cachedFileResolver != null
+          ? await cachedFileResolver!(url, cacheKey: cacheKey)
+          : await getCachedImageFile(url, cacheKey: cacheKey);
       if (cached != null && await cached.exists()) {
         final bytes = await cached.readAsBytes();
         if (bytes.isNotEmpty) {
           return bytes;
         }
       }
-      final data = await ExtendedNetworkImageProvider(
-        url,
-        cache: true,
-        cacheKey: cacheKey,
-        retries: 2,
-        timeRetry: const Duration(seconds: 2),
-        timeLimit: const Duration(seconds: 15),
-      ).getNetworkImageData();
+      final bool networkAllowed = await controller.waitForPriorityNetworkSlot(
+        ser,
+        isCancelled: () => cancel?.isCancelled ?? false,
+      );
+      if (!networkAllowed || cancel?.isCancelled == true) {
+        throw const TranslateCancelled();
+      }
+      final data = networkBytesLoader != null
+          ? await networkBytesLoader!(url, cacheKey: cacheKey)
+          : await ExtendedNetworkImageProvider(
+              url,
+              cache: true,
+              cacheKey: cacheKey,
+              retries: 2,
+              timeRetry: const Duration(seconds: 2),
+              timeLimit: const Duration(seconds: 15),
+            ).getNetworkImageData();
       if (data == null || data.isEmpty) {
         throw LocalRecognitionFailed(
           'Failed to load network image for page $ser',
